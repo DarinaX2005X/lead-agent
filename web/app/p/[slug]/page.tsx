@@ -9,7 +9,7 @@ import "@/styles/frontage.css";
 import "../proof.css";
 import { Street } from "@/components/ui/Street";
 import { ProofStage } from "@/components/ui/ProofStage";
-import { Logo } from "@/components/ui/Mark";
+import { Logo, Mark } from "@/components/ui/Mark";
 import { TextLink } from "@/components/ui/Button";
 import { tradeOf, type CouldBeData } from "@/components/ui/CouldBe";
 import type { CaptureState, Snag } from "@/components/ui/Capture";
@@ -202,9 +202,12 @@ async function Proof({ params }: { params: Props["params"] }) {
           </div>
           <div className="pf-foot__end">
             <RemoveControl slug={p.slug} />
-            <TextLink href="/" className="ft-small">
-              Made with Frontage
-            </TextLink>
+            <span className="pf-foot__sign">
+              <Mark size={22} />
+              <TextLink href="/" className="ft-small">
+                Made with Frontage
+              </TextLink>
+            </span>
           </div>
         </div>
       </footer>

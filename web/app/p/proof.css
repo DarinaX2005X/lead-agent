@@ -26,7 +26,8 @@ body:has(.pf-root) { background: var(--field); }
 .pf-foot__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-6); align-items: start; }
 .pf-foot__print { display: grid; gap: var(--s-2); max-width: 720px; }
 .pf-foot__end { display: grid; justify-items: end; gap: var(--s-3); }
-.pf-foot__end > .ft-link { color: var(--text-quiet); }
+.pf-foot__sign { display: inline-flex; align-items: center; gap: var(--s-2); }
+.pf-foot__sign .ft-link { color: var(--text-quiet); }
 
 .pf-remove { display: grid; gap: var(--s-2); justify-items: end; max-width: 300px; text-align: right; }
 .pf-remove__actions { display: flex; gap: var(--s-2); }
