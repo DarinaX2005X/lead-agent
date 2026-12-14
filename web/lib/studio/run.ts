@@ -353,6 +353,9 @@ async function review(c: Ctx, draft: Draft, tried: Set<string>): Promise<Draft |
       const change = raw?.change && typeof raw.change === "object" ? (raw.change as Record<string, unknown>) : {};
       const g = groundSpec(merge(draft.spec, change), c.input);
       if (g.issues.length) console.log("studio critic issues", c.slug, draft.n, g.issues.slice(0, 8).join("; "));
+      // the look is the art director's: the critic changes colours or lettering only for a measured fault
+      if (g.spec && !must.some((f) => f.id.startsWith("contrast:"))) g.spec.palette = draft.spec.palette;
+      if (g.spec && !must.some((f) => f.id.startsWith("broken:"))) g.spec.type = draft.spec.type;
       const merged = ownWordsOnly(c, mechanic(g.spec ?? draft.spec, draft.spec, must, c, tried));
       const changed = diff(draft.spec, merged);
       if (!changed.length) {
@@ -371,7 +374,9 @@ async function review(c: Ctx, draft: Draft, tried: Set<string>): Promise<Draft |
 function best(drafts: Draft[]): Draft {
   const measured = drafts.filter((d) => d.rendered && typeof d.score === "number");
   if (!measured.length) return drafts[drafts.length - 1];
-  return measured.reduce((a, b) => (b.score! <= a.score! ? b : a));
+  // measured faults decide; notes (a small link, one more text size) do not outweigh a revision
+  const faults = (d: Draft) => (d.findings ?? []).filter((f) => f.level !== "note").reduce((s, f) => s + f.weight, 0);
+  return measured.reduce((a, b) => (faults(b) <= faults(a) ? b : a));
 }
 
 async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" }> {
