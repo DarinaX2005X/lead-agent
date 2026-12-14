@@ -67,11 +67,21 @@ export async function runSearch(args: {
   count: number;
   deadline: number; // epoch ms by which we must have an answer
 }): Promise<SearchOutcome> {
-  const found = await searchPlaces(`${args.niche} in ${args.city}`, args.senderId);
-  const { nextPageToken } = found;
+  // Google orders by prominence: the first 20 are the most established businesses, which rarely need
+  // help. Up to 3 pages (60 places) reach the smaller ones; extra pages are skipped if time is short.
+  const query = `${args.niche} in ${args.city}`;
+  const first = await searchPlaces(query, args.senderId);
+  const all = [...first.places];
+  let nextPageToken = first.nextPageToken;
+  for (let page = 2; page <= 3 && nextPageToken && args.deadline - Date.now() > 8_000; page++) {
+    const more = await searchPlaces(query, args.senderId, { pageToken: nextPageToken, timeoutMs: 2500 }).catch(() => null);
+    if (!more) break;
+    all.push(...more.places);
+    nextPageToken = more.nextPageToken;
+  }
   // One business often has two listings with the same site: keep the one with more reviews.
   const seen = new Map<string, Place>();
-  for (const p of found.places) {
+  for (const p of all) {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
     const prev = seen.get(key);
     if (!prev || (p.reviewCount ?? 0) > (prev.reviewCount ?? 0)) seen.set(key, p);
@@ -80,7 +90,7 @@ export async function runSearch(args: {
   const msLeft = () => args.deadline - Date.now();
 
   // Fetch every homepage in parallel; slow sites become "did not load" evidence, not a stall.
-  const siteTimeout = Math.max(1500, Math.min(4000, msLeft() - 6000));
+  const siteTimeout = Math.max(1500, Math.min(3500, msLeft() - 4500));
   const scored = await Promise.all(
     places.map(async (p) => {
       const signals = [...placeSignals(p)];

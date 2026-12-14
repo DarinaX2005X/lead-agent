@@ -6,7 +6,7 @@ import { parseRequest, defaultOfferText } from "@/lib/leads/parse";
 import { runSearch, moreFromLatest, latestSearch, type SearchOutcome } from "@/lib/leads/search";
 import { PlacesError } from "@/lib/places";
 
-const BUDGET_MS = 14_000; // the agent adds a hop; ASI:One must see the answer well under 20 s
+const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
 
 const EXAMPLE = "I sell websites, find plumbers in Phoenix who need one";
 

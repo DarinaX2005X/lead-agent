@@ -17,8 +17,8 @@ export const env = {
   luxorSnapshotId: read("LUXOR_SNAPSHOT_ID"),
   captureUrl: read("CAPTURE_URL"),
   captureToken: read("CAPTURE_TOKEN"),
-  // Cost guards for Google Places: total Text Search calls per UTC day, and per ASI:One user per day.
-  placesDailyCap: Number(read("PLACES_DAILY_CAP") ?? 200),
-  placesDailyCapPerSender: Number(read("PLACES_DAILY_CAP_PER_SENDER") ?? 25),
+  // Cost guards for Google Places: Text Search calls (a search uses up to 3) per UTC day, total and per ASI:One user.
+  placesDailyCap: Number(read("PLACES_DAILY_CAP") ?? 450),
+  placesDailyCapPerSender: Number(read("PLACES_DAILY_CAP_PER_SENDER") ?? 45),
   publicBaseUrl: read("PUBLIC_BASE_URL") ?? "https://lead-agent.vercel.app",
 };
