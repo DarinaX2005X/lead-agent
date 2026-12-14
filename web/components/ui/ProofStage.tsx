@@ -123,7 +123,7 @@ export function ProofStage({
           {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
         </Phone>
         {!building && couldBeNote ? (
-          <p className="ft-small ft-quiet" style={{ maxWidth: "calc(var(--s-10) * 2)", textAlign: "center", textWrap: "balance" }}>
+          <p className="ft-small ft-quiet" style={{ maxWidth: "calc(var(--s-10) * 2)", marginTop: "var(--s-5)", textAlign: "center", textWrap: "balance" }}>
             {couldBeNote}
           </p>
         ) : null}
