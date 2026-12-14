@@ -1,0 +1,150 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h);
+  padding: 0 var(--s-5);
+  border: var(--border) solid transparent;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--t-hover) var(--ease-settle),
+    border-color var(--t-hover) var(--ease-settle),
+    color var(--t-hover) var(--ease-settle),
+    transform var(--t-press) var(--ease-settle),
+    box-shadow var(--t-press) var(--ease-settle);
+}
+
+.label {
+  position: relative;
+  z-index: 1;
+}
+
+.sm {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--s-4);
+  font-size: 15px;
+}
+
+.block {
+  display: flex;
+  width: 100%;
+}
+
+/* primary: the ink plate. On hover a strip of tape ticks is drawn out along
+   its foot; on press the plate drops 1 px and the strip locks. */
+.primary {
+  background-color: var(--plate);
+  color: var(--on-plate);
+  box-shadow: var(--shadow-rest);
+}
+.primary::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 7px;
+  opacity: 0.4;
+  background:
+    repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 30px) left bottom / 100% 7px no-repeat,
+    repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 6px) left bottom / 100% 4px no-repeat;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--t-layout) var(--ease-pull);
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .primary:hover {
+    background-color: var(--plate-hover);
+  }
+  .primary:hover::after {
+    clip-path: inset(0 0 0 0);
+  }
+  .secondary:hover {
+    background-color: var(--inset);
+    border-color: var(--ink);
+  }
+}
+
+.primary:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+/* secondary: an outlined plate */
+.secondary {
+  background-color: transparent;
+  color: var(--ink);
+  border-color: var(--rule-strong);
+}
+.secondary:active {
+  transform: translateY(1px);
+  background-color: var(--inset);
+}
+
+/* pending: keeps its width, shows the ticks running, refuses a second press */
+.button[data-pending] {
+  cursor: progress;
+}
+.primary[data-pending]::after {
+  clip-path: inset(0 0 0 0);
+  animation: run 900ms linear infinite;
+}
+@keyframes run {
+  to {
+    background-position:
+      30px bottom,
+      30px bottom;
+  }
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  background-color: var(--inset);
+  color: var(--ink-3);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+.button:disabled::after {
+  display: none;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* text link: a quiet rule under the words, full and thicker on hover */
+.link {
+  color: inherit;
+  font-weight: 700;
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  transition:
+    text-decoration-color var(--t-hover) var(--ease-settle),
+    text-decoration-thickness var(--t-hover) var(--ease-settle);
+  border-radius: var(--radius-sm);
+}
+@media (hover: hover) {
+  .link:hover {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 2px;
+  }
+}
+.link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

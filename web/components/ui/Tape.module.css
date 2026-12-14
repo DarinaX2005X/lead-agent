@@ -1,0 +1,213 @@
+.tape {
+  --blade-h: 44px;
+  margin: 0;
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.track {
+  position: relative;
+  height: var(--blade-h);
+  container-type: inline-size;
+}
+
+/* the scale printed on the field beyond the blade */
+.printed {
+  position: absolute;
+  inset: 0;
+  border-top: 1px solid var(--rule-strong);
+  color: var(--ink-3);
+  opacity: 0.55;
+}
+
+.ticks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 40px;
+  overflow: visible;
+}
+.ticks line {
+  stroke: currentColor;
+  stroke-width: 1.25px;
+}
+
+.numerals {
+  position: absolute;
+  inset: 0;
+}
+.numerals span {
+  position: absolute;
+  top: 19px;
+  transform: translateX(-50%);
+  font-size: 13px;
+}
+
+.end {
+  position: absolute;
+  right: 0;
+  top: calc(var(--blade-h) + 6px);
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* the pulled-out part: blade from 0 to the reading, hook at its end */
+.pulled,
+.runner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--pct);
+}
+.tape[data-pull] .pulled {
+  animation: pull var(--t-pull) var(--ease-pull) both;
+}
+@keyframes pull {
+  from {
+    width: 0;
+  }
+  to {
+    width: var(--pct);
+  }
+}
+
+/* the yellow cupped blade: lighter along the middle, darker at both edges */
+.blade {
+  position: absolute;
+  inset: 0 6px 0 0;
+  overflow: hidden;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: linear-gradient(
+    180deg,
+    var(--blade-edge) 0%,
+    var(--blade) 14%,
+    var(--blade-light) 46%,
+    var(--blade) 78%,
+    var(--blade-edge) 100%
+  );
+  box-shadow: var(--shadow-stand);
+  color: var(--raw-ink);
+}
+
+/* ticks inside the blade stay at track positions while it is drawn out */
+.bladeInner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100cqw;
+}
+
+/* the steel hook at the reading: taller than the blade, bent over its end */
+.hook {
+  position: absolute;
+  right: 0;
+  top: -8px;
+  bottom: -8px;
+  width: 7px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, #7d8286 0%, #d9dcde 40%, var(--steel) 70%, #6f7478 100%);
+  box-shadow:
+    0 1px 1px rgba(30, 25, 15, 0.35),
+    2px 6px 10px -4px rgba(30, 25, 15, 0.35);
+}
+.hook::before,
+.hook::after {
+  content: "";
+  position: absolute;
+  left: -9px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #e6e8e9, #7d8286);
+}
+.hook::before {
+  top: 14px;
+}
+.hook::after {
+  bottom: 14px;
+}
+
+/* running: a short blade whose ticks travel; nothing is claimed about progress */
+.tape[data-state="running"] .runner {
+  width: 22%;
+}
+.tape[data-state="running"] .bladeInner {
+  animation: travel 1.6s linear infinite;
+}
+@keyframes travel {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100cqw / 10));
+  }
+}
+.tape[data-state="running"] .ranges,
+.tape[data-state="running"] .end {
+  opacity: 0.35;
+}
+
+.stage {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* timeout: run out to the limit, the end marked as a fault */
+.tape[data-state="timeout"] .hook {
+  background: linear-gradient(90deg, #7d8286 0%, #d9dcde 40%, var(--steel) 70%, #6f7478 100%);
+  outline: 2px solid var(--fault);
+  outline-offset: 2px;
+}
+
+/* ranges under the scale: words beside coloured segments */
+.ranges {
+  position: relative;
+  height: 30px;
+  margin-top: var(--s-2);
+}
+.good,
+.slow {
+  position: absolute;
+  top: 0;
+  border-top: 3px solid;
+  padding-top: 5px;
+  white-space: nowrap;
+}
+.good {
+  left: 0;
+  color: var(--good);
+}
+.slow {
+  right: 0;
+  color: var(--fault);
+  text-align: right;
+}
+.good span,
+.slow span {
+  font-weight: 700;
+}
+
+.source {
+  margin-top: calc(var(--s-2) * -1);
+}
+
+@media (max-width: 720px) {
+  .tape {
+    --blade-h: 38px;
+  }
+  .numerals span:nth-child(even) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tape[data-pull] .pulled,
+  .tape[data-state="running"] .bladeInner {
+    animation: none;
+  }
+}

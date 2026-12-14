@@ -1,0 +1,88 @@
+.reading {
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+}
+.label {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+.value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ink);
+}
+.figure {
+  font-family: var(--font-narrow);
+  font-size: 64px;
+  font-weight: 700;
+  line-height: 0.95;
+  font-variation-settings: "wdth" var(--w-reading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.unit {
+  font-family: var(--font-narrow);
+  font-size: 22px;
+  font-weight: 700;
+  font-variation-settings: "wdth" var(--w-reading);
+  color: var(--ink-2);
+}
+/* the tape's mark beside the figure: red when it is a fault, green within range */
+.value::before {
+  content: "";
+  align-self: stretch;
+  width: 4px;
+  margin: 6px 10px 6px 0;
+  border-radius: 1px;
+  background: var(--rule-strong);
+}
+.reading[data-tone="fault"] .value::before {
+  background: var(--fault);
+}
+.reading[data-tone="good"] .value::before {
+  background: var(--good);
+}
+.meaning {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink);
+  max-width: 36ch;
+}
+.reading[data-size="md"] .figure {
+  font-size: 44px;
+}
+.reading[data-size="md"] .unit {
+  font-size: 18px;
+}
+
+@media (max-width: 720px) {
+  .figure {
+    font-size: 52px;
+  }
+}
+
+.finding {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: var(--s-4);
+  align-items: start;
+}
+.findingText {
+  display: grid;
+  gap: var(--s-1);
+}
+.fact {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.findingMeaning {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 48ch;
+}

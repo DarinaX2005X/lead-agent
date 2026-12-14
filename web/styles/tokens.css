@@ -1,0 +1,140 @@
+/* Frontage design tokens. Values are decided in .vibemachina/DESIGN.md.
+   Raw values first, semantic roles after. Builders use the semantic names only. */
+
+:root {
+  /* raw */
+  --raw-plaster: #eee9df;
+  --raw-paper: #f8f5ee;
+  --raw-inset: #e3ddd0;
+  --raw-ink: #1d1c19;
+  --raw-ink-hover: #34322d;
+  --raw-ink-2: #57534a;
+  --raw-ink-3: #6b665c;
+  --raw-yellow: #f4c20d;
+  --raw-yellow-edge: #d6a600;
+  --raw-yellow-light: #ffd83d;
+  --raw-red: #b3261a;
+  --raw-red-night: #e8705f;
+  --raw-green: #2c6646;
+  --raw-green-night: #6fbf8e;
+  --raw-asphalt: #1a1917;
+  --raw-asphalt-2: #262420;
+  --raw-asphalt-3: #32302b;
+  --raw-on-asphalt: #f2eee5;
+  --raw-on-asphalt-2: #ada79b;
+  --raw-steel: #9ea3a6;
+
+  /* colour roles: light field (default) */
+  --field: var(--raw-plaster);
+  --paper: var(--raw-paper);
+  --inset: var(--raw-inset);
+  --rule: rgba(29, 28, 25, 0.14);
+  --rule-strong: rgba(29, 28, 25, 0.32);
+  --ink: var(--raw-ink);
+  --ink-hover: var(--raw-ink-hover);
+  --ink-2: var(--raw-ink-2);
+  --ink-3: var(--raw-ink-3);
+  --blade: var(--raw-yellow);
+  --blade-edge: var(--raw-yellow-edge);
+  --blade-light: var(--raw-yellow-light);
+  --fault: var(--raw-red);
+  --good: var(--raw-green);
+  --steel: var(--raw-steel);
+  --focus: var(--raw-ink);
+
+  /* the primary plate (inverts on the dark field) */
+  --plate: var(--raw-ink);
+  --plate-hover: var(--raw-ink-hover);
+  --on-plate: var(--raw-plaster);
+
+  /* dark field values, used by .on-night */
+  --night: var(--raw-asphalt);
+  --night-2: var(--raw-asphalt-2);
+  --night-3: var(--raw-asphalt-3);
+  --on-night: var(--raw-on-asphalt);
+  --on-night-2: var(--raw-on-asphalt-2);
+  --fault-night: var(--raw-red-night);
+  --good-night: var(--raw-green-night);
+
+  /* type */
+  --font: var(--font-archivo), Arial, Helvetica, sans-serif;
+  --font-narrow: var(--font-archivo), "Arial Narrow", Arial, sans-serif;
+  --w-fascia: 118;
+  --w-name: 112;
+  --w-normal: 100;
+  --w-reading: 72;
+  --w-tick: 68;
+
+  /* spacing scale */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 72px;
+  --s-9: 112px;
+  --s-10: 160px;
+
+  /* grid */
+  --content: 1200px;
+  --gutter: 24px;
+  --margin: 24px;
+  --measure: 64ch;
+
+  /* corners: a painted sign plate */
+  --radius: 4px;
+  --radius-sm: 2px;
+  --radius-device: 44px;
+
+  /* one light, upper left */
+  --shadow-rest: 0 1px 1px rgba(60, 45, 15, 0.16);
+  --shadow-stand: 0 1px 2px rgba(60, 45, 15, 0.22), 0 18px 36px -18px rgba(60, 45, 15, 0.38);
+  --shadow-rest-night: 0 1px 1px rgba(0, 0, 0, 0.5);
+  --shadow-stand-night: 0 1px 2px rgba(0, 0, 0, 0.5), 0 18px 36px -18px rgba(0, 0, 0, 0.7);
+
+  /* motion: pulled out, locks, snaps back */
+  --ease-pull: cubic-bezier(0.16, 0.84, 0.24, 1);
+  --ease-snap: cubic-bezier(0.6, 0, 0.2, 1.25);
+  --ease-settle: cubic-bezier(0.3, 0.7, 0.3, 1);
+  --t-press: 100ms;
+  --t-hover: 180ms;
+  --t-pop: 220ms;
+  --t-layout: 300ms;
+  --t-pull: 1100ms;
+
+  /* controls */
+  --control-h: 48px;
+  --control-h-sm: 40px;
+  --border: 1.5px;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --margin: 20px;
+  }
+}
+
+/* A dark field: the landing street and the footer case. Everything inside
+   reads its roles from the same names. */
+.on-night {
+  --field: var(--raw-asphalt);
+  --paper: var(--raw-asphalt-2);
+  --inset: var(--raw-asphalt-3);
+  --rule: rgba(242, 238, 229, 0.14);
+  --rule-strong: rgba(242, 238, 229, 0.34);
+  --ink: var(--raw-on-asphalt);
+  --ink-2: var(--raw-on-asphalt-2);
+  --ink-3: var(--raw-on-asphalt-2);
+  --fault: var(--raw-red-night);
+  --good: var(--raw-green-night);
+  --focus: var(--raw-yellow);
+  --plate: var(--raw-on-asphalt);
+  --plate-hover: #fcf9f2;
+  --on-plate: var(--raw-asphalt);
+  --shadow-rest: var(--shadow-rest-night);
+  --shadow-stand: var(--shadow-stand-night);
+  color: var(--ink);
+  background-color: var(--field);
+}

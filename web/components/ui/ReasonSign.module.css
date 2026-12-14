@@ -1,0 +1,15 @@
+.sign {
+  flex: none;
+  overflow: visible;
+  color: var(--ink);
+}
+.lines {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.tick {
+  fill: var(--fault);
+}
