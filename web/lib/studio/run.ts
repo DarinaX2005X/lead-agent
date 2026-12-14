@@ -166,6 +166,14 @@ async function direct(c: Ctx): Promise<Direction> {
 // Without their own site text there is nothing of theirs to quote: only the headline (trade and city)
 // stays; every other line would come from reviews or from nowhere.
 function ownWordsOnly(c: Ctx, s: CouldBeSpec): CouldBeSpec {
+  // the name is already the sign above the headline: "Cherry the Salon: Beauty salon in Phoenix" -> "Beauty salon in Phoenix"
+  const name = c.input.name.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2);
+  const h = s.copy.headline;
+  const colon = h.indexOf(":");
+  if (colon > 0 && name.some((w) => h.slice(0, colon).toLowerCase().includes(w))) {
+    const rest = h.slice(colon + 1).trim();
+    if (rest.split(/\s+/).length >= 2) s.copy.headline = rest.charAt(0).toUpperCase() + rest.slice(1);
+  }
   if (c.input.siteText) return s;
   s.copy = { ...s.copy, sub: null, cta: null, servicesTitle: null, reviewsTitle: null, serviceNotes: [] };
   s.siteFacts = { since: null, licence: null, promise: null };
