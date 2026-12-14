@@ -430,7 +430,9 @@ function foldPass() {
     const r = el.getBoundingClientRect();
     if (r.top < H && r.bottom > 0 && r.left < W) {
       // a block the fold cuts counts only with the part that is on the first screen
-      foldWords += r.bottom <= H ? w : w * Math.max(0, (H - r.top) / r.height);
+      const shownY = r.bottom <= H ? 1 : Math.max(0, (H - r.top) / r.height);
+      const shownX = r.right <= W ? 1 : Math.max(0, (W - Math.max(0, r.left)) / r.width); // a card of a side-scrolling row
+      foldWords += w * shownY * shownX;
       foldThings.add(el);
       foldText.push(t);
     }

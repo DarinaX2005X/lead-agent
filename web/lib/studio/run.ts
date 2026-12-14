@@ -137,7 +137,7 @@ async function direct(c: Ctx): Promise<Direction> {
     0,
     "Choosing colours and lettering",
     async (s) => {
-      const raw = await ask<Record<string, unknown>>(c, s, directorSystem(trade, c.failing), `${businessBlock(c.input, c.listing)}\n\n${recentBlock(c.taken, trade)}`, 18_000, 58_000, true);
+      const raw = await ask<Record<string, unknown>>(c, s, directorSystem(trade, c.failing), `${businessBlock(c.input, c.listing)}\n\n${recentBlock(c.taken, trade)}`, 22_000, 58_000, true);
       if (!raw) return null;
       const palette = oneOf(raw.palette, forTrade(PALETTE_IDS, PALETTES, trade));
       const type = oneOf(raw.type, forTrade(TYPE_IDS, TYPES, trade));

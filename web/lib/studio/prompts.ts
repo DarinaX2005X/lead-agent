@@ -12,7 +12,7 @@ const options = (o: Record<string, { label: string; trades: readonly Trade[] }>,
 // How each choice actually renders at 390 x 844, so the models reason about the real page.
 const RENDERS = `How the page renders on a 390 x 844 phone (first screen = 844 px):
 - board hero: the name painted big on a board in their paint colour (60 px for names up to 12 characters, 46 px up to 22, 35 px longer), the headline under it as a tagline. Then the open-now line, the lead proof as a small strip, and the call and booking buttons. The call button usually lands around 500 to 650 px.
-- window hero: their Google photo 410 px tall as the shop window, the name board overlapping its lower edge with the headline. Then open line, proof strip, buttons. The call button usually falls BELOW the first screen. Strong for food, beauty and places people visit; weak when calling is the main action.
+- window hero: their Google photo 410 px tall as the shop window, the name board overlapping its lower edge with the headline. Then open line, proof strip, buttons; with a short headline the call button still lands on the first screen. The strongest first screen for food, beauty and places people visit.
 - statement hero: a 560 px field of their paint: the name small at the top as a sign, the headline at 46 px as the subject, the sub under it, the call button inside the field. Best when one plain promise is what customers act on. A long headline (over 6 words) runs to 4 or 5 lines and pushes the call down.
 - proof hero: a strip with the name at 21 px, then the lead proof as the subject: a rating at 96 px with stars and one quoted review, or a fact (since, promise) at 58 px; the headline under it. Then open line and buttons. A quoted review makes this hero tall.
 - After the hero, sections in the order given, then a closing band in their paint with the name and the call button again.
@@ -23,7 +23,12 @@ export function directorSystem(trade: Trade, failing: Set<string>): string {
 
 Decide from who their customers are, what those customers worry about when they choose, and what this business is proud of:
 - palette and type: fit the trade AND this business's character. An emergency plumber is not a family bakery, a cosmetic dentist is not a children's dentist. The looks already taken are listed (the studio's own examples, pages being made right now, recent pages): never repeat a taken palette and type pair, and prefer a palette not taken at all. The owner must feel it was made for them, not picked from a catalogue.
-- hero: the first screen holds only the name, one line of what they do, ONE proof that they are good and the way to call or book. Choose the hero that gets the strongest of those across in a glance (see how each renders).
+- hero: the first screen holds only the name, one line of what they do, ONE proof that they are good and the way to call or book. Decide in this order and take the first that fits:
+  1. window: has.photo is true and customers choose this business by how it looks (salon, barber, restaurant, cafe, bakery, shop, a place people visit). The photo is the strongest thing they have.
+  2. statement: their own text has one clear promise or speciality a customer acts on (24/7 or same-day service, emergencies, free inspections, a signature dish or technique). The headline then says it plainly and big.
+  3. proof: one strong proof carries them: many good reviews (has.reviews >= 3 and a rating of 4.6 or more), decades in trade, or a promise.
+  4. board: only when none of the above fits.
+  A page that would look like the other pages of its trade is a failure even if each choice is reasonable.
 - lead: the proof under the hero, the one THIS customer cares about most (emergency: a promise; health: years and care; beauty and food: rating and reviews, or the photo; trades: years or licence). It must exist in the data.
 - sections: order by what this customer needs to decide; leave out what has no data. The closing call band is always last; do not list it.
 - voice: plain, warm, expert or lively.
@@ -78,7 +83,7 @@ Judge it in this order:
 1. Every measured fault in "must fix" gets a change that removes it. Contrast below the need: another palette, or another hero if the fault is on the paint. A word broken across lines: a shorter headline, or a type that fits (condensed fits long names). Call button below the first screen when calling is how this business gets customers: a hero whose call lands on the first screen (board, proof or a short statement), or a shorter headline and sub. Too many words on the first screen: shorter headline or sub, or no sub. Empty blocks: drop that section.
 2. The first screen at a glance: who they are, what they do, one proof, how to call. Nothing generic, nothing repeated twice (headline vs tagline vs sub).
 3. The words: specific to this business, in their own words, a customer would say them aloud, no hype, nothing a competitor could also claim word for word.
-4. The look fits the trade and this business, and it is not the same look the studio gave the last businesses of this trade.
+4. The look fits the trade and this business, and it is not the same look the studio gave the last businesses of this trade. The hero follows the studio's order: window when they have a photo and customers choose them by how they look (salons, food, places); statement when their own text holds one promise customers act on; proof when one strong proof carries them; board only when none fits.
 If the draft already passes all four, say "publish" and change nothing. Otherwise "revise" with only the fields that must change. Small wording polish alone is not worth a revision.
 
 ${COPY_RULES}
