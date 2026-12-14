@@ -64,3 +64,53 @@ create table if not exists usage_counters (
   count int not null default 0,
   primary key (day, key)
 );
+
+-- Pitch flow columns (added after the first version; idempotent).
+alter table pitches add column if not exists step smallint not null default 0;          -- capture progress shown on the page: 0 opening, 2 checking
+alter table pitches add column if not exists kind text not null default 'site';          -- site | no_site
+alter table pitches add column if not exists readings jsonb;                             -- Reading[] (lib/pitch/readings.ts): what the page and chat say
+alter table pitches add column if not exists lead jsonb;                                 -- {reason, others, opener} from the search, our own findings
+alter table pitches add column if not exists booking_url text;                           -- booking link found on the business's own site
+alter table pitches add column if not exists response text;                              -- want | not_interested (one per page, the latest tap)
+alter table pitches add column if not exists response_at timestamptz;
+alter table pitches add column if not exists response_from_sender boolean not null default false;
+alter table pitches add column if not exists response_told_at timestamptz;               -- when the freelancer was told in chat
+alter table pitches add column if not exists removed_at timestamptz;                     -- owner asked to remove the page
+alter table pitches add column if not exists sender_visitor text;                        -- the freelancer's own browser (its opens are not counted)
+alter table pitches add column if not exists site_text text;                             -- visible text of their homepage (our extraction), input for the could-be design
+alter table pitches add column if not exists couldbe jsonb;                              -- CouldBeSpec designed per business by asi1 (lib/couldbe), no Places content
+alter table pitches add column if not exists couldbe_source text;                        -- model | fallback
+alter table pitches add column if not exists couldbe_status text not null default 'building'; -- building | ready
+alter table pitches add column if not exists couldbe_started_at timestamptz;             -- lease for the design worker
+alter table pitches add column if not exists showcase boolean not null default false;      -- shown on the landing: removal is a request we honour, not an instant delete
+alter table pitches add column if not exists removal_requested_at timestamptz;           -- a visitor asked to take a showcase page down
+create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);
+
+-- The freelancer's own name and contact, given by them in chat to sign their pages and emails.
+create table if not exists senders (
+  sender_id text primary key,
+  name text,
+  contact text,
+  updated_at timestamptz not null default now()
+);
+
+-- What the conversation with one sender has already established, so a follow-up is read with it.
+create table if not exists conversations (
+  sender_id text primary key,
+  offer text,                 -- website | seo | booking | reviews | other
+  offer_text text,            -- the sender's own words: "websites", "SEO"
+  niche text,                 -- "plumbers"
+  city text,                  -- "Phoenix, AZ"
+  proposed_niche text,        -- what the agent offered to start with, taken on "yes" or a bare city
+  updated_at timestamptz not null default now()
+);
+
+-- The could-be studio's working record per pitch: our own design choices, words checked against the
+-- business's own site, measurements and the last rendered screen. No Google Places content.
+create table if not exists studio_runs (
+  slug text primary key references pitches(slug) on delete cascade,
+  state jsonb not null default '{}'::jsonb,   -- StudioState (lib/studio/store.ts): steps, direction, drafts, final
+  shot bytea,                                  -- the last rendered first screen (JPEG 780x1688) from the Luxor Chrome
+  started_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);

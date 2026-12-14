@@ -82,31 +82,45 @@ export function ProofClient({ slug, capturing, designing, step }: { slug: string
   return null;
 }
 
-export function RemoveControl({ slug }: { slug: string }) {
+export type RemoveMode = "owner" | "showcase" | "requested" | "sender";
+
+// Owner: the page comes down at once (kept hidden for a week, then deleted). Showcase (a page the landing
+// shows to everyone): only a request, which we honour within a day. Sender: no action, a note instead.
+export function RemoveControl({ slug, mode }: { slug: string; mode: RemoveMode }) {
   const router = useRouter();
-  const [state, setState] = useState<"idle" | "confirm" | "sending" | "failed">("idle");
+  const [state, setState] = useState<"idle" | "confirm" | "sending" | "failed" | "requested">(mode === "requested" ? "requested" : "idle");
   const remove = async () => {
     setState("sending");
-    const ok = await fetch(`/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "remove" }) })
-      .then((r) => r.ok)
-      .catch(() => false);
-    if (ok) router.refresh();
-    else setState("failed");
+    const res = await fetch(`/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "remove" }) })
+      .then(async (r) => (r.ok ? ((await r.json().catch(() => null)) as { result?: string } | null) : null))
+      .catch(() => null);
+    if (!res) setState("failed");
+    else if (res.result === "requested") setState("requested");
+    else router.refresh();
   };
+  if (mode === "sender")
+    return <p className="ft-small ft-quiet pf-remove">This is your own copy. Only the business owner can ask to take the page down.</p>;
+  if (state === "requested")
+    return <p className="ft-small ft-quiet pf-remove" aria-live="polite">Thanks. This page will be taken down within a day.</p>;
   if (state === "idle")
     return (
       <Button variant="quiet" size="s" onClick={() => setState("confirm")}>
         Ask to remove this page
       </Button>
     );
+  const showcase = mode === "showcase";
   return (
     <div className="pf-remove" role="group" aria-label="Remove this page">
       <p className="ft-small" aria-live="polite">
-        {state === "failed" ? "That did not go through. Check the connection and try again." : "Take this page down for everyone? It cannot be undone."}
+        {state === "failed"
+          ? "That did not go through. Check the connection and try again."
+          : showcase
+            ? "Ask us to take this page down? We will remove it within a day."
+            : "Take this page down for everyone?"}
       </p>
       <div className="pf-remove__actions">
         <Button variant="plain" size="s" pending={state === "sending"} onClick={remove}>
-          {state === "sending" ? "Removing" : "Remove the page"}
+          {state === "sending" ? "Sending" : showcase ? "Ask to remove it" : "Remove the page"}
         </Button>
         <Button variant="quiet" size="s" disabled={state === "sending"} onClick={() => setState("idle")}>
           Keep it

@@ -8,7 +8,7 @@ import { Suspense } from "react";
 import { CouldBe } from "@/components/ui/CouldBe";
 import { parseCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
-import { photoUrl, placeDetails } from "@/lib/pitch/place";
+import { photoUrl, placeDetailsForRun } from "@/lib/pitch/place";
 import { getPitch, getSigner } from "@/lib/pitch/store";
 import { couldBeDataFor } from "@/lib/studio/data";
 import { getRun } from "@/lib/studio/store";
@@ -48,7 +48,7 @@ async function CouldBeDraft({ params, searchParams }: Props) {
   }
   if (!spec) notFound();
 
-  const [place, signer] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id)]);
+  const [place, signer] = await Promise.all([placeDetailsForRun(p.place_id).catch(() => null), getSigner(p.sender_id)]);
   const photo = await photoUrl(place?.photoName ?? null).catch(() => null);
   return (
     <main className="cb-route">

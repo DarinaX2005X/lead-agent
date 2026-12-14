@@ -5,7 +5,7 @@
 // page's next poll takes the job over (lease in claimDesign) and the studio resumes from its saved steps.
 import "server-only";
 import { env } from "@/lib/env";
-import { placeDetails } from "@/lib/pitch/place";
+import { placeDetailsForRun } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
 import { baseUrl } from "@/lib/pitch/run";
 import { claimDesign, saveDesign } from "@/lib/pitch/store";
@@ -17,7 +17,7 @@ export const DESIGN_BUDGET_MS = STUDIO_BUDGET_MS;
 export async function runDesign(slug: string): Promise<void> {
   const p = await claimDesign(slug);
   if (!p) return;
-  const place = await placeDetails(p.place_id, 3000).catch(() => null);
+  const place = await placeDetailsForRun(p.place_id, 3000).catch(() => null);
   const started = Date.now();
   const out = await runStudio({
     slug,

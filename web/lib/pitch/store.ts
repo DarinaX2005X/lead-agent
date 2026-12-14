@@ -1,5 +1,5 @@
 // Pitch records, the proof page's events and the freelancer's signature, in Neon Postgres.
-// Tables: lib/db/schema.sql + lib/pitch/schema.sql. Places content is never written here.
+// Tables: lib/db/schema.sql. Places content is never written here.
 import "server-only";
 import { db } from "@/lib/db";
 import type { CaptureResult, Offer, PitchStatus, Signal, SiteSignals } from "@/lib/contracts";
@@ -38,6 +38,8 @@ export type PitchRow = {
   response_at: string | null;
   response_from_sender: boolean;
   removed_at: string | null;
+  showcase: boolean;
+  removal_requested_at: string | null;
   sender_visitor: string | null;
   created_at: string;
   updated_at: string;
@@ -184,12 +186,26 @@ export async function setResponse(slug: string, type: "want" | "not_interested",
   return rows.length > 0;
 }
 
-export async function removePitch(slug: string, visitor: string | null): Promise<void> {
+// Soft delete: the page is hidden at once and its text and screenshot are dropped; the row is kept for
+// seven days (so "how are my pitches?" can say the owner removed it) and then purged.
+export async function removePitch(slug: string, visitor: string | null): Promise<"removed" | "requested"> {
+  const rows = (await sql()`select showcase from pitches where slug = ${slug}`) as { showcase: boolean }[];
+  if (rows[0]?.showcase) {
+    await sql()`update pitches set removal_requested_at = coalesce(removal_requested_at, now()) where slug = ${slug}`;
+    return "requested";
+  }
   await sql()`
     update pitches set removed_at = now(), response_told_at = null, makeover = null, email = null,
       response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
-    where slug = ${slug} and removed_at is null`;
+    where slug = ${slug} and removed_at is null and showcase = false`;
   await sql()`delete from pitch_shots where slug = ${slug}`;
+  await purgeRemoved().catch(() => {});
+  return "removed";
+}
+
+// Pages the owner removed more than seven days ago are deleted for good (events and screen go with them).
+export async function purgeRemoved(): Promise<void> {
+  await sql()`delete from pitches where removed_at < now() - interval '7 days' and showcase = false`;
 }
 
 // ---------- the freelancer's view ----------
@@ -212,6 +228,7 @@ export type StatusRow = {
 };
 
 export async function statusRows(senderId: string, limit = 10): Promise<StatusRow[]> {
+  await purgeRemoved().catch(() => {});
   return (await sql()`
     select p.slug, p.place_id, p.site_url, p.site_title, p.status, p.kind, p.response, p.response_from_sender, p.removed_at, p.created_at,
       count(e.*) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor)::int as opens,

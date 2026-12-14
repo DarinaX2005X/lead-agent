@@ -166,6 +166,23 @@ async function fetchDetails(placeId: string, timeoutMs: number): Promise<PlaceDe
 // One Places call per request, shared by the page, its metadata and the share image.
 export const placeDetails = cache((placeId: string, timeoutMs = 3000) => fetchDetails(placeId, timeoutMs));
 
+// The studio opens one pitch's page several times (a render per draft) and reads the same details for
+// the design: one Places call per pitch for the run. Kept in this instance's memory only, for the length
+// of a run (ten minutes), never written to the database.
+const RUN_TTL_MS = 10 * 60_000;
+const runCache = new Map<string, { at: number; value: Promise<PlaceDetails | null> }>();
+export function placeDetailsForRun(placeId: string, timeoutMs = 3000): Promise<PlaceDetails | null> {
+  const now = Date.now();
+  for (const [k, v] of runCache) if (now - v.at > RUN_TTL_MS) runCache.delete(k);
+  const hit = runCache.get(placeId);
+  if (hit) return hit.value;
+  const value = fetchDetails(placeId, timeoutMs);
+  runCache.set(placeId, { at: now, value });
+  // a failed lookup is not remembered, so the next render can try again
+  value.then((v) => { if (!v) runCache.delete(placeId); }, () => runCache.delete(placeId));
+  return value;
+}
+
 // A short-lived Google photo URL (no API key in it) for the could-be window.
 export const photoUrl = cache(async (photoName: string | null): Promise<string | null> => {
   if (!photoName || !env.googleMapsKey || !/^places\/[\w-]+\/photos\/[\w-]+$/.test(photoName)) return null;

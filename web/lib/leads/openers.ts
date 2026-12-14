@@ -13,16 +13,31 @@ Rules:
 - No hype words (amazing, revolutionary, boost, skyrocket), no questions about "how are you".
 Return ONLY JSON: {"openers": [{"n": <number>, "text": "<opener>"}]} with one item per business in the same order.`;
 
+// Evidence sentences start with a capital ("No website at all..."); mid-sentence they must not.
+function lowerFirst(t: string): string {
+  return t.charAt(0).toLowerCase() + t.slice(1);
+}
+// Repairs a finding the model pasted in with its capital kept ("has No website", "with Only 3 reviews").
+function fixMidCaps(text: string, lead: Lead): string {
+  const ev = lead.reason.evidence.replace(/\.$/, "");
+  let out = text;
+  const first = ev.split(/\s+/)[0];
+  if (/^[A-Z][a-z]+$/.test(first)) {
+    out = out.replace(new RegExp(`(\\b(?:has|have|with|is|are|shows?|says?|and|but|that|because|:|,)\\s+)${first}\\b`, "g"), (_m, pre) => pre + lowerFirst(first));
+  }
+  return out;
+}
+
 export function templateOpener(lead: Lead, offerText: string): string {
   const f = lead.reason.evidence.replace(/\.$/, "");
-  return `I came across ${lead.name} and noticed one thing: ${f.charAt(0).toLowerCase()}${f.slice(1)}. I help local businesses fix exactly this with ${offerText}, and I can show you what it would look like.`;
+  return `I came across ${lead.name} and noticed one thing: ${lowerFirst(f)}. I help local businesses fix exactly this with ${offerText}, and I can show you what it would look like.`;
 }
 
 export async function writeOpeners(leads: Lead[], offerText: string, timeoutMs: number): Promise<string[]> {
   if (!leads.length) return [];
   const fallback = leads.map((l) => templateOpener(l, offerText));
   try {
-    const input = leads.map((l) => ({ n: l.n, business: l.name, type: l.primaryType, finding: l.reason.evidence }));
+    const input = leads.map((l) => ({ n: l.n, business: l.name, type: l.primaryType, finding: lowerFirst(l.reason.evidence) }));
     const out = await chatJson<{ openers?: { n: number; text: string }[] }>({
       system: SYSTEM,
       user: `The freelancer sells: ${offerText}.\nBusinesses:\n${JSON.stringify(input)}`,
@@ -30,7 +45,8 @@ export async function writeOpeners(leads: Lead[], offerText: string, timeoutMs: 
       timeoutMs,
     });
     return leads.map((l, i) => {
-      const t = out.openers?.find((o) => o.n === l.n)?.text?.trim();
+      const raw = out.openers?.find((o) => o.n === l.n)?.text?.trim();
+      const t = raw ? fixMidCaps(raw, l) : raw;
       // keep the model's line only if it is a sane length and names the business
       return t && t.length > 20 && t.length < 320 && t.toLowerCase().includes(l.name.toLowerCase().split(/[\s,&-]+/)[0]) ? t : fallback[i];
     });

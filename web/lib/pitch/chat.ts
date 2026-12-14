@@ -127,7 +127,7 @@ export async function statusReply(senderId: string): Promise<string> {
   const lines = rows.map((r, i) => {
     const name = `**${names[i]}**`;
     const page = `[page](${pageUrl(r.slug)})`;
-    if (r.removed_at) return `${i + 1}. ${name} asked to remove the page, so it is taken down.`;
+    if (r.removed_at) return `${i + 1}. ${name}: the owner removed this page, so it is taken down.`;
     if (r.status === "capturing") return `${i + 1}. ${name}: the page is still being prepared. ${page}`;
     let s: string;
     if (!r.opens) s = r.response ? `${name} ${answerWords(r)}` : `${name} has not opened it yet`;
@@ -149,7 +149,7 @@ export async function newsLines(senderId: string): Promise<string | null> {
   const names = await namesFor(rows);
   const lines = rows.map((r, i) =>
     r.removed_at
-      ? `${names[i]} asked to remove their proof page, so it is taken down.`
+      ? `${names[i]}: the owner removed this proof page, so it is taken down.`
       : `${names[i]} ${answerWords(r)} on their proof page.${r.response === "want" ? " Worth writing to them today." : ""}`,
   );
   return `**News:** ${lines.join(" ")}`;

@@ -3,6 +3,7 @@
 // Places content (name, rating, reviews, hours, photo) is fetched live here and never stored.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
 import { Suspense } from "react";
 import { archivo } from "@/styles/fonts";
 import "@/styles/frontage.css";
@@ -17,7 +18,8 @@ import type { ReplyState } from "@/components/ui/Reply";
 import { getPitch, getSigner, type PitchRow } from "@/lib/pitch/store";
 import { photoUrl, placeDetails, type PlaceDetails } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
-import { baseUrl } from "@/lib/pitch/run";
+import { baseUrl, previewToken } from "@/lib/pitch/run";
+import { VISITOR_COOKIE, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
 import { parseCouldBeSpec } from "@/lib/couldbe";
 import { studioProgress } from "@/lib/studio/store";
 import { ProofClient, RemoveControl } from "./ProofClient";
@@ -56,11 +58,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default function ProofPage({ params }: Props) {
+export default function ProofPage({ params, searchParams }: Props) {
   return (
     <div className={`${archivo.variable} ft-root pf-root`}>
       <Suspense fallback={<Street pavement={140} seed={11} className="pf-street"><div className="pf-wrap pf-wait" /></Street>}>
-        <Proof params={params} />
+        <Proof params={params} searchParams={searchParams} />
       </Suspense>
     </div>
   );
@@ -79,10 +81,15 @@ function captureState(p: PitchRow, name: string, host: string): CaptureState {
   return { kind: "ready", src: `/p/${p.slug}/shot.jpg`, alt: `${host} on a 390 px phone screen, as Chrome showed it on ${when}` };
 }
 
-async function Proof({ params }: { params: Props["params"] }) {
+async function Proof({ params, searchParams }: { params: Props["params"]; searchParams: Props["searchParams"] }) {
   const { slug } = await params;
   const p = await getPitch(slug);
   if (!p) notFound();
+  // The freelancer's own browser (their preview link, or the cookie it was given): it never gets the remove action.
+  const you = (await searchParams).you;
+  const cookieVisitor = visitorFromCookieHeader(`${VISITOR_COOKIE}=${(await cookies()).get(VISITOR_COOKIE)?.value ?? ""}`);
+  const isSender = (typeof you === "string" && sameString(you, previewToken(slug))) || Boolean(cookieVisitor && p.sender_visitor === cookieVisitor);
+  const removeMode = isSender ? "sender" : p.showcase ? (p.removal_requested_at ? "requested" : "showcase") : "owner";
 
   if (p.removed_at) {
     return (
@@ -204,7 +211,7 @@ async function Proof({ params }: { params: Props["params"] }) {
             </p>
           </div>
           <div className="pf-foot__end">
-            <RemoveControl slug={p.slug} />
+            <RemoveControl slug={p.slug} mode={removeMode} />
             <span className="pf-foot__sign">
               <Mark size={22} />
               <TextLink href="/" className="ft-small">
