@@ -1,12 +1,14 @@
 // Dev check: runs the real designer model on the four kit businesses and shows the result with its issues.
 // Each load costs four model calls; /kit itself shows stored results.
 import { connection } from "next/server";
+import { notFound } from "next/navigation";
 import { generateCouldBeSpec } from "@/lib/couldbe";
 import { Phone } from "@/components/ui/Phone";
 import { CouldBe } from "@/components/ui/CouldBe";
 import { KIT_BUSINESSES, inputFor } from "../site-texts";
 
 export default async function LivePage() {
+  if (process.env.NODE_ENV === "production") notFound();
   await connection();
   const results = await Promise.all(
     KIT_BUSINESSES.map(async (d) => {
