@@ -106,7 +106,7 @@ else {
     const used = b?.kind === "leads" && /in Phoenix/i.test(b.text) && /websites/.test(b.text) && bms < LIMIT_MS;
     (used ? pass : fail)("a bare city runs the search with what was said before", `${bms} ms: ${b?.text?.split("\n")[0]}`);
     const [c, cms] = await timed(() => talk("only the ones without a website"));
-    c?.kind === "leads" && cms < LIMIT_MS ? pass("filter on the shown search", `${cms} ms: ${c.text.split("\n")[0]}`) : fail("filter on the shown search", `kind=${c?.kind}`);
+    c?.kind === "leads" && /without a website/.test(c.text) && cms < LIMIT_MS ? pass("filter on the shown search", `${cms} ms: ${c.text.split("\n")[0]}`) : fail("filter on the shown search", `kind=${c?.kind}`);
     const [d] = await timed(() => talk("another city"));
     d?.kind === "clarify" && /city/i.test(d.text) ? pass("another city asks which one") : fail("another city", `kind=${d?.kind} ${d?.text?.slice(0, 80)}`);
   }

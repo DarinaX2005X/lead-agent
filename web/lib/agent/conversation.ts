@@ -86,29 +86,48 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
     const intent = ["search", "more", "status", "help", "confirm", "other"].includes(String(raw.intent)) ? (raw.intent as Understood["intent"]) : "other";
     const offer = (OFFERS as readonly string[]).includes(String(raw.offer)) ? (raw.offer as Offer) : null;
     const ask = clean(raw.ask, 220);
+    // the model sometimes repeats what is already known as if the message said it; only new values count
+    const same = (a: string | null, b: string | null) => Boolean(a && b && a.toLowerCase().replace(/,.*$/, "") === b.toLowerCase().replace(/,.*$/, ""));
+    const niche = clean(raw.niche, 50)?.toLowerCase() ?? null;
+    const city = clean(raw.city, 60);
+    const ruleFilter = filterFromText(text);
     return {
-      intent,
+      intent: ruleFilter && intent === "other" ? "search" : intent,
       offer,
       // their own short words ("websites", "SEO"); a long phrase reads badly in "could use …"
       offerText: (() => {
         const t = clean(raw.offerText, 30);
         return t && t.split(/\s+/).length <= 3 && !/\b(build|make|do|for)\b/i.test(t) ? t : null;
       })(),
-      niche: clean(raw.niche, 50)?.toLowerCase() ?? null,
-      city: clean(raw.city, 60),
-      count: Number.isFinite(Number(raw.count)) && Number(raw.count) > 0 ? Math.min(10, Math.round(Number(raw.count))) : null,
-      filter: (FILTERS as readonly string[]).includes(String(raw.filter)) ? (raw.filter as Filter) : null,
+      niche: niche && !(same(niche, known.niche) && !text.toLowerCase().includes(niche)) ? niche : null,
+      city: city && !(same(city, known.city) && !text.toLowerCase().includes(city.toLowerCase().replace(/,.*$/, ""))) ? city : null,
+      // a number of leads only when the message has a figure in it ("show me 8")
+      count: /\b\d{1,2}\b/.test(text) && Number.isFinite(Number(raw.count)) && Number(raw.count) > 0 ? Math.min(10, Math.round(Number(raw.count))) : null,
+      filter: ruleFilter ?? ((FILTERS as readonly string[]).includes(String(raw.filter)) ? (raw.filter as Filter) : null),
       // a question with no figures and no exclamation, or nothing
       ask: ask && ask.includes("?") && !/\d|!/.test(ask) && ask.split(/\s+/).length <= 32 ? ask : null,
     };
   } catch {
     // the model is unavailable: the rule-based reader of lib/leads
     const r = await parseRequest(text);
+    const filter = filterFromText(text);
+    if (filter) return { intent: "search", offer: null, offerText: null, niche: null, city: null, count: null, filter, ask: null };
     if (r.intent === "search") return { intent: "search", offer: r.offer, offerText: r.offerText, niche: r.niche, city: r.city, count: r.count, filter: null, ask: null };
     if (r.intent === "clarify") return { intent: "search", offer: r.partial.offer ?? null, offerText: r.partial.offerText ?? null, niche: r.partial.niche ?? null, city: r.partial.city ?? null, count: null, filter: null, ask: null };
     if (r.intent === "more" || r.intent === "status" || r.intent === "help") return { intent: r.intent, offer: null, offerText: null, niche: null, city: null, count: null, filter: null, ask: null };
     return { intent: "other", offer: null, offerText: null, niche: null, city: null, count: null, filter: null, ask: null };
   }
+}
+
+// Narrowing requests are read by rules as well, so they never depend on the model's mood.
+export function filterFromText(text: string): Filter | null {
+  const t = text.toLowerCase();
+  if (/\b(without|no|don'?t have|do not have|lack(ing)?|missing)\s+(an?\s+)?(web\s?site|site)s?\b/.test(t)) return "no_website";
+  if (/\b(without|no|don'?t have|do not have)\s+(an?\s+)?(online\s+)?(booking|scheduling|appointments?)\b/.test(t)) return "no_online_booking";
+  if (/\b(low|bad|poor|weak)\s+(google\s+)?(rating|reviews?)\b/.test(t)) return "low_rating";
+  if (/\bnot\s+(mobile|phone)[\s-]?(friendly|ready)|\bnot built for phones\b/.test(t)) return "not_mobile";
+  if (/\b(old|outdated|dated|ancient)\s+(web\s?)?sites?\b/.test(t)) return "old_site";
+  return null;
 }
 
 // What to start with when the kind of business is missing: where that offer usually has the most need.
