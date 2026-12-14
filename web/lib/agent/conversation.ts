@@ -97,7 +97,8 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
       // their own short words ("websites", "SEO"); a long phrase reads badly in "could use …"
       offerText: (() => {
         const t = clean(raw.offerText, 30);
-        return t && t.split(/\s+/).length <= 3 && !/\b(build|make|do|for)\b/i.test(t) ? t : null;
+        const v = t?.replace(/\bweb sites?\b/i, "websites") ?? null;
+        return v && v.split(/\s+/).length <= 3 && !/\b(build|make|do|for)\b/i.test(v) ? v : null;
       })(),
       niche: niche && !(same(niche, known.niche) && !text.toLowerCase().includes(niche)) ? niche : null,
       city: city && !(same(city, known.city) && !text.toLowerCase().includes(city.toLowerCase().replace(/,.*$/, ""))) ? city : null,

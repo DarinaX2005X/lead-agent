@@ -189,12 +189,16 @@ async function handleTurn(msg: AgentMessage, started: number): Promise<AgentRepl
 
     // nothing new and this exact search already shown ("thanks", "ok", "find me clients" again): say what can come next
     const tookProposal = !known.niche && Boolean(known.proposedNiche) && next.niche === known.proposedNiche;
-    const nothingNew = !u.offer && !u.niche && !u.city && !u.filter && !tookProposal;
+    // saying again what they sell is not a new request; a different offer re-ranks the same businesses
+    const offerIsNew = Boolean(u.offer && u.offer !== known.offer);
+    const nothingNew = !offerIsNew && !u.niche && !u.city && !u.filter && !tookProposal;
     const sameAsShown = latest && latest.niche === next.niche && latest.city === next.city;
     if (nothingNew && next.niche && next.city && (u.intent !== "search" || sameAsShown))
       return reply(
         "clarify",
-        `Say **"more"** for the next ${next.niche} in ${next.city}, name another city or kind of business, or say **"pitch"** with a number from the list.`,
+        u.offer
+          ? `Got it. Last time I looked at ${next.niche} in ${next.city} for you: say **"more"** for the next ones, name another city or kind of business, or say **"pitch"** with a number from that list.`
+          : `Say **"more"** for the next ${next.niche} in ${next.city}, name another city or kind of business, or say **"pitch"** with a number from the list.`,
       );
 
     const missing = { city: !next.city, niche: !next.niche };
