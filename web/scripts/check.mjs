@@ -106,13 +106,16 @@ else {
         : fail("proof page", `status ${page.status}`);
       const og = await fetch(`${base}/p/${slug}/og.png`).catch(() => ({ status: 0, headers: new Headers() }));
       og.status === 200 && /image\/png/.test(og.headers.get("content-type") || "") ? pass("share image 200") : fail("share image", `status ${og.status}`);
-      if (/I opened|I'm opening/.test(pj.text)) {
-        // a capture that outlived the chat reply lands on the page by itself: wait for it
-        let shot = { status: 0, headers: new Headers() };
-        for (let i = 0; i < 20 && shot.status !== 200; i++) {
-          shot = await fetch(`${base}/p/${slug}/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
-          if (shot.status !== 200) await fetch(`${base}/api/p/${slug}/status`).then(() => new Promise((r) => setTimeout(r, 1500)));
-        }
+      // a capture that outlived the chat reply lands on the page by itself: wait for it
+      let cap = null;
+      for (let i = 0; i < 25; i++) {
+        cap = await fetch(`${base}/api/p/${slug}/status`).then((r) => r.json()).catch(() => null);
+        if (cap && cap.status !== "capturing") break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      if (!cap || cap.status === "capturing") fail("capture landed on the page", "still capturing after 40 s");
+      else if (cap.status === "ready" && cap.kind === "site") {
+        const shot = await fetch(`${base}/p/${slug}/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
         shot.status === 200 && /image\/jpeg/.test(shot.headers.get("content-type") || "") ? pass("today's phone screen 200") : fail("today's phone screen", `status ${shot.status}`);
       }
       const ev = await fetch(`${base}/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "open" }) }).catch(() => ({ status: 0 }));

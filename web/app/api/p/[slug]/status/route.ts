@@ -25,7 +25,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/p/[slug]/status
     }
   }
   return Response.json(
-    { status: p.status, step: p.step, design: p.couldbe_status, removed: Boolean(p.removed_at) },
+    { status: p.status, kind: p.kind, step: p.step, design: p.couldbe_status, removed: Boolean(p.removed_at) },
     { headers: { "cache-control": "no-store" } },
   );
 }

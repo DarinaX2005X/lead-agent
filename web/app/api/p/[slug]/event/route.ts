@@ -17,9 +17,12 @@ const Body = z.object({
 
 const COOKIE = "ft_v";
 
+// The visitor cookie is "<id>.<signature>": only an id this server issued and signed is trusted.
+const sign = (id: string) => createHmac("sha256", `${env.agentToken ?? "frontage"}:visitor`).update(id).digest("base64url").slice(0, 16);
+
 function visitorFrom(req: Request): string | null {
-  const m = req.headers.get("cookie")?.match(/(?:^|;\s*)ft_v=([A-Za-z0-9_-]{12,40})/);
-  return m ? m[1] : null;
+  const m = req.headers.get("cookie")?.match(/(?:^|;\s*)ft_v=([A-Za-z0-9_-]{12,40})\.([A-Za-z0-9_-]{16})/);
+  return m && same(m[2], sign(m[1])) ? m[1] : null;
 }
 
 function same(a: string, b: string): boolean {
@@ -55,7 +58,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
   const withCookie = (res: Response) => {
     if (fresh) {
       const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
-      res.headers.append("set-cookie", `${COOKIE}=${visitor}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure}`);
+      res.headers.append("set-cookie", `${COOKIE}=${visitor}.${sign(visitor!)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure}`);
     }
     return res;
   };
@@ -77,12 +80,13 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
       }
       return withCookie(new Response(null, { status: 204 }));
     }
-    // Removing is idempotent and always allowed. An answer is limited per client only, so nobody else
-    // can use up the owner's ability to answer.
+    // Removing is idempotent and always allowed. An answer is limited per network address (as the
+    // platform saw it), then by a small per-page ceiling; past either it is accepted but not recorded.
     if (body.type === "remove") await removePitch(slug, visitor);
     else {
-      if (!(await takeQuota(`ans:${slug}:${client}`, 20))) return Response.json({ error: "busy" }, { status: 429 });
-      await setResponse(slug, body.type, visitor);
+      const record = (await takeQuota(`ans:${slug}:${ipKey}`, 20)) && (await takeQuota(`ans:${slug}`, 200));
+      if (record) await setResponse(slug, body.type, visitor);
+      return withCookie(new Response(null, { status: 204 }));
     }
   } catch (e) {
     console.error("proof event failed", (e as Error).message);
