@@ -107,23 +107,26 @@ async function step<T>(c: Ctx, stage: StudioStage, round: number, label: string,
 
 async function ask<T>(c: Ctx, s: StudioStep, system: string, user: string, capMs: number, reserveMs: number, quickRetry: boolean): Promise<T | null> {
   const think = Math.min(capMs, left(c) - reserveMs);
+  // asi1-mini answers in about a second: it runs alongside as the backup, so a slow asi1 (its latency
+  // swings from 6 to 25 s under load) never leaves a step without an answer or the loop over budget
+  const quick = quickRetry
+    ? chatJson<T>({ system, user, maxTokens: 1200, timeoutMs: Math.max(3000, Math.min(12_000, left(c) - reserveMs)), model: MODEL.quick }).catch((e) => {
+        console.log("studio", c.slug, s.stage, MODEL.quick, (e as Error).message);
+        return null;
+      })
+    : Promise.resolve(null);
   if (think >= 4000) {
     try {
+      const out = await chatJson<T>({ system, user, maxTokens: 7000, timeoutMs: think, model: MODEL.think });
       s.model = MODEL.think;
-      return await chatJson<T>({ system, user, maxTokens: 7000, timeoutMs: think, model: MODEL.think });
+      return out;
     } catch (e) {
       console.log("studio", c.slug, s.stage, MODEL.think, (e as Error).message);
     }
   }
-  if (quickRetry && left(c) - reserveMs >= 3000) {
-    try {
-      s.model = MODEL.quick;
-      return await chatJson<T>({ system, user, maxTokens: 1200, timeoutMs: Math.min(9000, left(c) - reserveMs), model: MODEL.quick });
-    } catch (e) {
-      console.log("studio", c.slug, s.stage, MODEL.quick, (e as Error).message);
-    }
-  }
-  return null;
+  const q = await quick;
+  if (q) s.model = MODEL.quick;
+  return q;
 }
 
 // ---------- 1. art direction ----------
@@ -174,6 +177,9 @@ function ownWordsOnly(c: Ctx, s: CouldBeSpec): CouldBeSpec {
     const rest = h.slice(colon + 1).trim();
     if (rest.split(/\s+/).length >= 2) s.copy.headline = rest.charAt(0).toUpperCase() + rest.slice(1);
   }
+  // a line cut at its length cap must not end on a dangling word ("in Tucson and Southern")
+  const cut = c.input.tagline && c.input.tagline.length > 64 && c.input.tagline.includes(s.copy.headline.replace(/^.*?:\s*/, "").slice(0, 20));
+  if (cut) s.copy.headline = s.copy.headline.replace(/\s+(and|or|&)\s+\S+$/i, "").replace(/\s+(and|or|in|of|for|with|to|the|&)$/i, "");
   if (c.input.siteText) return s;
   s.copy = { ...s.copy, sub: null, cta: null, servicesTitle: null, reviewsTitle: null, serviceNotes: [] };
   s.siteFacts = { since: null, licence: null, promise: null };
@@ -215,7 +221,7 @@ async function write(c: Ctx, d: Direction): Promise<Draft> {
     },
     "Used their own tagline: the copywriter did not answer in time",
   );
-  return draft ?? { n: 1, spec: fitToData(fb, c.input), by: d.by === "model" ? "model" : "fallback", changed: [] };
+  return draft ?? { n: 1, spec: ownWordsOnly(c, fitToData(fb, c.input)), by: d.by === "model" ? "model" : "fallback", changed: [] };
 }
 
 // ---------- 3. render in the Luxor Chrome + measured audit ----------
