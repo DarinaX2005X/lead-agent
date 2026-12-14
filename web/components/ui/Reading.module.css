@@ -31,20 +31,13 @@
   font-variation-settings: "wdth" var(--w-reading);
   color: var(--ink-2);
 }
-/* the tape's mark beside the figure: red when it is a fault, green within range */
-.value::before {
-  content: "";
-  align-self: stretch;
-  width: 4px;
-  margin: 6px 10px 6px 0;
-  border-radius: 1px;
-  background: var(--rule-strong);
+/* the judgment is said in the meaning sentence and shown on the tape;
+   the figure itself stays ink, so the page never shouts at the owner */
+.reading[data-tone="fault"] .meaning strong {
+  color: var(--fault);
 }
-.reading[data-tone="fault"] .value::before {
-  background: var(--fault);
-}
-.reading[data-tone="good"] .value::before {
-  background: var(--good);
+.reading[data-tone="good"] .meaning strong {
+  color: var(--good);
 }
 .meaning {
   font-size: 17px;

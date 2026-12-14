@@ -7,9 +7,21 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { chromium } from "playwright";
 import { timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
+import ipaddr from "ipaddr.js";
 
 const PORT = Number(process.env.CAPTURE_PORT || 8080);
-const TOKEN = process.env.CAPTURE_TOKEN || "";
+// The shared secret lives in a file readable only by this user (chmod 600), written by provision.mjs.
+// It is never put in Chrome's environment, and no API keys exist inside the sandbox at all.
+const TOKEN_FILE = process.env.CAPTURE_TOKEN_FILE || "/home/tenki/cap/.token";
+const TOKEN = (() => {
+  try {
+    return fs.readFileSync(TOKEN_FILE, "utf8").trim();
+  } catch {
+    return process.env.CAPTURE_TOKEN || "";
+  }
+})();
+delete process.env.CAPTURE_TOKEN;
 const MAX_HTML = 400_000;
 const PHONE = {
   viewport: { width: 390, height: 844 },
@@ -21,20 +33,34 @@ const PHONE = {
   locale: "en-US",
 };
 
+// Chrome gets a minimal environment (no tokens). Its own sandbox is used when the kernel allows it
+// (the capture server runs as the unprivileged "tenki" user); --no-sandbox is a logged fallback only.
+const CHROME_ENV = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME || "/home/tenki", LANG: "en_US.UTF-8" };
+const CHROME_ARGS = ["--disable-dev-shm-usage", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
+export let chromeSandboxed = null;
+
+async function launchBrowser() {
+  const common = {
+    env: CHROME_ENV,
+    // All traffic through the egress guard; "<-loopback>" removes Chrome's implicit localhost bypass.
+    proxy: { server: `http://127.0.0.1:${EGRESS_PORT}`, bypass: "<-loopback>" },
+  };
+  try {
+    const b = await chromium.launch({ ...common, chromiumSandbox: true, args: CHROME_ARGS });
+    chromeSandboxed = true;
+    return b;
+  } catch (e) {
+    console.error("Chrome sandbox unavailable, falling back to --no-sandbox:", String(e.message || e).split("\n")[0]);
+    const b = await chromium.launch({ ...common, chromiumSandbox: false, args: CHROME_ARGS });
+    chromeSandboxed = false;
+    return b;
+  }
+}
+
 let browserPromise = null;
 function getBrowser() {
   if (!browserPromise) {
-    browserPromise = chromium
-      .launch({
-        args: [
-          "--no-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-quic",
-          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-        ],
-        // All traffic through the egress guard; "<-loopback>" removes Chrome's implicit localhost bypass.
-        proxy: { server: `http://127.0.0.1:${EGRESS_PORT}`, bypass: "<-loopback>" },
-      })
+    browserPromise = launchBrowser()
       .then((b) => {
         b.on("disconnected", () => (browserPromise = null));
         return b;
@@ -55,51 +81,31 @@ function getBrowser() {
 // sandbox's metadata service, loopback or private networks.
 const EGRESS_PORT = Number(process.env.EGRESS_PORT || 8081);
 
-function isPrivateV4(ip) {
-  const [a, b, c] = ip.split(".").map(Number);
-  return (
-    a === 0 || a === 10 || a === 127 || a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) || // CGNAT
-    (a === 169 && b === 254) || // link-local, cloud metadata
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 192 && b === 0 && c === 0) || // IETF protocol assignments
-    (a === 192 && b === 0 && c === 2) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) ||
-    (a === 198 && (b === 18 || b === 19)) // benchmarking
-  );
+// Allowlist, parsed by ipaddr.js: IPv4 only when its range is plain "unicast"; IPv6 only when it is
+// global unicast (2000::/3) and not a special range. IPv4-mapped IPv6 is judged by its embedded IPv4;
+// other embedded forms (NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo 2001::/32, ::/96) are refused.
+export function isPublicIp(ip) {
+  if (!ipaddr.isValid(ip)) return false;
+  let addr = ipaddr.parse(ip);
+  if (addr.kind() === "ipv6" && addr.isIPv4MappedAddress()) addr = addr.toIPv4Address();
+  if (addr.kind() === "ipv4") return addr.range() === "unicast";
+  if (addr.range() !== "unicast") return false;
+  return (addr.parts[0] & 0xe000) === 0x2000;
 }
 
 export function isPrivateIp(ip) {
-  if (net.isIPv4(ip)) return isPrivateV4(ip);
-  if (!net.isIPv6(ip)) return true;
-  const v = ip.toLowerCase();
-  // IPv4-mapped / -compatible forms: ::ffff:a.b.c.d, ::ffff:7f00:1, ::a.b.c.d
-  const mappedDotted = v.match(/^(?:::ffff:|::)(\d+\.\d+\.\d+\.\d+)$/);
-  if (mappedDotted) return isPrivateV4(mappedDotted[1]);
-  const mappedHex = v.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16), lo = parseInt(mappedHex[2], 16);
-    return isPrivateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-  }
-  return (
-    v === "::" || v === "::1" ||
-    v.startsWith("64:ff9b:") || // NAT64 can embed any v4 address
-    v.startsWith("fc") || v.startsWith("fd") || // unique local
-    /^fe[89ab]/.test(v) || // link-local
-    v.startsWith("ff") || // multicast
-    v.startsWith("2001:db8") || v.startsWith("::ffff:")
-  );
+  return !isPublicIp(ip);
 }
 
 async function resolvePublic(hostname) {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (net.isIP(host)) {
-    if (isPrivateIp(host)) throw Object.assign(new Error("private_address"), { code: "invalid_url" });
+    if (!isPublicIp(host)) throw Object.assign(new Error("private_address"), { code: "invalid_url" });
     return host;
   }
   const addrs = await dns.lookup(host, { all: true }).catch(() => []);
   if (!addrs.length) throw Object.assign(new Error("dns_failed"), { code: "unreachable" });
-  if (addrs.some((a) => isPrivateIp(a.address))) throw Object.assign(new Error("private_address"), { code: "invalid_url" });
+  if (addrs.some((a) => !isPublicIp(a.address))) throw Object.assign(new Error("private_address"), { code: "invalid_url" });
   return addrs[0].address;
 }
 
@@ -298,7 +304,7 @@ http
     try {
       if (req.method === "GET" && req.url === "/health") {
         const b = await getBrowser();
-        return send(res, 200, { ok: true, browser: b.version() });
+        return send(res, 200, { ok: true, browser: b.version(), chromeSandboxed });
       }
       if (req.method === "POST" && req.url === "/capture") {
         if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });

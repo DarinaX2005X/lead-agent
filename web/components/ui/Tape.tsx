@@ -20,7 +20,10 @@ export function Tape({
   stage,
   rangeSource,
   pull = true,
+  ranges = true,
 }: {
+  /* show the good and slow ranges under the scale */
+  ranges?: boolean;
   /* measured seconds; ignored while running */
   value?: number | null;
   state?: TapeState;
@@ -107,16 +110,18 @@ export function Tape({
         </span>
       </div>
 
-      <div className={styles.ranges} aria-hidden>
-        <span className={styles.good} style={{ width: `${(goodUntil / max) * 100}%` }}>
-          <span className="t-small">Good under {goodUntil} {unit}</span>
-        </span>
-        {slowFrom < max ? (
-          <span className={styles.slow} style={{ left: `${(slowFrom / max) * 100}%` }}>
-            <span className="t-small">Slow after {slowFrom} {unit}</span>
+      {ranges ? (
+        <div className={styles.ranges} aria-hidden>
+          <span className={styles.good} style={{ width: `${(goodUntil / max) * 100}%` }}>
+            <span className="t-small">Good under {goodUntil} {unit}</span>
           </span>
-        ) : null}
-      </div>
+          {slowFrom < max ? (
+            <span className={styles.slow} style={{ left: `${(slowFrom / max) * 100}%` }}>
+              <span className="t-small">Slow after {slowFrom} {unit}</span>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {state === "running" && stage ? <figcaption className={styles.stage}>{stage}</figcaption> : null}
       {rangeSource && state !== "running" ? (
         <figcaption className={`${styles.source} t-small hint`}>Ranges from {rangeSource}</figcaption>

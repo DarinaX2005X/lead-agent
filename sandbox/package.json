@@ -1,0 +1,15 @@
+{
+  "name": "lead-capture-sandbox",
+  "private": true,
+  "type": "module",
+  "description": "Luxor sandbox with real Chrome: provisioning script and the capture server that runs inside it",
+  "scripts": {
+    "setup": "node provision.mjs setup",
+    "deploy": "node provision.mjs deploy",
+    "status": "node provision.mjs status"
+  },
+  "dependencies": {
+    "@luxorai/sandbox": "1.12.1"
+  },
+  "engines": { "node": ">=22" }
+}
