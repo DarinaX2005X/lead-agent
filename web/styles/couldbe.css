@@ -1,0 +1,217 @@
+/* The could-be page: a mobile site for one local business, designed per business by a spec (lib/couldbe).
+   It is the business's own lit shopfront, not Frontage's. Palette and type arrive as --cb-* variables.
+   Designed at 390 px; works from 320 px up. Corners: 20 fascia and bands, 16 plates and photos, 12 buttons. */
+
+.ft-cb {
+  --cb-paint: #2e3440;
+  --cb-on-paint: #f4f1ea;
+  --cb-paper: #f4f2ee;
+  --cb-plate: #e7e4de;
+  --cb-ink: #1c1f24;
+  --cb-quiet: #585c63;
+  --cb-line: rgba(28, 31, 36, 0.14);
+  --cb-star: #c98a1e;
+  --cb-paint-text: var(--cb-paint);
+  --cb-display: var(--font-archivo);
+  --cb-body: var(--font-archivo);
+  --cb-weight: 800;
+  --cb-wdth: 125;
+  --cb-case: none;
+  --cb-tracking: -0.01em;
+  --cb-scale: 1;
+  position: relative;
+  min-height: 100%;
+  background: var(--cb-paper);
+  color: var(--cb-ink);
+  font: 400 16px/1.5 var(--cb-body), "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 20px;
+}
+
+/* the display voice: names and headings */
+.ft-cb__name,
+.ft-cb__headline,
+.ft-cb__h,
+.ft-cb__sign,
+.ft-cb__band-name,
+.ft-cb__rating b,
+.ft-cb__fact {
+  font-family: var(--cb-display), "Helvetica Neue", Arial, sans-serif;
+  font-weight: var(--cb-weight);
+  font-variation-settings: "wdth" var(--cb-wdth);
+  letter-spacing: var(--cb-tracking);
+}
+.ft-cb__name,
+.ft-cb__sign,
+.ft-cb__band-name,
+.ft-cb__h { text-transform: var(--cb-case); }
+
+/* ---------- fascia board (board, window, proof heroes) ---------- */
+/* the board hero is the top of the page in the business's own colour, edge to edge: their front */
+.ft-cb__fascia {
+  position: relative;
+  margin: 0;
+  padding: 64px 24px 34px;
+  border-radius: 0 0 28px 28px;
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 45%), var(--cb-paint);
+  color: var(--cb-on-paint);
+  box-shadow: 0 14px 28px -18px rgba(0, 0, 0, 0.55);
+}
+.ft-cb__name {
+  margin: 0;
+  line-height: 0.94;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.ft-cb__name[data-len="s"] { font-size: calc(60px * var(--cb-scale)); }
+.ft-cb__name[data-len="m"] { font-size: calc(46px * var(--cb-scale)); }
+.ft-cb__name[data-len="l"] { font-size: calc(35px * var(--cb-scale)); line-height: 1; }
+.ft-cb__tagline { margin: 16px 0 0; font: 400 18px/1.4 var(--cb-body); color: var(--cb-on-paint); text-wrap: pretty; }
+.ft-cb__fascia[data-compact] { padding: 22px 22px 20px; }
+
+/* ---------- window hero: the photo is the shop window, the board overlaps its lower edge ---------- */
+.ft-cb__shopwindow { position: relative; margin: 0; aspect-ratio: 4 / 4.2; overflow: hidden; background: var(--cb-plate); }
+.ft-cb__shopwindow img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ft-cb__shopwindow figcaption,
+.ft-cb__gallery figcaption {
+  position: absolute; right: 10px; top: 8px; font: 400 11px/1.3 var(--cb-body); color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.ft-cb__fascia[data-overlap] { margin: -84px 12px 0; padding: 26px 22px 24px; border-radius: 24px; z-index: 1; box-shadow: 0 18px 30px -16px rgba(0, 0, 0, 0.6); }
+
+/* ---------- statement hero: a field of their paint, one plain sentence ---------- */
+.ft-cb__statement {
+  position: relative;
+  min-height: 560px;
+  display: flex;
+  flex-direction: column;
+  padding: 30px 24px 28px;
+  background: linear-gradient(170deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 40%), var(--cb-paint);
+  color: var(--cb-on-paint);
+  border-radius: 0 0 28px 28px;
+  overflow: hidden;
+}
+.ft-cb__sign { margin: 0 0 auto; padding-bottom: 40px; font-size: calc(20px * var(--cb-scale)); line-height: 1.15; }
+.ft-cb__headline { margin: 0; font-size: calc(46px * var(--cb-scale)); line-height: 0.98; text-wrap: balance; }
+.ft-cb__sub { margin: 16px 0 0; font: 400 18px/1.45 var(--cb-body); color: var(--cb-on-paint); text-wrap: pretty; }
+.ft-cb__hero-actions { display: grid; gap: 10px; margin-top: 24px; }
+
+/* ---------- proof hero: the proof is the subject, the name is the sign above it ---------- */
+.ft-cb__proofhero {
+  position: relative;
+  padding: 0 0 26px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--cb-paint) 10%, var(--cb-paper)), var(--cb-paper));
+  border-bottom: 1px solid var(--cb-line);
+}
+.ft-cb__proofhero .ft-cb__sign {
+  margin: 0;
+  padding: 22px 24px 18px;
+  background: var(--cb-paint);
+  color: var(--cb-on-paint);
+  font-size: calc(21px * var(--cb-scale));
+  line-height: 1.1;
+}
+.ft-cb__line { margin: 16px 24px 0; font: 400 18px/1.4 var(--cb-body); color: var(--cb-ink); text-wrap: balance; }
+.ft-cb__proof { margin: 20px 24px 0; }
+.ft-cb__proof[data-size="hero"] { margin: 30px 24px 0; }
+.ft-cb__proof[data-size="hero"] .ft-cb__fact {
+  display: block;
+  font-size: calc(58px * var(--cb-scale));
+  line-height: 0.96;
+  color: var(--cb-paint-text);
+  text-wrap: balance;
+  text-transform: var(--cb-case);
+}
+.ft-cb__rating { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 14px; }
+.ft-cb__rating b { font-size: 48px; line-height: 1; }
+.ft-cb__proof[data-size="hero"] .ft-cb__rating b { font-size: 96px; letter-spacing: -0.03em; color: var(--cb-paint-text); }
+.ft-cb__stars { display: flex; gap: 2px; color: var(--cb-star); }
+.ft-cb__stars svg { width: 18px; height: 18px; }
+.ft-cb__proof[data-size="hero"] .ft-cb__stars svg { width: 22px; height: 22px; }
+.ft-cb__count { display: block; font: 400 14px/1.35 var(--cb-body); color: var(--cb-quiet); margin-top: 4px; }
+.ft-cb__quote { margin: 18px 0 0; padding: 0 0 0 0; }
+.ft-cb__quote blockquote { margin: 0; font: 400 19px/1.45 var(--cb-body); }
+.ft-cb__quote blockquote::before { content: "\201C"; }
+.ft-cb__quote blockquote::after { content: "\201D"; }
+.ft-cb__quote figcaption { margin-top: 8px; font: 600 14px/1.3 var(--cb-body); color: var(--cb-quiet); }
+.ft-cb__fact { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 19px; line-height: 1.25; text-transform: none; }
+.ft-cb__fact svg { width: 22px; height: 22px; flex: none; color: var(--cb-paint-text); }
+
+/* today's status, told by a small sign and its words */
+.ft-cb__open { display: flex; align-items: center; gap: 8px; margin: 18px 24px 0; font: 600 16px/1.3 var(--cb-body); color: var(--cb-ink); }
+.ft-cb__open svg { width: 18px; height: 18px; color: var(--cb-paint-text); }
+.ft-cb__open[data-open="false"],
+.ft-cb__open[data-open="false"] svg { color: var(--cb-quiet); }
+
+/* ---------- actions: call is the door ---------- */
+.ft-cb__actions { display: grid; gap: 10px; margin: 22px 16px 0; }
+.ft-cb__row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ft-cb__row:has(> :only-child) { grid-template-columns: 1fr; }
+.ft-cb__btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 56px; padding: 0 16px; border-radius: 12px; border: 1px solid transparent;
+  font: 700 17px/1.1 var(--cb-body); text-decoration: none; text-align: center; cursor: pointer;
+  transition: background-color 180ms var(--ease-light), transform 110ms var(--ease-press), box-shadow 180ms var(--ease-light), filter 180ms var(--ease-light);
+}
+.ft-cb__btn svg { width: 20px; height: 20px; flex: none; }
+.ft-cb__btn[data-kind="call"] { background: var(--cb-paint); color: var(--cb-on-paint); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 8px 18px -10px var(--cb-paint); }
+.ft-cb__btn[data-kind="call"]:hover,
+.ft-cb__btn[data-kind="call"].is-hover { filter: brightness(1.08); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.3) inset, 0 12px 24px -10px var(--cb-paint); }
+.ft-cb__btn[data-kind="other"] { background: var(--cb-paper); color: var(--cb-ink); border-color: var(--cb-line); }
+.ft-cb__btn[data-kind="other"]:hover { background: var(--cb-plate); }
+/* on the paint field: inverse */
+.ft-cb__btn[data-kind="call-inverse"] { background: var(--cb-on-paint); color: var(--cb-paint-text); box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.5); }
+.ft-cb__btn[data-kind="call-inverse"]:hover,
+.ft-cb__btn[data-kind="call-inverse"].is-hover { filter: brightness(1.04); }
+.ft-cb__btn[data-kind="other-inverse"] { background: transparent; color: var(--cb-on-paint); border-color: color-mix(in srgb, var(--cb-on-paint) 45%, transparent); }
+.ft-cb__btn[data-kind="other-inverse"]:hover { background: color-mix(in srgb, var(--cb-on-paint) 12%, transparent); }
+.ft-cb__btn:active,
+.ft-cb__btn.is-active { transform: translateY(1px) scale(0.985); }
+.ft-cb__btn:focus-visible { outline: 2px solid var(--cb-ink); outline-offset: 3px; }
+
+/* ---------- sections ---------- */
+.ft-cb__section { margin: 34px 16px 0; }
+.ft-cb__h { margin: 0 8px 12px; font-size: calc(21px * var(--cb-scale)); line-height: 1.15; }
+.ft-cb__plate { border-radius: 16px; background: var(--cb-plate); padding: 6px 0; margin: 0; }
+ul.ft-cb__plate { list-style: none; }
+.ft-cb__services li { padding: 11px 16px; display: grid; gap: 2px; }
+.ft-cb__services b { font: 600 16px/1.35 var(--cb-body); }
+.ft-cb__services span { font: 400 14px/1.4 var(--cb-body); color: var(--cb-quiet); }
+
+.ft-cb__reviews { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 16px 6px; margin: 0 -16px; scrollbar-width: none; }
+.ft-cb__reviews::-webkit-scrollbar { display: none; }
+.ft-cb__review {
+  flex: 0 0 82%; scroll-snap-align: start; margin: 0; padding: 16px 18px; border-radius: 16px;
+  background: color-mix(in srgb, var(--cb-paper) 70%, #fff);
+  box-shadow: 0 0 0 1px var(--cb-line), 0 6px 14px -10px rgba(0, 0, 0, 0.35);
+}
+.ft-cb[data-dark] .ft-cb__review { background: var(--cb-plate); }
+.ft-cb__review blockquote { margin: 8px 0 12px; font: 400 16px/1.45 var(--cb-body); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.ft-cb__review figcaption { font: 600 14px/1.3 var(--cb-body); }
+.ft-cb__review figcaption span { font-weight: 400; color: var(--cb-quiet); margin-left: 6px; }
+.ft-cb__review .ft-cb__stars svg { width: 15px; height: 15px; }
+
+.ft-cb__gallery { display: flex; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 0 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.ft-cb__gallery figure { position: relative; flex: 0 0 72%; aspect-ratio: 4 / 5; margin: 0; border-radius: 16px; overflow: hidden; scroll-snap-align: start; background: var(--cb-plate); }
+.ft-cb__gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.ft-cb__about { padding: 14px 16px; display: grid; gap: 12px; }
+.ft-cb__about > p:not(.ft-cb__fact) { margin: 0; font: 400 16px/1.5 var(--cb-body); }
+.ft-cb__about .ft-cb__fact { font-family: var(--cb-body); font-weight: 600; font-size: 16px; letter-spacing: 0; font-variation-settings: normal; }
+
+.ft-cb__hours li { display: flex; justify-content: space-between; padding: 8px 16px; font: 400 15px/1.35 var(--cb-body); color: var(--cb-quiet); }
+.ft-cb__hours li[data-today="true"] { color: var(--cb-ink); font-weight: 700; }
+.ft-cb__where { padding: 14px 16px; display: grid; gap: 6px; }
+.ft-cb__where p { margin: 0; font: 600 16px/1.4 var(--cb-body); }
+.ft-cb__where a { color: var(--cb-paint-text); font: 600 15px/1.3 var(--cb-body); text-underline-offset: 4px; }
+
+/* ---------- the closing band: the door again, on their paint ---------- */
+.ft-cb__band {
+  margin: 40px 10px 0; padding: 28px 22px 22px; border-radius: 20px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 40%), var(--cb-paint);
+  color: var(--cb-on-paint);
+}
+.ft-cb__band-name { margin: 0; font-size: calc(28px * var(--cb-scale)); line-height: 1.04; text-wrap: balance; }
+.ft-cb__band-open { margin: 8px 0 0; font: 400 16px/1.4 var(--cb-body); color: var(--cb-on-paint); }
+.ft-cb__band .ft-cb__hero-actions { margin-top: 20px; }
+
+.ft-cb__foot { margin: 22px 24px 0; font: 400 13px/1.4 var(--cb-body); color: var(--cb-quiet); text-align: center; }

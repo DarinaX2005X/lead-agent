@@ -1,140 +1,113 @@
-/* Illustrative sample records for the kit and for clearly labelled landing
-   illustrations. The businesses are made up; phone numbers use 555. */
-import type { CouldBeBusiness } from "@/components/ui/CouldBe";
-import type { Lead } from "@/components/ui/LeadRow";
-import type { PhoneMark } from "@/components/ui/Phone";
-import type { SenderInfo } from "@/components/ui/Sender";
+// Sample businesses for the kit only. They are illustrative (invented names, numbers and reviews);
+// production pages are filled from Places data and the business's own site.
+import type { CouldBeData } from "@/components/ui/CouldBe";
+import type { Snag } from "@/components/ui/Capture";
+import type { LeadRowData } from "@/components/ui/Lead";
 
-export const saguaro: CouldBeBusiness = {
-  name: "Saguaro Pipe & Drain",
-  niche: "trades",
-  kind: "Plumber",
-  area: "Phoenix",
-  summary: "Family-run plumbers for homes and shops across Phoenix, Tempe, Scottsdale and Mesa. Open day and night.",
+export const SENDER = "Dana Reyes";
+export const CONTACT = "dana@reyes.studio";
+
+export const SAGUARO: CouldBeData = {
+  name: "Saguaro Plumbing & Drain",
+  trade: "trades",
+  tagline: "Drain cleaning, water heaters and leak repair across Phoenix since 1998",
+  open: { now: true, text: "Open today until 6 pm" },
+  rating: 4.7,
+  reviewCount: 186,
   phone: "(602) 555-0143",
-  address: "2218 E Indian School Rd, Phoenix",
+  bookingUrl: "https://example.com/book",
+  bookLabel: "Book a visit",
   mapsUrl: "https://maps.google.com/",
-  hours: [{ days: "Every day", time: "Open 24 hours" }],
-  rating: 4.6,
-  reviewCount: 212,
-  since: 1998,
-  services: [
-    "Water heater repair and installation",
-    "Drain cleaning",
-    "Slab leak detection",
-    "Gas line repair",
-    "Repiping",
-  ],
+  address: "2814 N 16th St, Phoenix, AZ 85006",
+  services: ["Drain cleaning", "Water heater repair and replacement", "Slab leak detection", "Repiping", "Sewer line repair", "Water softeners"],
   reviews: [
     {
       author: "Linda M.",
+      when: "2 weeks ago",
       rating: 5,
-      when: "3 weeks ago",
-      text: "Our water heater burst on a Sunday night. They were here in under an hour and the price was what they said on the phone.",
+      text: "Came out the same day and had our water heater running again by dinner. Fair price, and he explained everything before starting.",
     },
     {
-      author: "Rob G.",
-      rating: 5,
-      when: "2 months ago",
-      text: "Found the slab leak the other company missed and fixed it the same day.",
-    },
-  ],
-};
-
-export const arcadiaDental: CouldBeBusiness = {
-  name: "Arcadia Family Dental",
-  niche: "dental",
-  kind: "Dentist",
-  area: "Arcadia, Phoenix",
-  summary: "Checkups, fillings and same-day emergency visits for kids and adults.",
-  phone: "(602) 555-0187",
-  address: "4041 N 44th St, Phoenix",
-  mapsUrl: "https://maps.google.com/",
-  bookingUrl: "https://example.com/book",
-  hours: [
-    { days: "Mon to Thu", time: "7:30 am to 5 pm" },
-    { days: "Fri", time: "7:30 am to 1 pm" },
-    { days: "Sat, Sun", time: "Closed" },
-  ],
-  rating: 4.8,
-  reviewCount: 318,
-  services: ["Cleanings and checkups", "Fillings and crowns", "Clear aligners", "Emergency visits the same day"],
-  reviews: [
-    {
-      author: "Priya S.",
-      rating: 5,
-      when: "1 week ago",
-      text: "My son was terrified and Dr. Hale talked him through every step. He asked when we can come back.",
-    },
-    {
-      author: "Mark T.",
-      rating: 4,
+      author: "Robert T.",
       when: "1 month ago",
-      text: "Cracked a tooth on a Friday morning and was seen by noon.",
-    },
-  ],
-};
-
-export const casaVerde: CouldBeBusiness = {
-  name: "Casa Verde Cocina",
-  niche: "restaurant",
-  kind: "Mexican restaurant",
-  area: "Tucson",
-  phone: "(520) 555-0119",
-  address: "419 N 4th Ave, Tucson",
-  mapsUrl: "https://maps.google.com/",
-  hours: [
-    { days: "Tue to Thu", time: "11 am to 9 pm" },
-    { days: "Fri, Sat", time: "11 am to 10:30 pm" },
-    { days: "Sun", time: "10 am to 3 pm" },
-  ],
-  rating: 4.5,
-  reviewCount: 1046,
-  reviews: [
-    {
-      author: "Dana K.",
       rating: 5,
-      when: "5 days ago",
-      text: "The carne asada plate is the best on 4th Ave and the green salsa is made fresh every morning.",
+      text: "Cleaned our main line and showed us the camera video so we could see the roots. Will call them again.",
     },
+    { author: "Ana P.", when: "3 months ago", rating: 4, text: "On time and polite. The quote was a bit higher than I hoped but the work was clean." },
   ],
+  hours: [
+    { day: "Monday to Friday", time: "7 am to 6 pm", today: true },
+    { day: "Saturday", time: "8 am to 2 pm" },
+    { day: "Sunday", time: "Closed" },
+  ],
+  preparedBy: SENDER,
 };
 
-export const saguaroMarks: PhoneMark[] = [
-  { x: 0.96, y: 0.076, label: "Menu runs off the screen" },
-  { x: 0.33, y: 0.243, label: "Text shows at 5 px" },
-  { x: 0.26, y: 0.41, label: "Coupons expired in 2016" },
-  { x: 0.14, y: 0.672, label: "© 2016 in the footer" },
+export const BLISS: CouldBeData = {
+  name: "Bliss",
+  trade: "beauty",
+  tagline: "Cuts, colour and blowouts on Mill Avenue in Tempe",
+  open: { now: false, text: "Closed now, opens 9 am" },
+  rating: 4.9,
+  reviewCount: 412,
+  phone: "(480) 555-0177",
+  bookingUrl: "https://example.com/book",
+  bookLabel: "Book a chair",
+  mapsUrl: "https://maps.google.com/",
+  services: ["Cut and style", "Colour and balayage", "Blowouts", "Keratin treatment"],
+  reviews: [{ author: "Jess K.", when: "1 week ago", rating: 5, text: "Mara listened to what I wanted and it is the best colour I have had in years." }],
+};
+
+export const MESA: CouldBeData = {
+  name: "Mesa Family & Cosmetic Dentistry",
+  trade: "health",
+  tagline: "Check-ups, cleanings and same-week emergency visits",
+  open: { now: true, text: "Open today until 5 pm" },
+  rating: 4.8,
+  reviewCount: 1093,
+  phone: "(480) 555-0102",
+  bookingUrl: "https://example.com/book",
+  bookLabel: "Request a visit",
+  mapsUrl: "https://maps.google.com/",
+  services: ["Check-ups and cleanings", "Fillings and crowns", "Invisalign", "Emergency visits"],
+};
+
+export const FONDA: CouldBeData = {
+  name: "La Fonda de Rosa",
+  trade: "food",
+  tagline: "Sonoran family recipes, dinner and weekend brunch",
+  open: { now: true, text: "Open today until 10 pm" },
+  rating: 4.6,
+  reviewCount: 738,
+  phone: "(602) 555-0190",
+  mapsUrl: "https://maps.google.com/",
+  services: ["Carne asada plates", "Green corn tamales", "Weekend brunch", "Catering for 20 and up"],
+};
+
+export const SNAGS: Snag[] = [
+  {
+    n: 1,
+    title: "Text too small to read",
+    detail: "Most words show about 5 px tall on a phone, so visitors pinch and zoom before they can read anything.",
+    at: { x: 0.3, y: 0.235 },
+  },
+  {
+    n: 2,
+    title: "The phone number can't be tapped",
+    detail: "It is plain text in the header, so a caller has to copy it by hand.",
+    at: { x: 0.72, y: 0.035 },
+  },
+  {
+    n: 3,
+    title: "The footer still says © 2016",
+    detail: "An old year makes visitors wonder whether the business is still open.",
+    at: { x: 0.12, y: 0.61 },
+  },
 ];
 
-export const dana: SenderInfo = {
-  name: "Dana Ruiz",
-  offer: "Builds websites for plumbers, electricians and other trades in Phoenix.",
-  email: "dana@ruizweb.studio",
-  phone: "(480) 555-0170",
-  site: "ruizweb.studio",
-};
-
-export const leads: Lead[] = [
-  {
-    name: "Saguaro Pipe & Drain",
-    site: "saguaropipe.com",
-    reason: "not-mobile",
-    fact: "The site does not fit a phone, and the footer still says © 2016",
-    opener: "Hi, I opened saguaropipe.com on my phone and the menu runs off the screen. I made a page that shows what I mean.",
-  },
-  {
-    name: "Ocotillo Rooter",
-    site: null,
-    reason: "no-site",
-    fact: "No website on the listing, with 4.7 stars from 96 reviews",
-    opener: "Hi, people who find Ocotillo Rooter on Google have no website to tap. Your reviews deserve a page of their own.",
-  },
-  {
-    name: "Mesa Valley Plumbing",
-    site: "mesavalleyplumbing.net",
-    reason: "slow",
-    fact: "Nothing shows for 7.9 seconds on a phone",
-    opener: "Hi, your site took almost 8 seconds to show anything on my phone. Most people leave well before that.",
-  },
+export const LEADS: LeadRowData[] = [
+  { n: 1, name: "Desert Rose Plumbing", trade: "trades", reason: "No website on the Google listing", rating: 4.4, reviewCount: 61 },
+  { n: 2, name: "Valley Rooter Co.", trade: "trades", reason: "Site is not built for phones", rating: 3.9, reviewCount: 27 },
+  { n: 3, name: "Saguaro Plumbing & Drain", trade: "trades", reason: "Footer still says © 2016", rating: 4.7, reviewCount: 186 },
+  { n: 4, name: "Copper State Drains", trade: "trades", reason: "No way to book online", rating: 4.8, reviewCount: 340, pitched: true },
 ];

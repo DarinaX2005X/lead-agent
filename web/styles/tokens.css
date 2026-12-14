@@ -1,71 +1,80 @@
-/* Frontage design tokens. Values are decided in .vibemachina/DESIGN.md.
-   Raw values first, semantic roles after. Builders use the semantic names only. */
+/* Frontage tokens. The only source of values: components and screens use these names, never raw values.
+   World: the printer's proof. Frontage's own surfaces are the press-blue table a proof is laid on,
+   paper, one process yellow that marks what could be (the main action, the could-be frame, the selected place)
+   and one correction red for faults marked on today's site. A business's could-be page is its own design
+   and uses its --cb-* palette (lib/couldbe/spec.ts, styles/couldbe.css). Values are OKLCH-derived, see DESIGN. */
 
 :root {
-  /* raw */
-  --raw-plaster: #eee9df;
-  --raw-paper: #f8f5ee;
-  --raw-inset: #e3ddd0;
-  --raw-ink: #1d1c19;
-  --raw-ink-hover: #34322d;
-  --raw-ink-2: #57534a;
-  --raw-ink-3: #6b665c;
-  --raw-yellow: #f4c20d;
-  --raw-yellow-edge: #d6a600;
-  --raw-yellow-light: #ffd83d;
-  --raw-red: #b3261a;
-  --raw-red-night: #e8705f;
-  --raw-green: #2c6646;
-  --raw-green-night: #6fbf8e;
-  --raw-asphalt: #1a1917;
-  --raw-asphalt-2: #262420;
-  --raw-asphalt-3: #32302b;
-  --raw-on-asphalt: #f2eee5;
-  --raw-on-asphalt-2: #ada79b;
-  --raw-steel: #9ea3a6;
+  /* ---------- raw palette ---------- */
+  --blue-950: #06125a; /* oklch(.245 .125 265) */
+  --blue-900: #0b1c7c; /* oklch(.31 .16 263): the field */
+  --blue-800: #1430a0; /* oklch(.37 .17 263) */
+  --blue-700: #2347b8; /* oklch(.44 .17 262) */
+  --blue-600: #3d63cc;
+  --blue-300: #b9c8ea; /* quiet text on blue */
+  --paper: #f8f3e6;
+  --paper-200: #ebe2cd;
+  --paper-300: #ddd2b8;
+  --ink: #0d1a52; /* text on paper and on yellow */
+  --ink-quiet: #4a5378;
+  --yellow: #fbeb31; /* process yellow, oklch(.925 .185 104) */
+  --yellow-hi: #fff36b;
+  --yellow-deep: #e2cf00;
+  --red: #fa4c2f; /* correction red: rings on the capture */
+  --red-deep: #d02e1e; /* filled tags with paper figures */
+  --mint: #59e1a2;
 
-  /* colour roles: light field (default) */
-  --field: var(--raw-plaster);
-  --paper: var(--raw-paper);
-  --inset: var(--raw-inset);
-  --rule: rgba(29, 28, 25, 0.14);
-  --rule-strong: rgba(29, 28, 25, 0.32);
-  --ink: var(--raw-ink);
-  --ink-hover: var(--raw-ink-hover);
-  --ink-2: var(--raw-ink-2);
-  --ink-3: var(--raw-ink-3);
-  --blade: var(--raw-yellow);
-  --blade-edge: var(--raw-yellow-edge);
-  --blade-light: var(--raw-yellow-light);
-  --fault: var(--raw-red);
-  --good: var(--raw-green);
-  --steel: var(--raw-steel);
-  --focus: var(--raw-ink);
+  /* ---------- semantic roles on Frontage surfaces ---------- */
+  --field: var(--blue-900); /* the page: the press-blue table */
+  --field-deep: var(--blue-950); /* footer, the far plane, inset wells */
+  --surface: var(--blue-800); /* a panel standing on the table */
+  --surface-raised: var(--blue-700); /* hovered / open panel, the switch track */
+  --surface-inset: rgba(4, 10, 60, 0.42); /* a group plate inside a panel */
+  --ground: var(--blue-950); /* contact shadows and the floor under objects */
+  --sheet: var(--paper); /* a paper sheet: the light field */
+  --sheet-2: var(--paper-200);
 
-  /* the primary plate (inverts on the dark field) */
-  --plate: var(--raw-ink);
-  --plate-hover: var(--raw-ink-hover);
-  --on-plate: var(--raw-plaster);
+  --text: var(--paper); /* 12.9:1 on field, 9.7:1 on surface, 7.1:1 on raised */
+  --text-quiet: var(--blue-300); /* 8.5:1 on field, 6.4:1 on surface */
+  --text-faint: rgba(185, 200, 234, 0.62); /* never essential */
+  --text-on-sheet: var(--ink); /* 14.7:1 on paper */
+  --text-on-sheet-quiet: var(--ink-quiet); /* 6.8:1 on paper */
+  --line: rgba(248, 243, 230, 0.16);
+  --line-strong: rgba(248, 243, 230, 0.32);
+  --line-on-sheet: rgba(13, 26, 82, 0.14);
 
-  /* dark field values, used by .on-night */
-  --night: var(--raw-asphalt);
-  --night-2: var(--raw-asphalt-2);
-  --night-3: var(--raw-asphalt-3);
-  --on-night: var(--raw-on-asphalt);
-  --on-night-2: var(--raw-on-asphalt-2);
-  --fault-night: var(--raw-red-night);
-  --good-night: var(--raw-green-night);
+  --action: var(--yellow); /* the one accent: the main action, the selected place, could be */
+  --action-hover: var(--yellow-hi);
+  --on-action: var(--ink); /* 13.2:1 on --action */
+  --light: var(--yellow); /* the could-be state owns the light */
+  --focus: var(--yellow);
+  --fault: var(--red); /* rings on today's capture */
+  --fault-fill: var(--red-deep); /* number tags; paper figures 4.6:1 */
+  --on-fault: var(--paper);
+  --ok: var(--mint); /* a reply delivered */
+  --fail: #ff9a86; /* an operation that failed: text on field 7.0:1 */
 
-  /* type */
-  --font: var(--font-archivo), Arial, Helvetica, sans-serif;
-  --font-narrow: var(--font-archivo), "Arial Narrow", Arial, sans-serif;
-  --w-fascia: 118;
-  --w-name: 112;
-  --w-normal: 100;
-  --w-reading: 72;
-  --w-tick: 68;
+  /* ---------- type: Bricolage Grotesque, one family in two voices ---------- */
+  --font: var(--font-bricolage, "Bricolage Grotesque"), "Helvetica Neue", Arial, sans-serif;
+  /* the display voice: heavy, condensed, optical size 96 (ink traps open) */
+  --display: 800 clamp(88px, 15vw, 232px) / 0.84 var(--font);
+  --sign-xl: 800 clamp(56px, 8vw, 104px) / 0.9 var(--font);
+  --sign-l: 800 clamp(38px, 5.4vw, 64px) / 0.96 var(--font);
+  --sign-m: 800 clamp(28px, 3.2vw, 36px) / 1 var(--font);
+  --sign-s: 700 17px / 1.1 var(--font);
+  /* the reading voice: optical size 14, normal width */
+  --title: 600 22px / 1.25 var(--font);
+  --body-l: 400 19px / 1.5 var(--font);
+  --body: 400 16px / 1.55 var(--font);
+  --label: 600 14px / 1.3 var(--font);
+  --small: 400 13px / 1.45 var(--font);
+  --figure: 800 44px / 1 var(--font);
+  --wdth-display: 75;
+  --wdth-sign: 82;
+  --track-display: -0.035em;
+  --track-sign: -0.02em;
 
-  /* spacing scale */
+  /* ---------- geometry ---------- */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -77,64 +86,42 @@
   --s-9: 112px;
   --s-10: 160px;
 
-  /* grid */
+  --r-tag: 8px; /* tags, chips */
+  --r-control: 16px; /* buttons, fields, switch, rows */
+  --r-board: 28px; /* panels, sheets, sections cut from a field */
+  --r-phone: 48px; /* device */
+  --r-screen: 38px; /* device screen = phone - bezel */
+
   --content: 1200px;
   --gutter: 24px;
-  --margin: 24px;
-  --measure: 64ch;
+  --margin-phone: 20px;
+  --control-h: 56px;
+  --control-h-s: 42px;
 
-  /* corners: a painted sign plate */
-  --radius: 4px;
-  --radius-sm: 2px;
-  --radius-device: 44px;
+  /* ---------- light: one soft key from the top left, shadows fall into the deep blue ---------- */
+  --shadow-rest: 0 1px 0 rgba(255, 255, 255, 0.07) inset, 0 1px 2px rgba(3, 8, 48, 0.45), 0 10px 26px -14px rgba(3, 8, 48, 0.7);
+  --shadow-lift: 0 1px 0 rgba(255, 255, 255, 0.09) inset, 0 2px 4px rgba(3, 8, 48, 0.45), 0 34px 60px -26px rgba(3, 8, 48, 0.85);
+  --shadow-contact: radial-gradient(closest-side, rgba(2, 6, 40, 0.8), rgba(2, 6, 40, 0) 100%);
+  --key-light: radial-gradient(120% 90% at 18% -10%, rgba(120, 150, 255, 0.22), rgba(120, 150, 255, 0) 60%);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 
-  /* one light, upper left */
-  --shadow-rest: 0 1px 1px rgba(60, 45, 15, 0.16);
-  --shadow-stand: 0 1px 2px rgba(60, 45, 15, 0.22), 0 18px 36px -18px rgba(60, 45, 15, 0.38);
-  --shadow-rest-night: 0 1px 1px rgba(0, 0, 0, 0.5);
-  --shadow-stand-night: 0 1px 2px rgba(0, 0, 0, 0.5), 0 18px 36px -18px rgba(0, 0, 0, 0.7);
-
-  /* motion: pulled out, locks, snaps back */
-  --ease-pull: cubic-bezier(0.16, 0.84, 0.24, 1);
-  --ease-snap: cubic-bezier(0.6, 0, 0.2, 1.25);
-  --ease-settle: cubic-bezier(0.3, 0.7, 0.3, 1);
-  --t-press: 100ms;
+  /* ---------- motion: things come into register (snap with a small overshoot) and frames close ---------- */
+  --ease-register: cubic-bezier(0.3, 1.5, 0.45, 1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-press: cubic-bezier(0.3, 0, 0.2, 1);
+  --ease-light: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-heavy: cubic-bezier(0.65, 0, 0.2, 1);
+  --t-press: 110ms;
   --t-hover: 180ms;
-  --t-pop: 220ms;
-  --t-layout: 300ms;
-  --t-pull: 1100ms;
-
-  /* controls */
-  --control-h: 48px;
-  --control-h-sm: 40px;
-  --border: 1.5px;
+  --t-pop: 260ms;
+  --t-register: 520ms;
+  --t-light: 640ms;
 }
 
-@media (max-width: 720px) {
+@media (prefers-reduced-motion: reduce) {
   :root {
-    --margin: 20px;
+    --t-light: 1ms;
+    --t-register: 1ms;
+    --t-pop: 1ms;
   }
-}
-
-/* A dark field: the landing street and the footer case. Everything inside
-   reads its roles from the same names. */
-.on-night {
-  --field: var(--raw-asphalt);
-  --paper: var(--raw-asphalt-2);
-  --inset: var(--raw-asphalt-3);
-  --rule: rgba(242, 238, 229, 0.14);
-  --rule-strong: rgba(242, 238, 229, 0.34);
-  --ink: var(--raw-on-asphalt);
-  --ink-2: var(--raw-on-asphalt-2);
-  --ink-3: var(--raw-on-asphalt-2);
-  --fault: var(--raw-red-night);
-  --good: var(--raw-green-night);
-  --focus: var(--raw-yellow);
-  --plate: var(--raw-on-asphalt);
-  --plate-hover: #fcf9f2;
-  --on-plate: var(--raw-asphalt);
-  --shadow-rest: var(--shadow-rest-night);
-  --shadow-stand: var(--shadow-stand-night);
-  color: var(--ink);
-  background-color: var(--field);
 }

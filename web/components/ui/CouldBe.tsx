@@ -1,192 +1,424 @@
-import { useId } from "react";
-import styles from "./CouldBe.module.css";
+// The could-be page: one local business rebuilt as a mobile site.
+// Facts come from `data` (Google Places at render + their own site); the design comes from `spec`
+// (lib/couldbe, chosen per business by the model or the fallback). Every block is optional except the name:
+// a missing fact leaves its block out, never a placeholder.
+import type { CSSProperties, ReactNode } from "react";
+import { Icon } from "./Icon";
+import { PALETTES, TYPES, type CouldBeSpec, type CouldBeSpecInput, type LeadId, type SectionId, type Trade } from "@/lib/couldbe/spec";
+import { fallbackCouldBeSpec, fitToData } from "@/lib/couldbe/validate";
 
-export type Niche = "trades" | "dental" | "salon" | "restaurant" | "other";
+export type { Trade };
 
-/* Everything here comes from the business's own public data: the listing,
-   their reviews, their photos and the services named on their current site.
-   A missing field drops its section; nothing is filled in. */
-export type CouldBeBusiness = {
+export type CouldBeData = {
   name: string;
-  niche: Niche;
-  /* the listing's category, as a customer would say it: "Plumber" */
-  kind: string;
-  /* city or neighbourhood: "Phoenix" */
-  area: string;
-  /* one line from their own site, if it has one */
-  summary?: string;
-  phone?: string;
-  address?: string;
-  mapsUrl?: string;
-  bookingUrl?: string;
-  hours?: { days: string; time: string }[];
-  rating?: number;
-  reviewCount?: number;
-  reviews?: { author: string; text: string; rating: number; when?: string }[];
+  trade: Trade;
+  tagline?: string | null; // from their own site
+  open?: { now: boolean; text: string } | null; // "Open today until 6 pm" / "Closed now, opens 7 am"
+  rating?: number | null;
+  reviewCount?: number | null;
+  phone?: string | null; // as dialled: "(602) 555-0143"
+  bookingUrl?: string | null;
+  bookLabel?: string | null; // their own call to action
+  mapsUrl?: string | null;
+  address?: string | null;
   services?: string[];
-  photos?: { src: string; credit: string }[];
-  /* year the business started, only when stated on their site or listing */
-  since?: number;
+  reviews?: { author: string; when: string; rating: number; text: string }[];
+  hours?: { day: string; time: string; today?: boolean }[];
+  photo?: { src: string; credit: string } | null; // first Google photo with its author attribution
+  photos?: { src: string; credit: string }[]; // more photos, same attribution rule
+  preparedBy?: string | null; // the freelancer, shown only in the foot
 };
 
-const ACTIONS: Record<Niche, { book: string; call: string }> = {
-  trades: { book: "Get a quote", call: "Call" },
-  dental: { book: "Book a visit", call: "Call to book" },
-  salon: { book: "Book online", call: "Call to book" },
-  restaurant: { book: "Reserve a table", call: "Call to reserve" },
-  other: { book: "Book online", call: "Call" },
+// Google Places primaryType -> trade
+const TRADE_TYPES: Record<Exclude<Trade, "other">, string[]> = {
+  trades: ["plumber", "electrician", "roofing_contractor", "hvac_contractor", "locksmith", "painter", "moving_company", "car_repair", "general_contractor", "landscaper", "cleaning_service", "pest_control"],
+  health: ["dentist", "dental_clinic", "doctor", "physiotherapist", "chiropractor", "veterinary_care", "pharmacy", "medical_clinic", "optometrist"],
+  beauty: ["hair_salon", "beauty_salon", "barber_shop", "nail_salon", "spa", "hair_care", "tattoo_parlor"],
+  food: ["restaurant", "cafe", "bakery", "bar", "meal_takeaway", "pizza_restaurant", "coffee_shop", "food_truck"],
+};
+export function tradeOf(primaryType: string | null | undefined): Trade {
+  if (!primaryType) return "other";
+  for (const [trade, types] of Object.entries(TRADE_TYPES)) {
+    if (types.some((t) => primaryType === t || primaryType.includes(t))) return trade as Trade;
+  }
+  return "other";
+}
+
+// Every URL from business data passes here: only absolute http(s) survives.
+export function safeUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+// Images may also come from our own server (a same-origin path such as /api/photo/...).
+function safeImg(src: string | null | undefined): string | null {
+  if (!src) return null;
+  if (/^\/(?!\/)/.test(src)) return src;
+  return safeUrl(src);
+}
+const telHref = (phone: string) => {
+  const digits = phone.replace(/[^\d+]/g, "");
+  return digits.length >= 3 ? "tel:" + digits : null;
 };
 
-function Stars({ value }: { value: number }) {
-  const id = useId();
-  const w = Math.max(0, Math.min(5, value)) * 20;
-  const star = "m10 1.8 2.5 5.4 5.9.6-4.4 4 1.3 5.8L10 14.7l-5.3 2.9L6 11.8 1.6 7.8l5.9-.6Z";
+// The spec input the data implies (also what the fallback and fitToData check against).
+export function specInputFromData(d: CouldBeData): CouldBeSpecInput {
+  return {
+    name: d.name,
+    primaryType: null,
+    trade: d.trade,
+    siteText: null,
+    siteTitle: null,
+    tagline: d.tagline ?? null,
+    services: d.services ?? [],
+    cta: d.bookLabel ?? null,
+    has: {
+      phone: Boolean(d.phone),
+      booking: Boolean(safeUrl(d.bookingUrl)),
+      maps: Boolean(safeUrl(d.mapsUrl)),
+      address: Boolean(d.address),
+      rating: d.rating != null,
+      reviews: d.reviews?.length ?? 0,
+      hours: Boolean(d.hours?.length),
+      photo: Boolean(d.photo && safeImg(d.photo.src)) || Boolean(d.photos?.some((p) => safeImg(p.src))),
+      open: Boolean(d.open),
+    },
+  };
+}
+
+export function Stars({ value }: { value: number }) {
   return (
-    <svg viewBox="0 0 100 20" width="96" height="19" className={styles.stars} aria-hidden>
-      <defs>
-        <clipPath id={id}>
-          <rect x="0" y="0" width={w} height="20" />
-        </clipPath>
-      </defs>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <path key={`o${i}`} d={star} transform={`translate(${i * 20} 0)`} className={styles.starEmpty} />
-      ))}
-      <g clipPath={`url(#${id})`}>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <path key={`f${i}`} d={star} transform={`translate(${i * 20} 0)`} className={styles.starFull} />
-        ))}
-      </g>
-    </svg>
+    <span className="ft-cb__stars" aria-hidden="true">
+      {[0, 1, 2, 3, 4].map((i) => {
+        const fill = Math.max(0, Math.min(1, value - i));
+        const id = `st-${i}-${Math.round(fill * 10)}`;
+        return (
+          <svg key={i} viewBox="0 0 24 24">
+            <defs>
+              <linearGradient id={id}>
+                <stop offset={fill} stopColor="currentColor" />
+                <stop offset={fill} stopColor="currentColor" stopOpacity="0.25" />
+              </linearGradient>
+            </defs>
+            <path fill={`url(#${id})`} d="m12 3.2 2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6-4.5-4.2 6.1-.7Z" />
+          </svg>
+        );
+      })}
+    </span>
   );
 }
 
-function tel(phone: string) {
-  return `tel:${phone.replace(/[^+\d]/g, "")}`;
+function nameLength(name: string): "s" | "m" | "l" {
+  if (name.length <= 12) return "s";
+  if (name.length <= 22) return "m";
+  return "l";
 }
 
-/* The business rebuilt as a mobile page, 390 px wide, in their own niche
-   colour. Shown live inside <Phone kind="live">, and on its own address so
-   the owner can open it on their phone. */
-export function CouldBe({ biz, standalone }: { biz: CouldBeBusiness; standalone?: boolean }) {
-  const actions = ACTIONS[biz.niche];
-  const initial = biz.name.replace(/^the\s+/i, "").charAt(0).toUpperCase();
-  const photo = biz.photos?.[0];
-  return (
-    <div className={styles.site} data-niche={biz.niche} data-standalone={standalone || undefined}>
-      <header className={styles.bar}>
-        <span className={styles.barName}>{biz.name}</span>
-        {biz.phone ? (
-          <a className={styles.barCall} href={tel(biz.phone)} aria-label={`Call ${biz.name}`}>
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden>
-              <path d="M6.6 3.5h3l1.6 4.3-2.2 1.5a11 11 0 0 0 5.7 5.7l1.5-2.2 4.3 1.6v3c0 1-.8 1.8-1.8 1.8A16.7 16.7 0 0 1 4.8 5.3c0-1 .8-1.8 1.8-1.8Z" />
-            </svg>
+export function CouldBe({ data, spec, force }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover" }) {
+  const input = specInputFromData(data);
+  // Fit again at render: Places data can change after the spec was made (a photo removed, hours missing).
+  const s = fitToData(structuredClone(spec ?? fallbackCouldBeSpec(input)), input);
+  const pal = PALETTES[s.palette];
+  const typ = TYPES[s.type];
+  const style = {
+    "--cb-paint": pal.paint,
+    "--cb-on-paint": pal.onPaint,
+    "--cb-paper": pal.paper,
+    "--cb-plate": pal.plate,
+    "--cb-ink": pal.ink,
+    "--cb-quiet": pal.quiet,
+    "--cb-line": pal.line,
+    "--cb-star": pal.star,
+    "--cb-paint-text": ("paintText" in pal ? pal.paintText : undefined) ?? pal.paint,
+    "--cb-display": typ.display,
+    "--cb-body": typ.body,
+    "--cb-weight": typ.weight,
+    "--cb-wdth": "wdth" in typ ? typ.wdth : 100,
+    "--cb-case": typ.upper ? "uppercase" : "none",
+    "--cb-tracking": typ.tracking,
+    "--cb-scale": typ.scale,
+  } as CSSProperties;
+
+  const d = {
+    ...data,
+    bookingUrl: safeUrl(data.bookingUrl),
+    mapsUrl: safeUrl(data.mapsUrl),
+    photos: [data.photo, ...(data.photos ?? [])]
+      .filter((p): p is { src: string; credit: string } => Boolean(p && safeImg(p.src)))
+      .map((p) => ({ ...p, src: safeImg(p.src)! })),
+  };
+  const tel = d.phone ? telHref(d.phone) : null;
+  const line = s.copy.headline && s.copy.headline.toLowerCase() !== d.name.toLowerCase() ? s.copy.headline : (d.tagline ?? null);
+  const bookLabel = s.copy.cta || d.bookLabel || "Book online";
+  const hoverCls = force === "hover" ? " is-hover" : "";
+
+  const callBtn = (inverse?: boolean) =>
+    tel ? (
+      <a className={"ft-cb__btn" + hoverCls} data-kind={inverse ? "call-inverse" : "call"} href={tel}>
+        <Icon name="phone" />
+        Call {d.phone}
+      </a>
+    ) : null;
+  const secondary = (inverse?: boolean) =>
+    d.bookingUrl || d.mapsUrl ? (
+      <div className="ft-cb__row">
+        {d.bookingUrl ? (
+          <a className="ft-cb__btn" data-kind={inverse ? "other-inverse" : "other"} href={d.bookingUrl} rel="noopener noreferrer nofollow">
+            {bookLabel}
           </a>
         ) : null}
-      </header>
+        {d.mapsUrl ? (
+          <a className="ft-cb__btn" data-kind={inverse ? "other-inverse" : "other"} href={d.mapsUrl} rel="noopener noreferrer nofollow">
+            Directions
+          </a>
+        ) : null}
+      </div>
+    ) : null;
 
-      <section className={styles.hero} data-photo={photo ? true : undefined}>
-        {photo ? (
-          <figure className={styles.photo}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.src} alt="" />
-            <figcaption>{photo.credit}</figcaption>
-          </figure>
-        ) : (
-          <span className={styles.initial} aria-hidden>
-            {initial}
-          </span>
-        )}
-        <div className={styles.heroText}>
-          <h1 className={styles.name}>{biz.name}</h1>
-          <p className={styles.kind}>
-            {biz.kind} in {biz.area}
-          </p>
-          {biz.summary ? <p className={styles.summary}>{biz.summary}</p> : null}
-          {biz.rating ? (
-            <p className={styles.rating}>
-              <Stars value={biz.rating} />
-              <span className={styles.ratingValue}>{biz.rating.toFixed(1)}</span>
-              {biz.reviewCount ? <span className={styles.ratingCount}>{biz.reviewCount} Google reviews</span> : null}
-            </p>
+  const openLine = d.open ? (
+    <p className="ft-cb__open" data-open={d.open.now ? "true" : "false"}>
+      <Icon name={d.open.now ? "door" : "clock"} />
+      {d.open.text}
+    </p>
+  ) : null;
+
+  const proof = (lead: LeadId, size: "hero" | "strip"): ReactNode => {
+    const f = s.siteFacts;
+    if ((lead === "rating" || lead === "reviews") && d.rating != null) {
+      const top = d.reviews?.find((r) => r.rating >= 4 && r.text.length < 180);
+      return (
+        <div className="ft-cb__proof" data-size={size} data-lead="rating">
+          <div className="ft-cb__rating">
+            <b>{d.rating.toFixed(1)}</b>
+            <div>
+              <Stars value={d.rating} />
+              <span className="ft-cb__count">out of 5{d.reviewCount ? ` from ${d.reviewCount.toLocaleString("en-US")} Google reviews` : " on Google"}</span>
+            </div>
+          </div>
+          {size === "hero" && top ? (
+            <figure className="ft-cb__quote">
+              <blockquote>{top.text}</blockquote>
+              <figcaption>{top.author}</figcaption>
+            </figure>
           ) : null}
         </div>
-      </section>
+      );
+    }
+    const fact = lead === "since" ? f.since : lead === "licence" ? f.licence : lead === "promise" ? f.promise : null;
+    if (fact) {
+      return (
+        <div className="ft-cb__proof" data-size={size} data-lead={lead}>
+          <p className="ft-cb__fact">
+            {size === "strip" ? <Icon name={lead === "promise" ? "clock" : lead === "licence" ? "check" : "calendar"} /> : null}
+            {fact}
+          </p>
+        </div>
+      );
+    }
+    return null;
+  };
 
-      {biz.services?.length ? (
-        <section className={styles.section}>
-          <h2 className={styles.h2}>What we do</h2>
-          <ul className={styles.services}>
-            {biz.services.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+  // ---------- hero ----------
+  let hero: ReactNode;
+  if (s.hero === "statement") {
+    hero = (
+      <header className="ft-cb__statement">
+        <p className="ft-cb__sign">{d.name}</p>
+        <h1 className="ft-cb__headline">{line ?? d.name}</h1>
+        {s.copy.sub ? <p className="ft-cb__sub">{s.copy.sub}</p> : null}
+        <div className="ft-cb__hero-actions">
+          {callBtn(true)}
+          {secondary(true)}
+        </div>
+      </header>
+    );
+  } else if (s.hero === "window" && d.photos[0]) {
+    hero = (
+      <header className="ft-cb__window">
+        <figure className="ft-cb__shopwindow">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={d.photos[0].src} alt="" />
+          <figcaption>{d.photos[0].credit}</figcaption>
+        </figure>
+        <div className="ft-cb__fascia" data-overlap>
+          <h1 className="ft-cb__name" data-len={nameLength(d.name)}>
+            {d.name}
+          </h1>
+          {line ? <p className="ft-cb__tagline">{line}</p> : null}
+        </div>
+      </header>
+    );
+  } else if (s.hero === "proof") {
+    hero = (
+      <header className="ft-cb__proofhero">
+        <h1 className="ft-cb__sign">{d.name}</h1>
+        {proof(s.lead, "hero")}
+        {line ? <p className="ft-cb__line">{line}</p> : null}
+      </header>
+    );
+  } else {
+    hero = (
+      <header>
+        <div className="ft-cb__fascia">
+          <h1 className="ft-cb__name" data-len={nameLength(d.name)}>
+            {d.name}
+          </h1>
+          {line ? <p className="ft-cb__tagline">{line}</p> : null}
+        </div>
+      </header>
+    );
+  }
 
-      {biz.reviews?.length ? (
-        <section className={styles.section}>
-          <h2 className={styles.h2}>What customers say</h2>
-          <div className={styles.reviews}>
-            {biz.reviews.slice(0, 3).map((r) => (
-              <figure key={r.author + r.text.slice(0, 12)} className={styles.review}>
-                <Stars value={r.rating} />
-                <blockquote>{r.text}</blockquote>
-                <figcaption>
-                  <span>{r.author}</span>
-                  {r.when ? <span className={styles.when}>{r.when}</span> : null}
-                </figcaption>
-              </figure>
-            ))}
+  // ---------- sections ----------
+  const noteFor = (svc: string) => s.copy.serviceNotes.find((n) => n.name.toLowerCase() === svc.toLowerCase())?.note;
+  const section = (id: SectionId): ReactNode => {
+    switch (id) {
+      case "services":
+        return d.services?.length ? (
+          <section className="ft-cb__section" key={id}>
+            <h2 className="ft-cb__h">{s.copy.servicesTitle ?? "What we do"}</h2>
+            <ul className="ft-cb__plate ft-cb__services">
+              {d.services.slice(0, 8).map((x) => (
+                <li key={x}>
+                  <b>{x}</b>
+                  {noteFor(x) ? <span>{noteFor(x)}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null;
+      case "reviews":
+        return d.reviews?.length ? (
+          <section className="ft-cb__section" key={id}>
+            <h2 className="ft-cb__h">{s.copy.reviewsTitle ?? "What customers say"}</h2>
+            <div className="ft-cb__reviews">
+              {d.reviews.slice(0, 5).map((r) => (
+                <figure className="ft-cb__review" key={r.author + r.when}>
+                  <Stars value={r.rating} />
+                  <blockquote>{r.text}</blockquote>
+                  <figcaption>
+                    {r.author}
+                    <span>{r.when}</span>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
+        ) : null;
+      case "photos": {
+        const rest = s.hero === "window" ? d.photos.slice(1) : d.photos;
+        return rest.length ? (
+          <section className="ft-cb__section" key={id}>
+            <div className="ft-cb__gallery">
+              {rest.slice(0, 6).map((p) => (
+                <figure key={p.src}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.src} alt="" loading="lazy" />
+                  <figcaption>{p.credit}</figcaption>
+                </figure>
+              ))}
+            </div>
+          </section>
+        ) : null;
+      }
+      case "about": {
+        const f = s.siteFacts;
+        const facts = (
+          [
+            ["calendar", f.since],
+            ["check", f.licence],
+            ["clock", f.promise],
+          ] as const
+        ).filter(([, v]) => v && !(s.hero === "proof" && v === (s.lead === "since" ? f.since : s.lead === "licence" ? f.licence : s.lead === "promise" ? f.promise : null)));
+        const sub = s.hero === "statement" ? null : s.copy.sub;
+        return facts.length || sub ? (
+          <section className="ft-cb__section" key={id}>
+            <h2 className="ft-cb__h">About {d.name}</h2>
+            <div className="ft-cb__plate ft-cb__about">
+              {sub ? <p>{sub}</p> : null}
+              {facts.map(([icon, v]) => (
+                <p key={v} className="ft-cb__fact">
+                  <Icon name={icon} />
+                  {v}
+                </p>
+              ))}
+            </div>
+          </section>
+        ) : null;
+      }
+      case "hours":
+        return d.hours?.length ? (
+          <section className="ft-cb__section" key={id}>
+            <h2 className="ft-cb__h">Hours</h2>
+            <ul className="ft-cb__plate ft-cb__hours">
+              {d.hours.map((h) => (
+                <li key={h.day} data-today={h.today ? "true" : undefined}>
+                  <span>{h.day}</span>
+                  <span>{h.time}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null;
+      case "area":
+        return d.address || d.mapsUrl ? (
+          <section className="ft-cb__section" key={id}>
+            <h2 className="ft-cb__h">Find us</h2>
+            <div className="ft-cb__plate ft-cb__where">
+              {d.address ? <p>{d.address}</p> : null}
+              {d.mapsUrl ? (
+                <a href={d.mapsUrl} rel="noopener noreferrer nofollow">
+                  Open in Google Maps
+                </a>
+              ) : null}
+            </div>
+          </section>
+        ) : null;
+    }
+  };
+
+  return (
+    <article className="ft-cb" data-hero={s.hero} data-dark={pal.dark ? "true" : undefined} style={style}>
+      {hero}
+      {s.hero !== "statement" ? (
+        <>
+          {openLine}
+          {s.hero !== "proof" ? proof(s.lead, "strip") : null}
+          {tel || d.bookingUrl || d.mapsUrl ? (
+            <div className="ft-cb__actions">
+              {callBtn()}
+              {secondary()}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {openLine}
+          {proof(s.lead, "strip")}
+        </>
+      )}
+      {s.sections.map(section)}
+      {tel || d.bookingUrl ? (
+        <section className="ft-cb__band">
+          <p className="ft-cb__band-name">{d.name}</p>
+          {d.open ? <p className="ft-cb__band-open">{d.open.text}</p> : null}
+          <div className="ft-cb__hero-actions">
+            {callBtn(true)}
+            {d.bookingUrl ? (
+              <a className="ft-cb__btn" data-kind="other-inverse" href={d.bookingUrl} rel="noopener noreferrer nofollow">
+                {bookLabel}
+              </a>
+            ) : null}
           </div>
         </section>
       ) : null}
-
-      {biz.hours?.length || biz.address ? (
-        <section className={styles.section}>
-          <h2 className={styles.h2}>Find us</h2>
-          {biz.address ? (
-            <p className={styles.address}>
-              {biz.mapsUrl ? <a href={biz.mapsUrl}>{biz.address}</a> : biz.address}
-            </p>
-          ) : null}
-          {biz.hours?.length ? (
-            <dl className={styles.hours}>
-              {biz.hours.map((h) => (
-                <div key={h.days}>
-                  <dt>{h.days}</dt>
-                  <dd>{h.time}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-        </section>
-      ) : null}
-
-      <footer className={styles.foot}>
-        <p className={styles.footName}>{biz.name}</p>
-        {biz.since ? <p>Serving {biz.area} since {biz.since}</p> : null}
-        <p className={styles.credit}>Reviews and photos from Google</p>
+      <footer className="ft-cb__foot">
+        <span>{d.preparedBy ? `A preview made for ${d.name} by ${d.preparedBy}` : `A preview made for ${d.name}`}</span>
       </footer>
-
-      {biz.phone || biz.bookingUrl ? (
-        <nav className={styles.actions} aria-label="Contact">
-          {biz.phone ? (
-            <a className={styles.primary} href={tel(biz.phone)}>
-              <span>{actions.call}</span>
-              <span className={styles.phone}>{biz.phone}</span>
-            </a>
-          ) : null}
-          {biz.bookingUrl ? (
-            <a className={biz.phone ? styles.secondary : styles.primary} href={biz.bookingUrl}>
-              {actions.book}
-            </a>
-          ) : biz.mapsUrl ? (
-            <a className={styles.secondary} href={biz.mapsUrl}>
-              Directions
-            </a>
-          ) : null}
-        </nav>
-      ) : null}
-    </div>
+    </article>
   );
 }
