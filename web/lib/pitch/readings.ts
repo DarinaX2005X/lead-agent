@@ -36,13 +36,56 @@ export function hostOf(url: string | null | undefined): string {
 }
 
 // Firewall and bot-check pages are not the business's site.
+// Judged on the page title and, for a short page only, its visible words: real sites often carry
+// "captcha" in a contact form script, a wall page is short and says it.
 export function looksBlocked(c: CaptureOk): boolean {
-  if (c.status !== null && c.status >= 400) return true;
-  const head = (c.title ?? "") + " " + c.html.slice(0, 6000).toLowerCase();
-  return /just a moment\.\.\.|attention required|access denied|request blocked|are you a robot|verify you are human|cf-browser-verification|captcha|ddos protection|access to this site has been limited|403 forbidden/i.test(head);
+  if (c.status !== null && [401, 403, 407, 429].includes(c.status)) return true;
+  const WALL = /just a moment|attention required|access denied|request blocked|are you a robot|verify you are (a )?human|security check|checking your browser|ddos protection|access to this site has been limited|403 forbidden|pardon our interruption/i;
+  if (WALL.test(c.title ?? "")) return true;
+  if (c.html.length > 30_000) return false;
+  const text = c.html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").slice(0, 3000);
+  return WALL.test(text) || /cf-browser-verification|challenge-platform/i.test(c.html);
 }
 
-export function readingsFromCapture(c: CaptureOk, signals: SiteSignals | null, offer: Offer): Reading[] {
+// The site answered with its own error page (the link on Google is broken, or the server fails):
+// what a customer who taps "Website" on Google actually gets. The screen shows that error page.
+export function errorPageReading(c: CaptureOk): Reading | null {
+  if (c.status === null || (c.status < 400 && c.status !== 0) || [401, 403, 407, 429].includes(c.status)) return null;
+  const where = (() => {
+    try {
+      const u = new URL(c.finalUrl);
+      return (u.hostname.replace(/^www\./, "") + u.pathname).replace(/\/$/, "");
+    } catch {
+      return c.finalUrl;
+    }
+  })();
+  const said = c.title ? ` and the page says “${c.title.slice(0, 80)}”` : "";
+  if (c.status === 404 || c.status === 410)
+    return {
+      id: "broken_link",
+      title: "The website link on Google is broken",
+      fact: `${where} answers with error ${c.status}${said}.`,
+      meaning: "Customers who tap Website on the Google listing land on an error page instead of the business.",
+      at: null,
+      weight: 1,
+    };
+  if (c.status >= 500)
+    return {
+      id: "server_error",
+      title: "The site answers with an error",
+      fact: `${where} answered with server error ${c.status} when I opened it in Chrome on a phone.`,
+      meaning: "A visitor sees an error page instead of the business.",
+      at: null,
+      weight: 0.95,
+    };
+  return null;
+}
+
+const digits10 =(s: string | null | undefined) => (s ?? "").replace(/\D/g, "").slice(-10);
+
+// businessPhone: the number on its Google listing; an untappable number on the page is reported only
+// when it is that number, so an order id or a licence number is never taken for the phone.
+export function readingsFromCapture(c: CaptureOk, signals: SiteSignals | null, offer: Offer, businessPhone: string | null = null): Reading[] {
   const out: Reading[] = [];
   const scale = c.visualScale ?? (c.viewportMeta ? 1 : 390 / Math.max(390, c.pageWidthPx));
   const desktopOnly = !c.viewportMeta || scale < 0.9;
@@ -92,7 +135,7 @@ export function readingsFromCapture(c: CaptureOk, signals: SiteSignals | null, o
       });
   }
 
-  if (c.phoneText) {
+  if (c.phoneText && digits10(c.phoneText).length === 10 && digits10(c.phoneText) === digits10(businessPhone)) {
     out.push({
       id: "phone_not_tappable",
       title: "The phone number can't be tapped",
@@ -202,7 +245,7 @@ export function readingsFromLead(signals: Signal[], offer: Offer): Reading[] {
       id: s.id,
       title: s.evidence.replace(/\.$/, ""),
       fact: "",
-      meaning: MEANING[s.id] ?? "",
+      meaning: s.id === "site_unreachable" && /did not respond/i.test(s.evidence) ? "Many visitors give up on a page that takes more than three seconds." : (MEANING[s.id] ?? ""),
       at: null,
       weight: s.severity,
     }));

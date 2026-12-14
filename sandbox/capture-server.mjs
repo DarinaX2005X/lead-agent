@@ -245,7 +245,8 @@ async function capture({ url, budgetMs = 9000 }) {
       let small = 0, total = 0;
       const sizes = [];
       let smallBest = null;
-      const PHONE_RE = /(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b|\+\d[\d\s().-]{8,16}\d/;
+      // written like a phone number (separators or brackets), never a bare run of digits such as an id
+      const PHONE_RE = /(?:\+?1[\s.-])?(?:\([2-9]\d{2}\)\s?|\b[2-9]\d{2}[\s.-])\d{3}[\s.-]\d{4}\b|\+\d{1,3}[\s.-]\d[\d\s().-]{6,14}\d/;
       let phoneText = null, phoneRect = null, copyrightRect = null;
       const telLinks = [...document.querySelectorAll('a[href^="tel:"]')];
       const walker = document.createTreeWalker(document.body || doc, NodeFilter.SHOW_TEXT);

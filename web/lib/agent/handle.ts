@@ -12,7 +12,7 @@ import { newsLines, parsePitchRef, parseSigner, pitchReply, statusReply, type Pi
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
 // A pitch reply waits for the browser at most this long, then goes out with the link (the page fills in).
-const PITCH_WAIT_MS = 10_000;
+const PITCH_WAIT_MS = 9_000;
 
 const EXAMPLE = "I sell websites, find plumbers in Phoenix who need one";
 
@@ -117,8 +117,9 @@ async function handleTurn(msg: AgentMessage, started: number): Promise<AgentRepl
   const reply = (kind: AgentReply["kind"], text: string): AgentReply => ({ kind, text, elapsedMs: Date.now() - started });
   try {
     const signer = parseSigner(msg.text);
-    if (signer) {
-      await setSigner(msg.senderId, signer.name, signer.contact);
+    if (signer) await setSigner(msg.senderId, signer.name, signer.contact);
+    // "I'm Dana, find plumbers in Phoenix": the name is kept and the request still runs
+    if (signer && !/\b(find|search|look(?:ing)? for|show me|pitch)\b/i.test(msg.text)) {
       const now = await getSigner(msg.senderId);
       return reply(
         "help",

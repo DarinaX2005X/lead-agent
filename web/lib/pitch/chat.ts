@@ -31,12 +31,12 @@ export function parsePitchRef(text: string): PitchRef | null {
 export function parseSigner(text: string): { name: string | null; contact: string | null } | null {
   const t = text.trim();
   const email = t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0] ?? null;
-  const phone = email ? null : (t.match(/\+?\d[\d\s().-]{7,}\d/)?.[0] ?? null);
+  const phone = email ? null : (t.match(/\+?\(?\d[\d\s().-]{7,}\d/)?.[0] ?? null);
   const url = email || phone ? null : (t.match(/\bhttps?:\/\/[^\s]+|\b[\w-]+\.(?:com|studio|design|co|io|net|org|me|dev)\b[^\s]*/i)?.[0] ?? null);
   const contact = email ?? phone ?? url;
   const named =
     t.match(/^(?:my name is|sign (?:my pages |my emails |it )?(?:as|with)|call me|this is)\s+([^,;:\n@]{2,40}?)(?:\s*[,;:(\n]|\s+[\w.+-]+@|\s+\+?\d|$)/i) ??
-    t.match(/^(?:i'?m|i am)\s+([A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){0,2})(?:\s*[,;:(\n]|\s+[\w.+-]+@|\s*$)/);
+    t.match(/^(?:[Ii]['’]?m|[Ii] am)\s+([A-Z][\w'’-]+(?:\s+[A-Z][\w'’-]+){0,2})(?:\s*[,;:(\n]|\s+[\w.+-]+@|\s*$)/);
   const name = named ? named[1].replace(/\s+(?:and|my|email|at)$/i, "").trim() : null;
   if (!name && !(contact && /^(?:my (?:email|contact|phone)|email me at|contact:?)/i.test(t))) return null;
   return { name, contact };

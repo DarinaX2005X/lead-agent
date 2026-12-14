@@ -115,7 +115,7 @@ export function writeEmail(args: {
   const { businessName: name, link, readings, signer } = args;
   const top = readings[0];
   const filled = args.hasServices ? "your own services, hours and Google reviews" : "your own details and reviews from Google";
-  const lines: string[] = [`Hi ${name} team,`, ""];
+  const lines: string[] = [`Hi ${name.replace(/^the\s+/i, "")} team,`, ""];
   if (args.kind === "no_site") {
     if (args.opener) lines.push(args.opener, "");
     lines.push(`I couldn't find a website for ${name}, so I made a preview of one from your Google listing: your hours, your reviews and a button to call you. Here it is on a phone:`, link, "");
@@ -123,7 +123,13 @@ export function writeEmail(args: {
     if (args.opener) lines.push(args.opener, "");
     lines.push(`I put together a preview of a new mobile site for ${name}, filled with ${filled}:`, link, "");
   } else {
-    lines.push(args.opener ?? `I looked at ${args.host ?? "your site"} on a phone and noticed one thing: ${top ? top.title.charAt(0).toLowerCase() + top.title.slice(1) : "it could work better for visitors"}.`, "");
+    lines.push(
+      args.opener ??
+        (top
+          ? `I looked at ${args.host ?? "your site"} on a phone and noticed one thing: ${top.title.charAt(0).toLowerCase() + top.title.slice(1)}.`
+          : `I looked at ${args.host ?? "your site"} on a phone and sketched how it could look rebuilt.`),
+      "",
+    );
     lines.push(`I opened your site in Chrome on a phone and put it next to the same business rebuilt with ${filled}. You can see both side by side here:`, link, "");
     if (top?.fact) lines.push(`What stood out: ${top.fact} ${top.meaning}`, "");
   }

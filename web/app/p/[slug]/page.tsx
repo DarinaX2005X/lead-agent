@@ -26,7 +26,7 @@ type Props = PageProps<"/p/[slug]">;
 const ROLE: Record<string, string | null> = { website: "web designer", seo: "SEO consultant", booking: "web designer", reviews: "marketing consultant", other: null };
 
 function headlineOf(p: PitchRow): string {
-  return p.kind === "no_site" ? "Your business on a phone, today and with a site of its own" : "Your site on a phone, today and rebuilt";
+  return p.kind === "no_site" ? "Your business on a phone, with a site of its own" : "Your site on a phone, today and rebuilt";
 }
 
 function businessName(p: PitchRow, place: PlaceDetails | null): string {

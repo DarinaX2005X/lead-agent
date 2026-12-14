@@ -13,7 +13,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/p/[slug]/og.png">) 
   if (!p || p.removed_at) return new Response("Not found", { status: 404 });
   const [place, shot] = await Promise.all([placeDetails(p.place_id).catch(() => null), p.kind === "site" ? getShot(slug).catch(() => null) : null]);
   const name = place?.name ?? p.site_title ?? hostOf(p.site_url);
-  const line = p.kind === "no_site" ? "Your business on a phone, today and with a site of its own" : "Your site on a phone, today and rebuilt";
+  const line = p.kind === "no_site" ? "Your business on a phone, with a site of its own" : "Your site on a phone, today and rebuilt";
   const src = shot ? `data:image/jpeg;base64,${shot.bytes.toString("base64")}` : null;
 
   return new ImageResponse(
@@ -41,6 +41,6 @@ export async function GET(_req: Request, ctx: RouteContext<"/p/[slug]/og.png">) 
         ) : null}
       </div>
     ),
-    { width: 1200, height: 630, headers: { "cache-control": "public, max-age=3600" } },
+    { width: 1200, height: 630, headers: { "cache-control": "private, max-age=300" } },
   );
 }

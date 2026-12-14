@@ -10,7 +10,8 @@ export async function GET(_req: Request, ctx: RouteContext<"/p/[slug]/shot.jpg">
   return new Response(new Uint8Array(shot.bytes), {
     headers: {
       "content-type": shot.mime,
-      "cache-control": "public, max-age=86400",
+      // browser cache only and short: a page the owner removed stops showing its screen everywhere
+      "cache-control": "private, max-age=300",
       "x-content-type-options": "nosniff",
     },
   });

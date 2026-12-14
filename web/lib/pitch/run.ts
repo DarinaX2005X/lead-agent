@@ -15,6 +15,7 @@ import { extractMakeover, findBookingUrl, siteText, writeEmail } from "@/lib/pit
 import { triggerDesign } from "@/lib/pitch/design";
 import {
   CAPTURE_BUDGET_MS,
+  errorPageReading,
   failureText,
   hostOf,
   looksBlocked,
@@ -58,6 +59,9 @@ export type PitchOutcome =
   | { kind: "pending"; pitch: PitchRow; name: string; reused: boolean }
   | { kind: "no_place" }
   | { kind: "bad_site"; name: string };
+
+// Lead-search findings the phone capture measures again for itself.
+const REMEASURED = new Set(["site_unreachable", "no_viewport_meta", "no_https", "stale_copyright", "no_online_booking", "no_click_to_call", "flash_or_legacy"]);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 
@@ -140,16 +144,32 @@ export async function runCapture(slug: string, deadline: number | null): Promise
   let signals = null;
   let siteTitle: string | null = null;
   let text: string | null = null;
+  let openerHolds = true;
   let kind: "site" | "unseen" = "site";
 
   if (cap.ok && !looksBlocked(cap)) {
     signals = scoreSite({ url: p.site_url, finalUrl: cap.finalUrl, html: cap.html, httpStatus: cap.status });
-    readings = readingsFromCapture(cap, signals, p.offer);
-    const modelMs = deadline ? Math.max(900, Math.min(3000, deadline - Date.now() - 600)) : 4000;
-    makeover = await extractMakeover(cap.html, modelMs);
-    bookingUrl = findBookingUrl(cap.html, cap.finalUrl);
+    // an error page is what visitors get: that is the reading, not the layout of the error page
+    const broken = errorPageReading(cap);
+    readings = broken ? [broken] : readingsFromCapture(cap, signals, p.offer, place?.phone ?? null);
+    if (!broken && readings.length < 3) {
+      // findings from the lead search that the phone capture does not measure itself (a builder
+      // template, a missing description, a rating) still hold; the ones it re-measured are not repeated
+      const extra = readingsFromLead(leadSignals.filter((s) => !REMEASURED.has(s.id)), p.offer);
+      readings = [...readings, ...extra].slice(0, 3);
+    }
+    // The search read the raw HTML; the browser sees the page as visitors do. If the browser no longer
+    // finds the search's reason (a footer year a script updates), the opener built on it is not used.
+    const reason = p.lead?.reason;
+    if (reason && REMEASURED.has(reason.id) && !readings.some((r) => r.id === reason.id || (reason.id === "no_viewport_meta" && r.id === "desktop_only"))) openerHolds = false;
+    // inside the chat deadline the model gets what is left of it; once the reply has gone, its full time
+    const left = deadline ? deadline - Date.now() - 600 : 0;
+    const modelMs = left >= 900 ? Math.min(3000, left) : 4000;
+    // an error page holds none of the business's own content
+    makeover = broken ? null : await extractMakeover(cap.html, modelMs);
+    bookingUrl = broken ? null : findBookingUrl(cap.html, cap.finalUrl);
     siteTitle = cap.title?.slice(0, 200) ?? null;
-    text = siteText(cap.html);
+    text = broken ? null : siteText(cap.html);
     shot = { width: cap.screenshot.width, height: cap.screenshot.height, bytes: Buffer.from(cap.screenshot.base64, "base64") };
     const { screenshot: _s, html: _h, ...facts } = cap;
     void _s;
@@ -171,7 +191,7 @@ export async function runCapture(slug: string, deadline: number | null): Promise
     businessName: name,
     host,
     link: pageUrl(slug),
-    opener: p.lead?.opener ?? null,
+    opener: openerHolds ? (p.lead?.opener ?? null) : null,
     readings,
     kind,
     offer: p.offer,

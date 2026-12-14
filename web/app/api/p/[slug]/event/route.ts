@@ -1,7 +1,8 @@
 // Proof page events: open, time on page, the owner's answer, and the request to remove the page.
 // No personal data: the visitor is a random id in a first-party cookie, no IP or user agent is stored.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { env } from "@/lib/env";
 import { takeQuota } from "@/lib/db";
 import { getPitch, recordOpen, recordTime, removePitch, setResponse } from "@/lib/pitch/store";
 import { previewToken } from "@/lib/pitch/run";
@@ -43,8 +44,16 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
   const fresh = !visitor;
   if (!visitor) visitor = randomBytes(12).toString("base64url");
 
-  // a page cannot be flooded: events per page per day are capped
-  if (!(await takeQuota(`ev:${slug}`, 600))) return Response.json({ error: "busy" }, { status: 429 });
+  // Counting events (open, time on page) are capped per browser and per network address, so nobody can
+  // flood a page's numbers; the address only appears as a keyed hash that changes every day. The owner's
+  // answer and the remove request have their own generous counter and are never blocked by opens.
+  if (body.type === "open" || body.type === "time_on_page") {
+    const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "none";
+    const day = new Date().toISOString().slice(0, 10);
+    const ipKey = createHmac("sha256", `${env.agentToken ?? "frontage"}:${day}`).update(ip).digest("base64url").slice(0, 16);
+    const [mine, net] = await Promise.all([takeQuota(`ev:${slug}:${visitor}`, 120), takeQuota(`evip:${ipKey}`, 1500)]);
+    if (!mine || !net) return Response.json({ error: "busy" }, { status: 429 });
+  } else if (!(await takeQuota(`ans:${slug}`, 100))) return Response.json({ error: "busy" }, { status: 429 });
 
   try {
     if (body.type === "open") await recordOpen(slug, visitor, Boolean(body.preview && same(body.preview, previewToken(slug))));
