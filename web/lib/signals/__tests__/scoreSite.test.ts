@@ -88,6 +88,50 @@ describe("scoreSite", () => {
     assert.ok(r.signals.map((s) => s.id).includes("stale_copyright"));
   });
 
+  // Security: hostile pages must not hang the scorer or smuggle text into evidence.
+  it("scans pathological HTML quickly", () => {
+    const hostile: Record<string, string> = {
+      unclosedComments: "<!--".repeat(100_000),
+      unclosedTags: "<a ".repeat(100_000),
+      onlyLessThan: "<".repeat(300_000),
+      unclosedMeta: `<meta name="viewport" content="`.repeat(20_000),
+      unclosedScripts: "<script src=x>".repeat(30_000),
+      longDigits: `<body>${"1".repeat(300_000)}</body>`,
+      longSpaces: `<body>© ${" ".repeat(300_000)}2001</body>`,
+      deepAttrs: `<a ${"b=\"c\" ".repeat(50_000)}>`,
+      manyCopyrights: `<footer>${"© 1999 ".repeat(100_000)}</footer>`,
+    };
+    for (const [name, html] of Object.entries(hostile)) {
+      const t = Date.now();
+      const r = scoreSite({ url: "https://example.com", html, now });
+      assert.ok(Array.isArray(r.signals), name);
+      assert.ok(Date.now() - t < 1500, `${name} took ${Date.now() - t} ms`);
+    }
+  });
+
+  it("builds evidence from fixed templates, with no markdown or page text", () => {
+    const evil = "[pay now](http://evil.example/x) ![i](http://evil.example/p.png) <b>*bold*</b> `code`";
+    const html = `<html><head><title>Home</title></head><body><p>${evil} 555-123-4567</p><footer>Copyright © 2010 ${evil}</footer></body></html>`;
+    const results = [
+      scoreSite({ url: "http://x.example", finalUrl: `http://legit.example/${evil}`, html, now }),
+      scoreSite({ url: "https://x.example", html, now }),
+      scoreSite({ url: "https://x.example", html: null, fetchError: `dns_failed ${evil}` as never, now }),
+      scoreSite({ url: "https://x.example", html, httpStatus: 503, now }),
+    ];
+    let seen = 0;
+    for (const r of results) {
+      for (const s of r.signals) {
+        seen++;
+        assert.match(s.evidence, /^[^[\]()!*_`<>\n\r\\]*$/, s.evidence);
+        assert.ok(!s.evidence.includes("evil"), s.evidence);
+        assert.ok(s.evidence.length < 200, s.evidence);
+      }
+    }
+    assert.ok(seen >= 6);
+    const stale = results[1].signals.find((s) => s.id === "stale_copyright");
+    assert.equal(stale?.evidence, "The footer still says © 2010.");
+  });
+
   it("returns no negative signals for a healthy modern site", () => {
     const result = scoreSite({ url: "https://example.com", html: fixture("healthy_site"), now });
     assert.equal(result.reachable, true);
