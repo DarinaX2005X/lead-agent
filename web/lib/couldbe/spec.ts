@@ -3,6 +3,8 @@
 // content (no review text, rating, phone, address, hours, photo URLs). Copy and site facts come only from
 // the business's own website text, and validation keeps them only when they are grounded there.
 
+import type { PageTemplate } from "./html";
+
 export type Trade = "trades" | "health" | "beauty" | "food" | "other";
 
 // ---------- hero compositions ----------
@@ -110,6 +112,10 @@ export type CouldBeSpec = {
     licence: string | null; // "Licensed ROC #210334"
     promise: string | null; // "24/7 emergency service", "Same-day appointments"
   };
+  // The page the studio designed and built for this business (lib/couldbe/html.ts): sanitized HTML and CSS
+  // with slots for every Google fact. When present it is what CouldBe shows; the fields above are the
+  // safe page drawn by CouldBe's own renderer when generation fails.
+  page?: PageTemplate;
 };
 
 // What the pitch builder knows per pitch. All text is untrusted business content.

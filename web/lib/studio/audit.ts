@@ -142,6 +142,9 @@ export function findingsOf(a: RenderAudit): Finding[] {
   else if (a.fold.words < 8) f.push({ id: "fold-thin", level: "note", weight: 1, text: "The first screen says very little", detail: `only ${a.fold.words} words on the first screen` });
   if (a.taps.smallCount)
     f.push({ id: "taps", level: "note", weight: Math.min(3, a.taps.smallCount), text: `${a.taps.smallCount} tap target${a.taps.smallCount > 1 ? "s are" : " is"} under 44px`, detail: a.taps.small.map((t) => `"${t.text}" ${t.w}x${t.h}`).join(", ") });
+  const tiny = a.distinct.sizeList.filter((px) => px < 14);
+  if (tiny.some((px) => px < 13)) f.push({ id: "small-text", level: "fix", weight: 3, text: "Some text is smaller than a phone reads comfortably", detail: `text set at ${tiny.join(", ")} px: nothing a customer needs under 14 px, a photo credit no smaller than 13 px` });
+  else if (tiny.length) f.push({ id: "small-text", level: "note", weight: 1, text: "Some text is set at 13 px", detail: "text at 13 px: keep it to the photo credit and the foot" });
   if (a.distinct.sizes > 11) f.push({ id: "sizes", level: "note", weight: 1, text: `${a.distinct.sizes} different text sizes`, detail: `sizes: ${a.distinct.sizeList.join(", ")}` });
   if (a.distinct.colors > 8) f.push({ id: "colors", level: "note", weight: 1, text: `${a.distinct.colors} different text colours`, detail: "" });
   return f;

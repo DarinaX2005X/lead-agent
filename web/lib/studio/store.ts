@@ -2,17 +2,18 @@
 // finishes, so the proof page shows real progress and a worker that dies is resumed where it stopped.
 import "server-only";
 import { db } from "@/lib/db";
-import { KIT_SPECS } from "@/app/kit/specs";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
 import type { AuditNumbers, Finding } from "./audit";
 import { studioView, type StudioStep, type StudioView } from "./progress";
 
-export type Direction = Pick<CouldBeSpec, "palette" | "type" | "hero" | "lead" | "sections" | "voice"> & { by: "model" | "fallback" };
+// What one page looked like, kept so the next pages do not resemble it (our own words only).
+export type Look = { kind: string | null; field: string; accent: string; display: string; object: string };
 
 export type Draft = {
   n: number;
   spec: CouldBeSpec;
   by: "model" | "fallback" | "critic";
+  model?: string; // the model that wrote this draft's page
   changed: string[]; // what this draft changed from the one before (field names)
   numbers?: AuditNumbers; // measured in the Luxor Chrome
   findings?: Omit<Finding, "detail">[];
@@ -23,7 +24,8 @@ export type Draft = {
 
 export type StudioState = {
   steps: StudioStep[];
-  direction?: Direction;
+  brief?: Record<string, unknown>; // the art director's brief, Google values replaced by their slots
+  look?: Look;
   drafts: Draft[];
   final?: { n: number; source: "model" | "fallback"; rendered: boolean; checks: number; at: string };
   shotDraft?: number; // the draft whose rendered first screen is in `shot`
@@ -74,36 +76,13 @@ export async function getStudioShot(slug: string): Promise<Buffer | null> {
   return typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
 }
 
-export type Look = { palette: string; type: string; hero: string };
-
-// The looks already taken, so two businesses of one trade are not dressed alike: the kit's examples
-// (what people have already seen on the landing and kit), the pages being designed right now, and the
-// pages published lately. Newest first.
-export async function takenLooks(exceptSlug: string, limit = 30): Promise<Look[]> {
-  const [live, published] = await Promise.all([
-    db()`
-      select coalesce(d->'spec'->>'palette', state->'direction'->>'palette') as palette,
-        coalesce(d->'spec'->>'type', state->'direction'->>'type') as type,
-        coalesce(d->'spec'->>'hero', state->'direction'->>'hero') as hero
-      from studio_runs left join lateral (select x as d from jsonb_array_elements(state->'drafts') x order by (x->>'n')::int desc limit 1) l on true
-      where slug <> ${exceptSlug} and state->'final' is null and updated_at > now() - interval '5 minutes'
-      order by updated_at desc limit 10`.catch(() => []),
-    db()`
-      select couldbe->>'palette' as palette, couldbe->>'type' as type, couldbe->>'hero' as hero
-      from pitches where couldbe_status = 'ready' and couldbe is not null and slug <> ${exceptSlug}
-      order by updated_at desc limit ${limit}`.catch(() => []),
-  ]);
-  const kit: Look[] = Object.values(KIT_SPECS).map((s) => ({ palette: s.palette, type: s.type, hero: s.hero }));
-  return [...(live as Look[]), ...kit, ...(published as Look[])].filter((r) => r.palette && r.type && r.hero);
-}
-
-// Palettes the studio has itself measured failing contrast on a rendered page lately: not offered again.
-export async function failingPalettes(): Promise<Set<string>> {
+// The looks of the pages made lately and of those being made right now, newest first.
+export async function recentLooks(exceptSlug: string, limit = 8): Promise<Look[]> {
   const rows = (await db()`
-    select distinct d->'spec'->>'palette' as palette
-    from studio_runs, jsonb_array_elements(state->'drafts') d
-    where coalesce((d->'numbers'->>'contrastFails')::int, 0) > 0 and updated_at > now() - interval '14 days'`.catch(() => [])) as { palette: string }[];
-  return new Set(rows.map((r) => r.palette).filter(Boolean));
+    select state->'look' as look from studio_runs
+    where slug <> ${exceptSlug} and state ? 'look'
+    order by updated_at desc limit ${limit}`.catch(() => [])) as { look: Look | null }[];
+  return rows.map((r) => r.look).filter((l): l is Look => Boolean(l && l.field && l.display));
 }
 
 // What the proof page shows: the real steps while the studio works, and the line under the result.
@@ -117,5 +96,5 @@ export async function studioProgress(slug: string): Promise<{ view: StudioView; 
 export function studioNote(f: NonNullable<StudioState["final"]>): string | null {
   if (!f.rendered) return null;
   const times = f.checks === 1 ? "once" : f.checks === 2 ? "twice" : `${f.checks} times`;
-  return `Drafted from your own details, then rendered in Chrome at phone size on a real computer and checked ${times} for contrast, layout and button sizes before it was shown here.`;
+  return `Designed and built for you from your own details, then rendered in Chrome at phone size on a real computer and checked ${times} for contrast, layout and button sizes before it was shown here.`;
 }

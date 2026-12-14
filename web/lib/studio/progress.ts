@@ -20,8 +20,8 @@ export type StudioView = {
 };
 
 const AHEAD: { stage: StudioStage; label: string }[] = [
-  { stage: "direct", label: "Choosing colours and lettering" },
-  { stage: "copy", label: "Writing it from their own words" },
+  { stage: "direct", label: "Writing a design brief from their world" },
+  { stage: "copy", label: "Building the page from the brief" },
   { stage: "render", label: "Rendering it in Chrome on a phone" },
   { stage: "review", label: "Checking contrast, layout and buttons" },
 ];

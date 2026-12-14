@@ -6,6 +6,9 @@ import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "./Icon";
 import { PALETTES, TYPES, type CouldBeSpec, type CouldBeSpecInput, type LeadId, type SectionId, type Trade } from "@/lib/couldbe/spec";
 import { fallbackCouldBeSpec, fitToData } from "@/lib/couldbe/validate";
+import { readable } from "@/lib/couldbe/color";
+import { pageDocument, renderPage, type PageTemplate } from "@/lib/couldbe/html";
+import { slotsOf } from "@/lib/couldbe/slots";
 
 export type { Trade };
 
@@ -118,7 +121,34 @@ function nameLength(name: string): "s" | "m" | "l" {
   return "l";
 }
 
+// A page the studio designed and built for this business. On the proof page it runs in a sandboxed
+// iframe with its own CSP (no scripts, no forms, our photo and Google Fonts only); where it is the whole
+// page (the could-be route the Luxor Chrome renders and measures) the same sanitized page is drawn
+// inline with its CSS scoped to it, and the iframe is hidden by couldbe.css.
+function Generated({ data, page }: { data: CouldBeData; page: PageTemplate }) {
+  const slots = slotsOf({ ...data, photo: data.photo ?? data.photos?.[0] ?? null });
+  const doc = pageDocument(page, slots);
+  const inline = renderPage(page, slots, ".ft-cb__gen");
+  const html =
+    inline.fonts.map((f) => `<link rel="stylesheet" href="${f.replace(/"/g, "&quot;")}">`).join("") +
+    `<style>.ft-cb__gen{margin:0}\n${inline.css}</style>` +
+    inline.body.replace(/<img /g, '<img loading="lazy" ');
+  return (
+    <article className="ft-cb" data-gen="true">
+      <iframe
+        className="ft-cb__genframe"
+        title={`${data.name}, rebuilt`}
+        srcDoc={doc}
+        sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
+        referrerPolicy="no-referrer"
+      />
+      <div className="ft-cb__gen" dangerouslySetInnerHTML={{ __html: html }} />
+    </article>
+  );
+}
+
 export function CouldBe({ data, spec, force }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover" }) {
+  if (spec?.page) return <Generated data={data} page={spec.page} />;
   const input = specInputFromData(data);
   // Fit again at render: Places data can change after the spec was made (a photo removed, hours missing).
   const s = fitToData(structuredClone(spec ?? fallbackCouldBeSpec(input)), input);
@@ -134,6 +164,8 @@ export function CouldBe({ data, spec, force }: { data: CouldBeData; spec?: Could
     "--cb-line": pal.line,
     "--cb-star": pal.star,
     "--cb-paint-text": ("paintText" in pal ? pal.paintText : undefined) ?? pal.paint,
+    // the call plate on their paint is their on-paint colour: its text is chosen to read on it
+    "--cb-inverse-text": readable(pal.onPaint, [pal.paint, ("paintText" in pal ? pal.paintText : undefined) ?? pal.paint, pal.ink, pal.paper]),
     "--cb-display": typ.display,
     "--cb-body": typ.body,
     "--cb-weight": typ.weight,
@@ -196,7 +228,18 @@ export function CouldBe({ data, spec, force }: { data: CouldBeData; spec?: Could
             <b>{d.rating.toFixed(1)}</b>
             <div>
               <Stars value={d.rating} />
-              <span className="ft-cb__count">out of 5{d.reviewCount ? ` from ${d.reviewCount.toLocaleString("en-US")} Google reviews` : " on Google"}</span>
+              <span className="ft-cb__count">
+                out of 5
+                {d.reviewCount ? (
+                  <>
+                    {" from "}
+                    <span className="ft-cb__num">{d.reviewCount.toLocaleString("en-US")}</span>
+                    {" Google reviews"}
+                  </>
+                ) : (
+                  " on Google"
+                )}
+              </span>
             </div>
           </div>
           {size === "hero" && top ? (

@@ -18,6 +18,7 @@ import {
   type TypeId,
   type VoiceId,
 } from "./spec";
+import { parseTemplate } from "./html";
 
 const LIMITS = { headline: 64, sub: 140, cta: 26, title: 32, note: 90, fact: 48 };
 
@@ -88,6 +89,7 @@ export function parseCouldBeSpec(stored: unknown): CouldBeSpec | null {
   const sub = strictText(c.sub, LIMITS.sub);
   const notes = Array.isArray(c.serviceNotes) ? c.serviceNotes : [];
   const f = (o.siteFacts && typeof o.siteFacts === "object" ? o.siteFacts : {}) as Record<string, unknown>;
+  const page = parseTemplate(o.page);
   return {
     v: 1,
     palette,
@@ -117,6 +119,7 @@ export function parseCouldBeSpec(stored: unknown): CouldBeSpec | null {
       licence: strictText(f.licence, LIMITS.fact),
       promise: strictText(f.promise, LIMITS.fact),
     },
+    ...(page ? { page } : {}),
   };
 }
 

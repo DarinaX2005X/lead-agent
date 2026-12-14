@@ -1,0 +1,409 @@
+// Generated could-be pages: the sanitizer, the slot filler and the two ways the page is shown.
+// Pure and client-safe (no DOM): it runs where the studio stores a draft and where CouldBe renders one.
+//
+// A page is written by the studio's model as HTML + CSS with slots ({{phone}}, {{review1.text}}...) for
+// every Google fact, so what is stored holds only the business's own words and our design; the facts
+// are filled in live at render. Nothing the model wrote reaches the browser unless it passes here:
+// an allowlist of tags and attributes re-serialised from scratch, CSS without url(), @import or
+// @font-face, links only to the business's own call, map and booking addresses, one image (their
+// photo), fonts only from Google Fonts. On the proof page it runs in a sandboxed iframe with a CSP.
+
+export const FONT_CSS_HOST = "https://fonts.googleapis.com/";
+export const FONT_FILE_HOST = "https://fonts.gstatic.com";
+export const PHOTO_HOSTS = ["https://lh3.googleusercontent.com", "https://lh4.googleusercontent.com", "https://lh5.googleusercontent.com", "https://lh6.googleusercontent.com"];
+export const MAX_TEMPLATE = 60_000; // characters
+
+// ---------- the tokenizer ----------
+type Tok = { t: "text"; v: string } | { t: "open"; name: string; attrs: [string, string][]; self: boolean } | { t: "close"; name: string } | { t: "raw"; name: string; v: string };
+
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", middot: "·", hellip: "…", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", ndash: "–", mdash: "—", copy: "©", bull: "•", star: "★", times: "×" };
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+    if (e[0] === "#") {
+      const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+    }
+    return ENT[e.toLowerCase()] ?? m;
+  });
+}
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+function tokenize(html: string): Tok[] {
+  const out: Tok[] = [];
+  let i = 0;
+  const n = html.length;
+  while (i < n) {
+    const lt = html.indexOf("<", i);
+    if (lt < 0) {
+      out.push({ t: "text", v: html.slice(i) });
+      break;
+    }
+    if (lt > i) out.push({ t: "text", v: html.slice(i, lt) });
+    if (html.startsWith("<!--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      i = end < 0 ? n : end + 3;
+      continue;
+    }
+    if (html[lt + 1] === "!" || html[lt + 1] === "?") {
+      const end = html.indexOf(">", lt);
+      i = end < 0 ? n : end + 1;
+      continue;
+    }
+    const m = /^<\/?([a-zA-Z][a-zA-Z0-9-]*)/.exec(html.slice(lt, lt + 40));
+    if (!m) {
+      out.push({ t: "text", v: "<" });
+      i = lt + 1;
+      continue;
+    }
+    const closing = html[lt + 1] === "/";
+    const name = m[1].toLowerCase();
+    // read to the end of the tag, honouring quotes
+    let j = lt + m[0].length;
+    const attrs: [string, string][] = [];
+    let self = false;
+    while (j < n && html[j] !== ">") {
+      if (/\s/.test(html[j])) {
+        j++;
+        continue;
+      }
+      if (html[j] === "/") {
+        self = true;
+        j++;
+        continue;
+      }
+      const am = /^([^\s"'>\/=]+)/.exec(html.slice(j, j + 200));
+      if (!am) {
+        j++;
+        continue;
+      }
+      const an = am[1].toLowerCase();
+      j += am[1].length;
+      while (j < n && /\s/.test(html[j])) j++;
+      let val = "";
+      if (html[j] === "=") {
+        j++;
+        while (j < n && /\s/.test(html[j])) j++;
+        const q = html[j];
+        if (q === '"' || q === "'") {
+          const end = html.indexOf(q, j + 1);
+          val = html.slice(j + 1, end < 0 ? n : end);
+          j = end < 0 ? n : end + 1;
+        } else {
+          const vm = /^[^\s>]*/.exec(html.slice(j))!;
+          val = vm[0];
+          j += val.length;
+        }
+      }
+      self = false;
+      attrs.push([an, decodeEntities(val)]);
+    }
+    i = j + 1;
+    if (closing) {
+      out.push({ t: "close", name });
+      continue;
+    }
+    if (name === "style" || name === "script" || name === "textarea" || name === "title") {
+      const end = html.toLowerCase().indexOf(`</${name}`, i);
+      const v = html.slice(i, end < 0 ? n : end);
+      out.push({ t: "raw", name, v });
+      const gt = end < 0 ? n : html.indexOf(">", end);
+      i = gt < 0 ? n : gt + 1;
+      // keep the link of a stylesheet tag for fonts
+      if (name === "style") out.push({ t: "open", name: "__style_end", attrs: [], self: true });
+      continue;
+    }
+    out.push({ t: "open", name, attrs, self });
+  }
+  return out;
+}
+
+// ---------- what may pass ----------
+const VOID = new Set(["br", "hr", "img", "wbr", "link", "meta", "input", "source", "track", "param", "area", "col", "embed", "keygen", "path", "circle", "rect", "line", "polyline", "polygon", "ellipse", "stop", "use"]);
+const HTML_TAGS = new Set(["div", "section", "header", "footer", "main", "nav", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "a", "b", "strong", "em", "i", "small", "u", "s", "mark", "sup", "sub", "ul", "ol", "li", "dl", "dt", "dd", "figure", "figcaption", "img", "blockquote", "q", "cite", "br", "hr", "wbr", "time", "address", "abbr", "table", "thead", "tbody", "tr", "th", "td", "picture"]);
+const SVG_TAGS = new Set(["svg", "g", "path", "circle", "rect", "line", "polyline", "polygon", "ellipse", "defs", "lineargradient", "radialgradient", "stop", "clippath", "title", "text", "tspan", "use", "symbol", "mask", "pattern"]);
+const SVG_CASE: Record<string, string> = { lineargradient: "linearGradient", radialgradient: "radialGradient", clippath: "clipPath", viewbox: "viewBox", preserveaspectratio: "preserveAspectRatio", gradientunits: "gradientUnits", gradienttransform: "gradientTransform", patternunits: "patternUnits", clippathunits: "clipPathUnits", maskunits: "maskUnits", textlength: "textLength" };
+const GLOBAL_ATTRS = new Set(["class", "id", "style", "title", "lang", "dir", "role", "aria-label", "aria-hidden", "aria-labelledby", "aria-describedby", "data-lead", "data-role", "datetime"]);
+const SVG_ATTRS = new Set(["viewbox", "xmlns", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit", "stroke-opacity", "fill-opacity", "fill-rule", "clip-rule", "opacity", "d", "cx", "cy", "r", "rx", "ry", "x", "y", "x1", "x2", "y1", "y2", "width", "height", "points", "transform", "offset", "stop-color", "stop-opacity", "preserveaspectratio", "gradientunits", "gradienttransform", "fx", "fy", "clip-path", "mask", "font-size", "font-weight", "text-anchor", "dominant-baseline", "letter-spacing", "patternunits", "clippathunits", "maskunits", "href", "focusable", "vector-effect", "textlength", "dx", "dy"]);
+
+export type UrlRule = (kind: "href" | "src", url: string) => string | null;
+
+// Slot-aware rule for a stored template: links may only be the call, map and booking slots, the image
+// only the photo slot.
+export const templateUrls: UrlRule = (kind, raw) => {
+  const u = raw.trim();
+  if (kind === "src") return /\{\{\s*photo\s*\}\}/.test(u) ? "{{photo}}" : null;
+  for (const k of ["tel", "maps", "booking"]) if (u.includes(`{{${k}}}`)) return `{{${k}}}`;
+  if (/^tel:/i.test(u) || u.includes("{{phone}}")) return "{{tel}}";
+  if (/^#[\w-]*$/.test(u)) return u;
+  return null;
+};
+
+// ---------- CSS ----------
+const BAD_CSS = /expression\s*\(|behavior\s*:|-moz-binding|javascript:|vbscript:/i;
+// One declaration block: drop anything that loads a URL or could run code.
+export function cleanDecls(css: string): string {
+  return css
+    .split(/;(?![^(]*\))/)
+    .map((d) => d.trim())
+    .filter((d) => d && d.includes(":") && !/url\s*\(|@import|image-set\s*\(|src\s*:/i.test(d) && !BAD_CSS.test(d))
+    .join("; ")
+    .replace(/</g, "\\3c ");
+}
+
+type Rule = { sel: string; body: string } | { at: string; rules: Rule[] } | { at: string; raw: string };
+function parseCss(css: string): Rule[] {
+  const out: Rule[] = [];
+  let i = 0;
+  const s = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  while (i < s.length) {
+    const open = s.indexOf("{", i);
+    const semi = s.indexOf(";", i);
+    if (open < 0) break;
+    if (s.slice(i, open).trim().startsWith("@") && semi >= 0 && semi < open) {
+      i = semi + 1; // @import, @charset: dropped
+      continue;
+    }
+    const head = s.slice(i, open).trim();
+    // find the matching brace
+    let depth = 1;
+    let j = open + 1;
+    while (j < s.length && depth) {
+      if (s[j] === "{") depth++;
+      else if (s[j] === "}") depth--;
+      j++;
+    }
+    const inner = s.slice(open + 1, j - 1);
+    i = j;
+    if (head.startsWith("@")) {
+      const name = head.split(/[\s(]/)[0].toLowerCase();
+      if (name === "@media" || name === "@supports" || name === "@container" || name === "@layer") out.push({ at: head, rules: parseCss(inner) });
+      else if (name === "@keyframes" || name === "@-webkit-keyframes") out.push({ at: head, raw: inner });
+      // @font-face, @page, @import and the rest are dropped
+      continue;
+    }
+    if (head) out.push({ sel: head, body: inner });
+  }
+  return out;
+}
+function splitSelectors(sel: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of sel) {
+    if (ch === "(" || ch === "[") depth++;
+    if (ch === ")" || ch === "]") depth--;
+    if (ch === "," && depth === 0) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function scopeSelector(sel: string, scope: string): string {
+  const s = sel.trim();
+  const m = /^(?:(?:html|:root)\s*)?(?:body)?(?=$|[\s>+~.:#[])/i.exec(s);
+  const rootLike = /^(html|:root|body)\b/i.test(s);
+  if (rootLike && m) {
+    const rest = s.slice(m[0].length).trim();
+    return rest ? (/^[.:#[]/.test(rest) ? `${scope}${rest}` : `${scope} ${rest}`) : scope;
+  }
+  return `${scope} ${s}`;
+}
+function writeCss(rules: Rule[], scope: string | null): string {
+  return rules
+    .map((r) => {
+      if ("sel" in r) {
+        const body = cleanDecls(r.body);
+        if (!body) return "";
+        const sel = scope ? splitSelectors(r.sel).map((x) => scopeSelector(x, scope)).join(", ") : r.sel;
+        if (/[<>{}]/.test(sel.replace(/>/g, ""))) return "";
+        return `${sel.replace(/</g, "")}{${body}}`;
+      }
+      if ("rules" in r) return `${r.at.replace(/[<{}]/g, "")}{${writeCss(r.rules, scope)}}`;
+      const frames = parseCss(r.raw)
+        .map((f) => ("sel" in f ? `${f.sel.replace(/[<{}]/g, "")}{${cleanDecls(f.body)}}` : ""))
+        .join("");
+      return `${r.at.replace(/[<{}]/g, "")}{${frames}}`;
+    })
+    .join("\n");
+}
+export function cleanCss(css: string, scope: string | null = null): string {
+  return writeCss(parseCss(css), scope);
+}
+
+// ---------- the sanitizer ----------
+export type Clean = { body: string; css: string; fonts: string[]; dropped: string[] };
+
+export function sanitize(html: string, urls: UrlRule): Clean {
+  const toks = tokenize(html.slice(0, MAX_TEMPLATE * 2));
+  const dropped = new Set<string>();
+  const css: string[] = [];
+  const fonts: string[] = [];
+  const out: string[] = [];
+  const stack: string[] = [];
+  let skip = 0; // inside a dropped element whose content must go too (svg foreign objects, select...)
+  let inSvg = 0;
+  for (const tk of toks) {
+    if (tk.t === "raw") {
+      if (tk.name === "style") css.push(tk.v);
+      else dropped.add(tk.name);
+      continue;
+    }
+    if (tk.t === "text") {
+      if (!skip) out.push(esc(decodeEntities(tk.v)).replace(/&quot;/g, '"'));
+      continue;
+    }
+    if (tk.t === "open") {
+      const name = tk.name;
+      if (name === "__style_end") continue;
+      if (name === "link") {
+        const rel = tk.attrs.find(([k]) => k === "rel")?.[1] ?? "";
+        const href = tk.attrs.find(([k]) => k === "href")?.[1] ?? "";
+        if (/stylesheet/i.test(rel) && href.startsWith(FONT_CSS_HOST) && /^[\w:/.?=&%+;,@\-]+$/.test(href) && fonts.length < 3) fonts.push(href);
+        continue;
+      }
+      if (["html", "head", "body", "meta", "base", "title"].includes(name)) continue;
+      if (["button", "select", "option", "form", "input", "textarea", "iframe", "object", "embed", "video", "audio", "canvas", "noscript", "template", "foreignobject", "math", "frame", "frameset", "applet", "portal", "dialog", "slot"].includes(name)) {
+        dropped.add(name);
+        if (!tk.self && !VOID.has(name)) skip++;
+        continue;
+      }
+      if (skip) {
+        if (!tk.self && !VOID.has(name)) skip++;
+        continue;
+      }
+      const isSvg = inSvg > 0 || name === "svg";
+      if (!(isSvg ? SVG_TAGS.has(name) : HTML_TAGS.has(name))) {
+        dropped.add(name);
+        continue; // unknown tag: its content stays, the tag goes
+      }
+      const attrs: string[] = [];
+      for (const [k0, v0] of tk.attrs) {
+        const k = k0.toLowerCase();
+        let v = v0;
+        if (k.startsWith("on") || /^xmlns:/.test(k)) continue;
+        if (k === "style") {
+          v = cleanDecls(v);
+          if (!v) continue;
+        } else if (name === "a" && k === "href") {
+          const ok = urls("href", v);
+          if (!ok) {
+            dropped.add("href");
+            continue;
+          }
+          v = ok;
+        } else if (name === "img" && k === "src") {
+          const ok = urls("src", v);
+          if (!ok) {
+            dropped.add("img");
+            continue;
+          }
+          v = ok;
+        } else if (name === "img" && ["alt", "width", "height", "loading", "decoding"].includes(k)) {
+          // kept
+        } else if (isSvg && SVG_ATTRS.has(k)) {
+          if (k === "href" && !/^#[\w-]+$/.test(v)) continue;
+          if (/url\s*\(\s*(?!#)/i.test(v)) continue;
+        } else if (!(GLOBAL_ATTRS.has(k) || /^aria-[a-z]+$/.test(k) || (name === "time" && k === "datetime") || ((name === "td" || name === "th") && (k === "colspan" || k === "rowspan")) || (name === "ol" && (k === "start" || k === "reversed")))) {
+          continue;
+        }
+        if (/javascript:|vbscript:|data:text/i.test(v)) continue;
+        attrs.push(`${isSvg ? (SVG_CASE[k] ?? k) : k}="${esc(v)}"`);
+      }
+      if (name === "img") {
+        if (!tk.attrs.some(([k]) => k === "src") || !attrs.some((a) => a.startsWith("src="))) continue;
+        if (!attrs.some((a) => a.startsWith("alt="))) attrs.push('alt=""');
+      }
+      if (name === "a" && attrs.some((a) => a.startsWith("href="))) {
+        const href = attrs.find((a) => a.startsWith("href="))!.slice(6, -1);
+        attrs.push(/^\{\{tel\}\}$|^tel:/.test(href) ? 'target="_top"' : /^#/.test(href) ? "" : 'target="_blank" rel="noopener noreferrer nofollow"');
+      }
+      const tag = isSvg ? (SVG_CASE[name] ?? name) : name;
+      const selfClose = tk.self || VOID.has(name);
+      out.push(`<${tag}${attrs.filter(Boolean).length ? " " + attrs.filter(Boolean).join(" ") : ""}${selfClose && isSvg ? "/" : ""}>`);
+      if (!selfClose) {
+        stack.push(name);
+        if (name === "svg") inSvg++;
+      }
+      continue;
+    }
+    // close
+    const name = tk.name;
+    if (skip) {
+      if (!VOID.has(name)) skip--;
+      continue;
+    }
+    const at = stack.lastIndexOf(name);
+    if (at < 0) continue; // a stray close tag
+    while (stack.length > at) {
+      const top = stack.pop()!;
+      if (top === "svg") inSvg--;
+      const isSvg = inSvg > 0 || top === "svg";
+      out.push(`</${isSvg ? (SVG_CASE[top] ?? top) : top}>`);
+    }
+  }
+  while (stack.length) {
+    const top = stack.pop()!;
+    out.push(`</${SVG_CASE[top] ?? top}>`);
+  }
+  return { body: out.join(""), css: cleanCss(css.join("\n")), fonts, dropped: [...dropped] };
+}
+
+// A stored template: sanitized with slot URLs, as one string ([fonts] + <style> + body).
+export type PageTemplate = { body: string; css: string; fonts: string[] };
+export function toTemplate(html: string): { tpl: PageTemplate; dropped: string[] } {
+  const c = sanitize(html, templateUrls);
+  return { tpl: { body: c.body, css: c.css, fonts: c.fonts }, dropped: c.dropped };
+}
+export function parseTemplate(v: unknown): PageTemplate | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.body !== "string" || typeof o.css !== "string" || !Array.isArray(o.fonts)) return null;
+  if (o.body.length + o.css.length > MAX_TEMPLATE || o.body.length < 200) return null;
+  return { body: o.body, css: o.css, fonts: o.fonts.filter((f): f is string => typeof f === "string" && f.startsWith(FONT_CSS_HOST)).slice(0, 3) };
+}
+
+// ---------- the slots ----------
+export type SlotData = Record<string, string | null | undefined>;
+
+// Fills blocks then values. Values are escaped; a block key is true when its value is a non-empty string.
+export function fill(text: string, data: SlotData): string {
+  let s = text;
+  for (let guard = 0; guard < 6; guard++) {
+    const next = s.replace(/\{\{([#^])\s*([\w.]+)\s*\}\}([\s\S]*?)\{\{\/\s*\2\s*\}\}/g, (_m, kind: string, key: string, inner: string) => {
+      const has = Boolean(data[key]);
+      return (kind === "#" ? has : !has) ? inner : "";
+    });
+    if (next === s) break;
+    s = next;
+  }
+  // stray block markers left by a model that did not close one
+  s = s.replace(/\{\{\s*[#^/]\s*[\w.]+\s*\}\}/g, "");
+  return s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key: string) => esc(data[key] ?? ""));
+}
+
+// The URL rule for a filled page: only the exact addresses of this business.
+export function filledUrls(data: SlotData): UrlRule {
+  return (kind, raw) => {
+    const u = decodeEntities(raw.trim());
+    if (kind === "src") return data.photo && u === data.photo ? u : null;
+    if (u === data.tel || u === data.maps || u === data.booking) return u;
+    if (/^#[\w-]*$/.test(u)) return u;
+    return null;
+  };
+}
+
+// The page as the browser gets it: filled, then sanitized again against the real addresses.
+export function renderPage(tpl: PageTemplate, data: SlotData, scope: string | null): { body: string; css: string; fonts: string[] } {
+  const filled = sanitize(fill(tpl.body, data), filledUrls(data));
+  return { body: filled.body, css: cleanCss(tpl.css, scope), fonts: tpl.fonts };
+}
+
+// The sandboxed document for the proof page's iframe.
+export function pageDocument(tpl: PageTemplate, data: SlotData): string {
+  const p = renderPage(tpl, data, null);
+  const img = data.photo ? new URL(data.photo).origin : "";
+  const csp = `default-src 'none'; style-src 'unsafe-inline' ${FONT_CSS_HOST}; font-src ${FONT_FILE_HOST}; img-src ${img || "'none'"} data:; base-uri 'none'; form-action 'none'`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(csp)}"><meta name="viewport" content="width=390, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%}\n${p.css}</style></head><body>${p.body}</body></html>`;
+}
