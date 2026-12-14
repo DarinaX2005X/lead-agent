@@ -33,11 +33,14 @@ async function timed(fn) {
   return [v, Math.round(performance.now() - t)];
 }
 
+const CHECK_SENDER = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
 async function agent(text, token = process.env.AGENT_API_TOKEN) {
   return fetch(`${base}/api/agent/message`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-agent-token": token ?? "" },
-    body: JSON.stringify({ senderId: "u_" + "c0ffee".repeat(4), text }),
+    // a new sender per run: the per-sender daily cap on Google lookups must not fail repeated checks
+    body: JSON.stringify({ senderId: CHECK_SENDER, text }),
     signal: AbortSignal.timeout(30_000),
   }).catch((e) => ({ ok: false, status: 0, error: e }));
 }
@@ -149,6 +152,33 @@ else {
       st?.kind === "status" && st.text.includes(slug) && /opened it once|still being prepared/.test(st.text) && sms < LIMIT_MS
         ? pass("pitch status", `${sms} ms, lists the page with its open`)
         : fail("pitch status", `kind=${st?.kind} ${st?.text?.slice(0, 120)}`);
+
+      // The could-be studio (lib/studio): after the reply it drafts the page, renders each draft in the
+      // Luxor Chrome, measures it, has a critic revise it and publishes the best within its budget. The
+      // page shows its real steps meanwhile and the line under the result once it is rendered and checked.
+      const t0 = Date.now();
+      let des = null;
+      let sawSteps = false;
+      while (Date.now() - t0 < 130_000) {
+        des = await fetch(`${base}/api/p/${slug}/design`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (des?.design === "building" && des.view?.steps?.some((x) => x.state === "done")) sawSteps = true;
+        if (des?.design === "ready") break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+      const labels = (des?.view?.steps ?? []).map((x) => x.label).join(" | ");
+      if (des?.design !== "ready") fail("could-be studio", `not ready after ${Math.round((Date.now() - t0) / 1000)} s: ${labels}`);
+      else {
+        const rendered = /Rendered draft \d in Chrome/.test(labels) || /measured best/.test(labels);
+        des.note && rendered
+          ? pass("could-be studio drafted, rendered in Luxor and checked", `${Math.round((Date.now() - t0) / 1000)} s after the capture, steps shown while working: ${sawSteps}; ${labels}`)
+          : fail("could-be studio", `note=${Boolean(des.note)} rendered=${rendered}: ${labels}`);
+        const cs = await fetch(`${base}/p/${slug}/could-be/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
+        cs.status === 200 && /image\/jpeg/.test(cs.headers.get("content-type") || "") ? pass("could-be as Luxor Chrome rendered it 200") : fail("could-be render shot", `status ${cs.status}`);
+        const again = await fetch(`${base}/p/${slug}`).then((r) => r.text()).catch(() => "");
+        /rendered in Chrome at phone size on a real computer/.test(again) ? pass("proof page says how the could-be was made") : fail("proof page could-be note", "line missing");
+      }
+      const open = await fetch(`${base}/p/${slug}/could-be?d=1`).then((r) => r.text()).catch(() => "");
+      !/class="ft-cb"/.test(open) ? pass("a could-be draft without a signed link is not shown") : fail("could-be draft link", "rendered without a signature");
     }
     const [bad] = await timed(() => say("pitch 99"));
     bad?.kind === "clarify" ? pass("pitch number that does not exist asks back") : fail("pitch 99", `kind=${bad?.kind}`);

@@ -103,7 +103,8 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
       city: city && !(same(city, known.city) && !text.toLowerCase().includes(city.toLowerCase().replace(/,.*$/, ""))) ? city : null,
       // a number of leads only when the message has a figure in it ("show me 8")
       count: /\b\d{1,2}\b/.test(text) && Number.isFinite(Number(raw.count)) && Number(raw.count) > 0 ? Math.min(10, Math.round(Number(raw.count))) : null,
-      filter: ruleFilter ?? ((FILTERS as readonly string[]).includes(String(raw.filter)) ? (raw.filter as Filter) : null),
+      // narrowing only when the words say it: the model reads "plumbers who need one" as "without a website"
+      filter: ruleFilter,
       // a question with no figures and no exclamation, or nothing
       ask: ask && ask.includes("?") && !/\d|!/.test(ask) && ask.split(/\s+/).length <= 32 ? ask : null,
     };
