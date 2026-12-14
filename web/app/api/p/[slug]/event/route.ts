@@ -44,36 +44,49 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
   const fresh = !visitor;
   if (!visitor) visitor = randomBytes(12).toString("base64url");
 
-  // Counting events (open, time on page) are capped per browser and per network address, so nobody can
-  // flood a page's numbers; the address only appears as a keyed hash that changes every day. The owner's
-  // answer and the remove request have their own generous counter and are never blocked by opens.
-  if (body.type === "open" || body.type === "time_on_page") {
-    // the address Vercel itself saw (x-real-ip / x-vercel-forwarded-for are set by the platform;
-    // the first x-forwarded-for entry is the client's own claim and is not used)
-    const ip = req.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip")?.trim() || "unknown";
-    const day = new Date().toISOString().slice(0, 10);
-    const ipKey = createHmac("sha256", `${env.agentToken ?? "frontage"}:${day}`).update(ip).digest("base64url").slice(0, 16);
-    const checks = [takeQuota(`evip:${ipKey}`, 1500), takeQuota(`evslug:${slug}`, 2000)];
-    // a visitor id the server has just made up has no bucket of its own: only the address and page ceilings apply
-    if (!fresh) checks.push(takeQuota(`ev:${slug}:${visitor}`, 120));
-    if ((await Promise.all(checks)).some((ok) => !ok)) return Response.json({ error: "busy" }, { status: 429 });
-  } else if (!(await takeQuota(`ans:${slug}`, 60))) return Response.json({ error: "busy" }, { status: 429 });
+  // The client: the address Vercel itself saw (x-vercel-forwarded-for / x-real-ip are set by the platform;
+  // the first x-forwarded-for entry is the client's own claim and is not used), kept only as a keyed hash
+  // that changes every day, plus the browser's cookie id when it already had one.
+  const ip = req.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip")?.trim() || "unknown";
+  const day = new Date().toISOString().slice(0, 10);
+  const ipKey = createHmac("sha256", `${env.agentToken ?? "frontage"}:${day}`).update(ip).digest("base64url").slice(0, 16);
+  const client = fresh ? `ip.${ipKey}` : `v.${visitor}`;
+
+  const withCookie = (res: Response) => {
+    if (fresh) {
+      const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
+      res.headers.append("set-cookie", `${COOKIE}=${visitor}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure}`);
+    }
+    return res;
+  };
 
   try {
-    if (body.type === "open") await recordOpen(slug, visitor, Boolean(body.preview && same(body.preview, previewToken(slug))));
-    else if (body.type === "time_on_page") {
-      if ((body.valueMs ?? 0) >= 1000) await recordTime(slug, visitor, body.valueMs!);
-    } else if (body.type === "remove") await removePitch(slug, visitor);
-    else await setResponse(slug, body.type, visitor);
+    if (body.type === "open" || body.type === "time_on_page") {
+      // Counting events are always accepted (204) and only RECORDED when they pass, in this order: the
+      // address, then the browser, then (for opens) one per client per half hour, and last the page's
+      // daily ceiling, which only what passed the others counts toward. A flood never answers the owner 429.
+      const half = Math.floor(Date.now() / 1_800_000);
+      const record =
+        (await takeQuota(`evip:${ipKey}`, 600)) &&
+        (fresh || (await takeQuota(`ev:${slug}:${visitor}`, 120))) &&
+        (body.type !== "open" || (await takeQuota(`open:${slug}:${client}:${half}`, 1))) &&
+        (await takeQuota(`evslug:${slug}`, 2000));
+      if (record) {
+        if (body.type === "open") await recordOpen(slug, visitor, Boolean(body.preview && same(body.preview, previewToken(slug))));
+        else if ((body.valueMs ?? 0) >= 1000) await recordTime(slug, visitor, body.valueMs!);
+      }
+      return withCookie(new Response(null, { status: 204 }));
+    }
+    // Removing is idempotent and always allowed. An answer is limited per client only, so nobody else
+    // can use up the owner's ability to answer.
+    if (body.type === "remove") await removePitch(slug, visitor);
+    else {
+      if (!(await takeQuota(`ans:${slug}:${client}`, 20))) return Response.json({ error: "busy" }, { status: 429 });
+      await setResponse(slug, body.type, visitor);
+    }
   } catch (e) {
     console.error("proof event failed", (e as Error).message);
     return Response.json({ error: "not_saved" }, { status: 503 });
   }
-
-  const res = Response.json({ ok: true });
-  if (fresh) {
-    const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
-    res.headers.append("set-cookie", `${COOKIE}=${visitor}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure}`);
-  }
-  return res;
+  return withCookie(Response.json({ ok: true }));
 }

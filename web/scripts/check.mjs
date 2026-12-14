@@ -116,7 +116,7 @@ else {
         shot.status === 200 && /image\/jpeg/.test(shot.headers.get("content-type") || "") ? pass("today's phone screen 200") : fail("today's phone screen", `status ${shot.status}`);
       }
       const ev = await fetch(`${base}/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "open" }) }).catch(() => ({ status: 0 }));
-      ev.status === 200 ? pass("open recorded") : fail("open event", `status ${ev.status}`);
+      ev.status === 204 || ev.status === 200 ? pass("open recorded") : fail("open event", `status ${ev.status}`);
       const [st, sms] = await timed(() => say("how are my pitches?"));
       st?.kind === "status" && st.text.includes(slug) && /opened it once|still being prepared/.test(st.text) && sms < LIMIT_MS
         ? pass("pitch status", `${sms} ms, lists the page with its open`)
