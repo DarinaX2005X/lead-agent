@@ -27,6 +27,9 @@ function host(url: string | null): string | null {
   }
 }
 
+// evidence sentences may already end in a full stop; the list adds its own punctuation
+const bare = (s: string) => s.trim().replace(/[.;\s]+$/, "");
+
 function leadBlock(l: Lead): string {
   const facts = [
     l.rating !== null ? `${l.rating.toFixed(1)}★ (${l.reviewCount ?? 0})` : null,
@@ -35,7 +38,7 @@ function leadBlock(l: Lead): string {
   ].filter(Boolean);
   return [
     `**${l.n}. ${l.name}**: ${facts.join(" · ")}`,
-    `**Why:** ${l.reason.evidence}.${l.others.length ? ` Also: ${l.others.map((o) => o.evidence.charAt(0).toLowerCase() + o.evidence.slice(1)).join("; ")}.` : ""}`,
+    `**Why:** ${bare(l.reason.evidence)}.${l.others.length ? ` Also: ${l.others.map((o) => { const e = bare(o.evidence); return e.charAt(0).toLowerCase() + e.slice(1); }).join("; ")}.` : ""}`,
     `**First line:** "${l.opener}"`,
   ].join("\n");
 }
