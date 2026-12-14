@@ -1,9 +1,9 @@
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
 ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
 
-# Local Lead Finder
+# Frontage
 
-Find local businesses that need a website, SEO or online booking, with a real reason for each and a first line for your cold email.
+Frontage finds local businesses that need a website, SEO or online booking, with a real reason for each and a first line for your cold email.
 
 This agent is for freelance web designers, SEO specialists and small agencies who sell to local businesses: plumbers, dentists, hair salons, roofers, restaurants. You tell it what you sell, the kind of business and the city. It looks the businesses up on Google Maps, opens each business's own website, and returns the ones that show a concrete, checkable problem, strongest first.
 
