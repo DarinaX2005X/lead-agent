@@ -45,12 +45,17 @@
   font-size: 13px;
 }
 
+/* the scale's end, printed in the numerals row just inside the last tick */
 .end {
   position: absolute;
-  right: 0;
-  top: calc(var(--blade-h) + 6px);
+  right: 18px;
+  top: 19px;
+  z-index: 1;
   color: var(--ink-3);
   font-size: 13px;
+}
+.tape[data-state="timeout"] .end {
+  color: var(--raw-ink);
 }
 
 /* the pulled-out part: blade from 0 to the reading, hook at its end */

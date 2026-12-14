@@ -44,7 +44,9 @@ export type SiteInput = {
   url: string; // the URL that was requested
   finalUrl?: string; // after redirects
   html: string | null; // null when the site could not be fetched
-  fetchError?: "timeout" | "unreachable" | "http_error" | "not_html" | "blocked" | null;
+  // dns_failed = the domain no longer resolves (a real, checkable fault). Any other failure, a 4xx/5xx,
+  // or a bot wall means we could NOT see the site: no claims are made about it.
+  fetchError?: "timeout" | "unreachable" | "dns_failed" | "http_error" | "not_html" | "blocked" | null;
   httpStatus?: number | null;
   now?: Date; // injectable clock for tests (copyright age)
 };
@@ -61,7 +63,10 @@ export type SignalId =
   | "no_meta_description"
   | "builder_template" // Wix/GoDaddy/Weebly default-ish site
   | "flash_or_legacy" // tables layout, <font>, flash
-  | "no_click_to_call";
+  | "no_click_to_call"
+  // from Google Places data, computed in lib/leads (not by the site module)
+  | "low_rating"
+  | "few_reviews";
 
 export type Signal = {
   id: SignalId;

@@ -16,7 +16,9 @@
 
   position: relative;
   min-height: 100%;
-  width: 390px;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
   background: var(--c-field);
   color: var(--c-ink);
   font-family: var(--font);
@@ -66,6 +68,15 @@
   padding: 58px 20px 12px;
   background: var(--c-accent);
   color: var(--c-on);
+}
+/* opened on its own address, there is no phone island to clear */
+.site[data-standalone] .bar {
+  padding-top: 12px;
+}
+.site[data-standalone] {
+  min-height: 100vh;
+  box-shadow: 0 0 0 100vmax var(--c-deep);
+  clip-path: inset(0 -100vmax);
 }
 .barName {
   font-size: 17px;
@@ -305,8 +316,9 @@
   display: flex;
   gap: 8px;
   margin-top: -96px;
-  padding: 12px 12px 28px;
-  background: linear-gradient(180deg, transparent, rgba(20, 18, 14, 0.18) 40%);
+  padding: 10px 12px 26px;
+  background: var(--c-field);
+  box-shadow: 0 -1px 0 var(--c-line), 0 -10px 20px -12px rgba(20, 18, 14, 0.25);
 }
 .primary,
 .secondary {

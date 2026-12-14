@@ -18,8 +18,8 @@
   font-family: var(--font);
   font-weight: 800;
   font-variation-settings: "wdth" var(--w-fascia);
-  /* Archivo's cap height is about 0.71 em */
-  font-size: calc(var(--cap) / 0.71);
+  /* Archivo's cap height is 0.686 em */
+  font-size: calc(var(--cap) / 0.686);
   letter-spacing: -0.01em;
   line-height: 1;
 }

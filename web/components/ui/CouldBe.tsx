@@ -67,12 +67,12 @@ function tel(phone: string) {
 /* The business rebuilt as a mobile page, 390 px wide, in their own niche
    colour. Shown live inside <Phone kind="live">, and on its own address so
    the owner can open it on their phone. */
-export function CouldBe({ biz }: { biz: CouldBeBusiness }) {
+export function CouldBe({ biz, standalone }: { biz: CouldBeBusiness; standalone?: boolean }) {
   const actions = ACTIONS[biz.niche];
   const initial = biz.name.replace(/^the\s+/i, "").charAt(0).toUpperCase();
   const photo = biz.photos?.[0];
   return (
-    <div className={styles.site} data-niche={biz.niche}>
+    <div className={styles.site} data-niche={biz.niche} data-standalone={standalone || undefined}>
       <header className={styles.bar}>
         <span className={styles.barName}>{biz.name}</span>
         {biz.phone ? (

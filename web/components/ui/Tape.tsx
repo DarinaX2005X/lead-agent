@@ -21,7 +21,10 @@ export function Tape({
   rangeSource,
   pull = true,
   ranges = true,
+  printed = true,
 }: {
+  /* show the scale printed on the field beyond the blade */
+  printed?: boolean;
   /* show the good and slow ranges under the scale */
   ranges?: boolean;
   /* measured seconds; ignored while running */
@@ -45,7 +48,10 @@ export function Tape({
   const pct = shown === null ? 0 : (shown / max) * 100;
   const quarters = Math.round(max * 4);
   const ticks = Array.from({ length: quarters + 1 }, (_, i) => i);
-  const seconds = Array.from({ length: Math.floor(max) + 1 }, (_, i) => i).filter((s) => s > 0 && s < max);
+  const step = max > 12 ? 2 : 1;
+  const seconds = Array.from({ length: Math.floor(max) + 1 }, (_, i) => i).filter(
+    (s) => s > 0 && s < max - step / 2 && s % step === 0,
+  );
 
   const scale = (
     <svg className={styles.ticks} viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden>
@@ -83,10 +89,12 @@ export function Tape({
       role="img"
     >
       <div className={styles.track}>
-        <div className={styles.printed}>
-          {scale}
-          {numerals}
-        </div>
+        {printed ? (
+          <div className={styles.printed}>
+            {scale}
+            {numerals}
+          </div>
+        ) : null}
         {state === "running" ? (
           <div className={styles.runner}>
             <div className={styles.blade}>
@@ -105,9 +113,11 @@ export function Tape({
             <div className={styles.hook} />
           </div>
         )}
-        <span className={styles.end + " t-tick"} aria-hidden>
-          {max} {unit}
-        </span>
+        {printed || state === "timeout" ? (
+          <span className={styles.end + " t-tick"} aria-hidden>
+            {max} {unit}
+          </span>
+        ) : null}
       </div>
 
       {ranges ? (

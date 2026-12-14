@@ -103,11 +103,16 @@
   color: var(--ink-3);
 }
 
+.card {
+  container-type: inline-size;
+}
+@container (max-width: 380px) {
+  .choices {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 420px) {
   .card {
     padding: var(--s-5);
-  }
-  .choices {
-    grid-template-columns: 1fr;
   }
 }

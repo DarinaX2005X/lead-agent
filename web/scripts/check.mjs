@@ -1,0 +1,71 @@
+// How the product is judged, as a command:
+//   node scripts/check.mjs [baseUrl]        (default http://localhost:3417)
+// - public pages answer HTTP 200 with no login (Luxor L3, Merry Shipmas "live link loads")
+// - the agent API answers the judges' example request with real leads in under 20 s (Fetch F3)
+// - vague input gets a clarifying answer, not an error; a wrong token is refused
+// Exit code 1 on any failure. AGENT_API_TOKEN comes from the environment or .env.local.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+for (const f of [".env.local", "../../.env"]) {
+  const p = path.join(root, f);
+  if (!fs.existsSync(p)) continue;
+  for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+    const m = line.match(/^([A-Z0-9_]+)="?([^"]*)"?$/);
+    if (m && m[2] && !process.env[m[1]]) process.env[m[1]] = m[2];
+  }
+}
+const base = (process.argv[2] || "http://localhost:3417").replace(/\/$/, "");
+const EXAMPLE = process.env.CHECK_EXAMPLE || "I sell websites, find plumbers in Phoenix who need one";
+const LIMIT_MS = 20_000;
+let failed = 0;
+const pass = (name, detail = "") => console.log(`PASS ${name}${detail ? `: ${detail}` : ""}`);
+const fail = (name, detail = "") => {
+  failed++;
+  console.log(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
+};
+
+async function timed(fn) {
+  const t = performance.now();
+  const v = await fn();
+  return [v, Math.round(performance.now() - t)];
+}
+
+async function agent(text, token = process.env.AGENT_API_TOKEN) {
+  return fetch(`${base}/api/agent/message`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-agent-token": token ?? "" },
+    body: JSON.stringify({ senderId: "u_" + "c0ffee".repeat(4), text }),
+    signal: AbortSignal.timeout(30_000),
+  }).catch((e) => ({ ok: false, status: 0, error: e }));
+}
+
+for (const p of ["/", "/api/health", ...(process.env.CHECK_PAGES ? process.env.CHECK_PAGES.split(",") : [])]) {
+  const [r, ms] = await timed(() => fetch(base + p, { redirect: "manual" }).catch((e) => ({ status: 0, e })));
+  r.status === 200 ? pass(`GET ${p} 200`, `${ms} ms`) : fail(`GET ${p}`, `status ${r.status}`);
+}
+
+if (!process.env.AGENT_API_TOKEN) fail("agent token", "AGENT_API_TOKEN not set");
+else {
+  const [r, ms] = await timed(() => agent(EXAMPLE));
+  const j = r.ok ? await r.json() : null;
+  if (!j) fail("example request", `HTTP ${r.status}`);
+  else {
+    const leads = (j.text.match(/^\*\*\d+\. /gm) || []).length;
+    const reasons = (j.text.match(/\*\*Why:\*\* /g) || []).length;
+    const openers = (j.text.match(/\*\*First line:\*\* "/g) || []).length;
+    const ok = j.kind === "leads" && leads >= 3 && reasons === leads && openers === leads && ms < LIMIT_MS;
+    (ok ? pass : fail)("example request", `${ms} ms (server ${j.elapsedMs} ms), kind=${j.kind}, leads=${leads}, reasons=${reasons}, openers=${openers}`);
+    if (process.env.CHECK_VERBOSE) console.log(j.text);
+  }
+  const [r2, ms2] = await timed(() => agent("find me some clients"));
+  const j2 = r2.ok ? await r2.json() : null;
+  j2?.kind === "clarify" && ms2 < LIMIT_MS ? pass("vague request asks back", `${ms2} ms`) : fail("vague request", `HTTP ${r2.status} kind=${j2?.kind}`);
+  const r3 = await agent("hi", "wrong-token");
+  r3.status === 401 ? pass("wrong token refused") : fail("wrong token", `status ${r3.status}`);
+}
+
+console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
+process.exit(failed ? 1 : 0);

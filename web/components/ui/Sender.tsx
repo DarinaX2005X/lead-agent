@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Button, TextLink } from "./Button";
 import styles from "./Sender.module.css";
 
@@ -29,11 +30,12 @@ export function Sender({
   onChange?: () => void;
 }) {
   const first = sender.name.split(" ")[0];
+  const nameId = useId();
   return (
-    <section className={styles.card} aria-labelledby="sender-name">
+    <section className={styles.card} aria-labelledby={nameId}>
       <div className={styles.who}>
         <p className={styles.role}>Measured by</p>
-        <h2 id="sender-name" className={styles.name}>
+        <h2 id={nameId} className={styles.name}>
           {sender.name}
         </h2>
         <p className={styles.offer}>{sender.offer}</p>

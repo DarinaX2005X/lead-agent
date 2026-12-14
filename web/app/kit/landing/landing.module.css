@@ -1,0 +1,146 @@
+.page {
+  min-height: 100vh;
+  overflow: hidden;
+}
+
+/* the header is a strip of the same street, darker, with the shop's ruler edge */
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: color-mix(in srgb, var(--night) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--rule);
+}
+.headerInner {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 64px;
+}
+.links {
+  display: flex;
+  gap: var(--s-5);
+  margin-left: auto;
+}
+.links a {
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: color var(--t-hover) var(--ease-settle);
+}
+.links a:hover {
+  color: var(--ink);
+}
+
+.hero {
+  position: relative;
+  min-height: calc(100vh - 64px);
+  padding: var(--s-8) 0 var(--s-9);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  column-gap: var(--gutter);
+  align-items: start;
+}
+.text {
+  grid-column: 1 / span 6;
+  display: grid;
+  gap: var(--s-5);
+  justify-items: start;
+  position: relative;
+  z-index: 3;
+}
+.name {
+  color: var(--ink);
+}
+.slogan {
+  max-width: 17ch;
+}
+.desc {
+  max-width: 44ch;
+  color: var(--ink-2);
+}
+.cta {
+  margin-top: var(--s-3);
+}
+
+.object {
+  grid-column: 8 / span 5;
+  display: grid;
+  justify-items: start;
+  gap: var(--s-3);
+  position: relative;
+  z-index: 1;
+}
+.note {
+  color: var(--ink-2);
+}
+
+/* the blade crosses the whole frame in front of the phone's lower part */
+.blade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 168px;
+  z-index: 2;
+}
+.reading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  white-space: nowrap;
+  color: var(--blade);
+}
+/* on wide screens the reading stands on the blade, ending just before the
+   phone's left edge (column 8 of the frame) */
+.readingWide {
+  --frame-w: min(1200px, 100vw - 48px);
+  --phone-left: calc((100vw - var(--frame-w)) / 2 + 7 * (var(--frame-w) + 24px) / 12);
+  position: absolute;
+  right: calc(100vw - var(--phone-left) + 32px);
+  bottom: calc(100% + 14px);
+}
+.readingNarrow {
+  display: none;
+}
+.unit {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+@media (max-width: 1080px) {
+  .text {
+    grid-column: 1 / -1;
+  }
+  .object {
+    grid-column: 1 / -1;
+    justify-items: center;
+    margin-top: var(--s-7);
+  }
+  .links {
+    display: none;
+  }
+  .headerInner > a {
+    margin-left: auto;
+  }
+  .blade {
+    bottom: 220px;
+  }
+  .readingWide {
+    display: none;
+  }
+  .readingNarrow {
+    display: flex;
+    margin-bottom: var(--s-3);
+  }
+}
+
+@media (max-width: 720px) {
+  .hero {
+    padding-top: var(--s-7);
+  }
+}

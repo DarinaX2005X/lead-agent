@@ -1,0 +1,231 @@
+.page {
+  padding-bottom: var(--s-9);
+}
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--field) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--rule);
+}
+.topInner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-5);
+  min-height: 64px;
+}
+.nav {
+  display: flex;
+  gap: var(--s-5);
+  flex-wrap: wrap;
+}
+.nav a {
+  color: var(--ink-2);
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: none;
+}
+.nav a:hover {
+  color: var(--ink);
+}
+
+.section {
+  padding-top: var(--s-8);
+  display: grid;
+  gap: var(--s-6);
+}
+.sectionHead {
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--measure);
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-5);
+}
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-5);
+}
+.grid4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-5);
+}
+@media (max-width: 1080px) {
+  .grid3,
+  .grid4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .grid2,
+  .grid3,
+  .grid4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* a specimen: the thing, and under it the state it is in */
+.spec {
+  display: grid;
+  gap: var(--s-3);
+  align-content: start;
+  min-width: 0;
+}
+.state {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.plate {
+  padding: var(--s-6);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow-rest);
+}
+.nightPlate {
+  padding: var(--s-6);
+  border-radius: var(--radius);
+}
+
+/* brand board */
+.board {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: var(--s-5);
+}
+.boardCell {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  position: relative;
+}
+.boardLight {
+  background: var(--paper);
+  box-shadow: var(--shadow-rest);
+}
+.boardBlade {
+  background: linear-gradient(180deg, var(--blade-edge), var(--blade) 18%, var(--blade-light) 50%, var(--blade) 82%, var(--blade-edge));
+  color: var(--raw-ink);
+}
+.marks {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-6);
+  color: var(--ink);
+}
+@media (max-width: 1080px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* type specimen */
+.typeRow {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: var(--s-5);
+  align-items: baseline;
+  padding: var(--s-4) 0;
+}
+.typeRow + .typeRow {
+  border-top: 1px solid var(--rule);
+}
+@media (max-width: 720px) {
+  .typeRow {
+    grid-template-columns: 1fr;
+    gap: var(--s-2);
+  }
+}
+
+/* colours */
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s-4);
+}
+.swatch {
+  display: grid;
+  grid-template-rows: 88px auto;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--paper);
+  box-shadow: var(--shadow-rest);
+}
+.swatchColor {
+  border-bottom: 1px solid var(--rule);
+}
+.swatchText {
+  display: grid;
+  gap: 2px;
+  padding: var(--s-3) var(--s-4) var(--s-4);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  align-items: center;
+}
+
+.signs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--s-4);
+}
+.sign {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  padding: var(--s-4);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow-rest);
+}
+
+.phones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-7) var(--s-6);
+  align-items: flex-start;
+}
+.phonesWide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-7) 220px;
+  align-items: flex-start;
+}
+
+.reply {
+  max-width: 680px;
+  padding: var(--s-6);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: var(--shadow-rest);
+  display: grid;
+  gap: var(--s-3);
+}
+.reply p,
+.reply li {
+  max-width: 60ch;
+}
+.reply ol {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: var(--s-4);
+}
+.reply blockquote {
+  margin: var(--s-1) 0 0;
+  padding-left: var(--s-4);
+  color: var(--ink-2);
+}
