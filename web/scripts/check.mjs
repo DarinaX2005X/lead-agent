@@ -47,6 +47,13 @@ for (const p of ["/", "/api/health", ...(process.env.CHECK_PAGES ? process.env.C
   r.status === 200 ? pass(`GET ${p} 200`, `${ms} ms`) : fail(`GET ${p}`, `status ${r.status}`);
 }
 
+// Luxor: the real-Chrome capture server inside the sandbox answers on its public preview URL.
+if (process.env.CAPTURE_URL) {
+  const [r, ms] = await timed(() => fetch(`${process.env.CAPTURE_URL}/health`, { signal: AbortSignal.timeout(8000) }).catch(() => ({ ok: false, status: 0 })));
+  const j = r.ok ? await r.json() : null;
+  j?.ok ? pass("Luxor capture sandbox up", `${ms} ms, Chrome ${j.browser}, chrome sandbox ${j.chromeSandboxed}`) : fail("Luxor capture sandbox", `status ${r.status}`);
+}
+
 if (!process.env.AGENT_API_TOKEN) fail("agent token", "AGENT_API_TOKEN not set");
 else {
   const [r, ms] = await timed(() => agent(EXAMPLE));

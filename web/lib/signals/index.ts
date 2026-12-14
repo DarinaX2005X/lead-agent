@@ -97,7 +97,7 @@ export function scoreSite(input: SiteInput): SiteSignals {
 
     for (const [name, re] of BOOKING_PROVIDERS) if (re.test(html)) { out.bookingProvider = name; break; }
     if (out.bookingProvider) out.signals.push(sig("has_online_booking", 0, `Already takes bookings online (${out.bookingProvider})`, []));
-    else out.signals.push(sig("no_online_booking", 0.6, "No way to book or schedule online, only a phone number or a form", ["booking"]));
+    else out.signals.push(sig("no_online_booking", 0.6, "I found no online booking link or widget on its homepage", ["booking"]));
 
     const gen = html.match(/<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)/i)?.[1] ?? null;
     out.generator = gen;
