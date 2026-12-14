@@ -91,10 +91,12 @@ else {
   const [s] = await timed(() => say(process.env.CHECK_PITCH_SEARCH || "I sell websites, find dentists in Tucson who need one"));
   if (s?.kind !== "leads") fail("pitch: search first", `kind=${s?.kind}`);
   else {
-    const [pj, pms] = await timed(() => say("make the pitch for #1"));
+    // the first lead that has a website, so the real-Chrome capture in Luxor is part of the check
+    const withSite = [...s.text.matchAll(/^\*\*(\d+)\. [^\n]*$/gm)].find((m) => !/no website/.test(m[0]))?.[1] ?? "1";
+    const [pj, pms] = await timed(() => say(`make the pitch for #${withSite}`));
     const slug = pj?.text?.match(/\/p\/([A-Za-z0-9_-]{10,40})/)?.[1];
     const okPitch = (pj?.kind === "pitch" || pj?.kind === "pitch_pending") && slug && pms < LIMIT_MS && /\*\*Subject:\*\*/.test(pj.text);
-    (okPitch ? pass : fail)("pitch #1", `${pms} ms (server ${pj?.elapsedMs} ms), kind=${pj?.kind}, page=${slug ? `/p/${slug}` : "none"}`);
+    (okPitch ? pass : fail)(`pitch #${withSite} (a lead with a website)`, `${pms} ms (server ${pj?.elapsedMs} ms), kind=${pj?.kind}, page=${slug ? `/p/${slug}` : "none"}`);
     if (process.env.CHECK_VERBOSE && pj) console.log(pj.text);
     if (slug) {
       const page = await fetch(`${base}/p/${slug}`).catch(() => ({ status: 0, text: async () => "" }));
@@ -104,8 +106,13 @@ else {
         : fail("proof page", `status ${page.status}`);
       const og = await fetch(`${base}/p/${slug}/og.png`).catch(() => ({ status: 0, headers: new Headers() }));
       og.status === 200 && /image\/png/.test(og.headers.get("content-type") || "") ? pass("share image 200") : fail("share image", `status ${og.status}`);
-      if (pj.kind === "pitch" && /I opened/.test(pj.text)) {
-        const shot = await fetch(`${base}/p/${slug}/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
+      if (/I opened|I'm opening/.test(pj.text)) {
+        // a capture that outlived the chat reply lands on the page by itself: wait for it
+        let shot = { status: 0, headers: new Headers() };
+        for (let i = 0; i < 20 && shot.status !== 200; i++) {
+          shot = await fetch(`${base}/p/${slug}/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
+          if (shot.status !== 200) await fetch(`${base}/api/p/${slug}/status`).then(() => new Promise((r) => setTimeout(r, 1500)));
+        }
         shot.status === 200 && /image\/jpeg/.test(shot.headers.get("content-type") || "") ? pass("today's phone screen 200") : fail("today's phone screen", `status ${shot.status}`);
       }
       const ev = await fetch(`${base}/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "open" }) }).catch(() => ({ status: 0 }));

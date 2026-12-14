@@ -48,12 +48,16 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
   // flood a page's numbers; the address only appears as a keyed hash that changes every day. The owner's
   // answer and the remove request have their own generous counter and are never blocked by opens.
   if (body.type === "open" || body.type === "time_on_page") {
-    const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "none";
+    // the address Vercel itself saw (x-real-ip / x-vercel-forwarded-for are set by the platform;
+    // the first x-forwarded-for entry is the client's own claim and is not used)
+    const ip = req.headers.get("x-vercel-forwarded-for")?.split(",")[0].trim() || req.headers.get("x-real-ip")?.trim() || "unknown";
     const day = new Date().toISOString().slice(0, 10);
     const ipKey = createHmac("sha256", `${env.agentToken ?? "frontage"}:${day}`).update(ip).digest("base64url").slice(0, 16);
-    const [mine, net] = await Promise.all([takeQuota(`ev:${slug}:${visitor}`, 120), takeQuota(`evip:${ipKey}`, 1500)]);
-    if (!mine || !net) return Response.json({ error: "busy" }, { status: 429 });
-  } else if (!(await takeQuota(`ans:${slug}`, 100))) return Response.json({ error: "busy" }, { status: 429 });
+    const checks = [takeQuota(`evip:${ipKey}`, 1500), takeQuota(`evslug:${slug}`, 2000)];
+    // a visitor id the server has just made up has no bucket of its own: only the address and page ceilings apply
+    if (!fresh) checks.push(takeQuota(`ev:${slug}:${visitor}`, 120));
+    if ((await Promise.all(checks)).some((ok) => !ok)) return Response.json({ error: "busy" }, { status: 429 });
+  } else if (!(await takeQuota(`ans:${slug}`, 60))) return Response.json({ error: "busy" }, { status: 429 });
 
   try {
     if (body.type === "open") await recordOpen(slug, visitor, Boolean(body.preview && same(body.preview, previewToken(slug))));
