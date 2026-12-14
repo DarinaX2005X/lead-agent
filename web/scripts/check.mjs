@@ -86,6 +86,31 @@ else {
     })
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
+  // A partial first message is read for what it says: no canned help, one short question for what is
+  // missing, then a bare city runs the search with what was said before (conversation state per sender).
+  {
+    const conv = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const talk = (text) =>
+      fetch(`${base}/api/agent/message`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-agent-token": process.env.AGENT_API_TOKEN },
+        body: JSON.stringify({ senderId: conv, text }),
+        signal: AbortSignal.timeout(30_000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    const [a, ams] = await timed(() => talk("i am full stack dev build web sites for companies but cant find clients"));
+    const short = a?.kind === "clarify" && /city|where/i.test(a.text) && !/pitch 3/.test(a.text) && a.text.length < 260 && ams < LIMIT_MS;
+    (short ? pass : fail)("partial first message asks only for the city", `${ams} ms: ${a?.text?.slice(0, 140)}`);
+    const [b, bms] = await timed(() => talk("Phoenix"));
+    const used = b?.kind === "leads" && /in Phoenix/i.test(b.text) && /websites/.test(b.text) && bms < LIMIT_MS;
+    (used ? pass : fail)("a bare city runs the search with what was said before", `${bms} ms: ${b?.text?.split("\n")[0]}`);
+    const [c, cms] = await timed(() => talk("only the ones without a website"));
+    c?.kind === "leads" && cms < LIMIT_MS ? pass("filter on the shown search", `${cms} ms: ${c.text.split("\n")[0]}`) : fail("filter on the shown search", `kind=${c?.kind}`);
+    const [d] = await timed(() => talk("another city"));
+    d?.kind === "clarify" && /city/i.test(d.text) ? pass("another city asks which one") : fail("another city", `kind=${d?.kind} ${d?.text?.slice(0, 80)}`);
+  }
+
   const [early] = await timed(() => say("pitch 2"));
   early?.kind === "clarify" ? pass("pitch before any search asks to search first") : fail("pitch before search", `kind=${early?.kind}`);
   const [s] = await timed(() => say(process.env.CHECK_PITCH_SEARCH || "I sell websites, find dentists in Tucson who need one"));
