@@ -1,45 +1,31 @@
-// The could-be design for one business, made by the ASI:One model (lib/couldbe) AFTER the chat reply:
-// the pitch record is complete, then its design runs in a request of its own with a 60 s budget and is
-// stored on the pitch. The proof page shows the could-be window building until it lands. If the worker
-// dies, the page's next poll takes the job over (lease in claimDesign).
+// The could-be design for one business, made AFTER the chat reply by the could-be studio (lib/studio):
+// art direction, copy from their own site, the draft rendered in the Luxor Chrome and measured, a
+// critic and up to two revisions, within about 80 s. It runs in a request of its own and is stored on
+// the pitch; the proof page shows the studio's real steps until it lands. If the worker dies, the
+// page's next poll takes the job over (lease in claimDesign) and the studio resumes from its saved steps.
 import "server-only";
-import { generateCouldBeSpec, type CouldBeSpecInput } from "@/lib/couldbe";
-import { tradeOf } from "@/components/ui/CouldBe";
 import { env } from "@/lib/env";
 import { placeDetails } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
+import { baseUrl } from "@/lib/pitch/run";
 import { claimDesign, saveDesign } from "@/lib/pitch/store";
+import { listingFacts, specInputFor } from "@/lib/studio/data";
+import { runStudio, STUDIO_BUDGET_MS } from "@/lib/studio/run";
 
-export const DESIGN_BUDGET_MS = 60_000;
+export const DESIGN_BUDGET_MS = STUDIO_BUDGET_MS;
 
 export async function runDesign(slug: string): Promise<void> {
   const p = await claimDesign(slug);
   if (!p) return;
   const place = await placeDetails(p.place_id, 3000).catch(() => null);
-  const input: CouldBeSpecInput = {
-    name: place?.name ?? p.site_title ?? hostOf(p.site_url),
-    primaryType: place?.primaryType ?? null,
-    trade: tradeOf(place?.primaryType),
-    siteText: p.site_text,
-    siteTitle: p.site_title,
-    tagline: p.makeover?.tagline ?? null,
-    services: p.makeover?.services ?? [],
-    cta: p.makeover?.cta ?? null,
-    has: {
-      phone: Boolean(place?.phone),
-      booking: Boolean(p.booking_url),
-      maps: Boolean(place?.mapsUrl),
-      address: Boolean(place?.address),
-      rating: place?.rating != null,
-      reviews: place?.reviews.length ?? 0,
-      hours: Boolean(place?.hours.length),
-      photo: Boolean(place?.photoName),
-      open: Boolean(place?.open),
-    },
-  };
   const started = Date.now();
-  const out = await generateCouldBeSpec(input, { timeoutMs: DESIGN_BUDGET_MS });
-  if (out.issues.length) console.log("couldbe issues", slug, out.source, out.issues.slice(0, 8).join("; "));
+  const out = await runStudio({
+    slug,
+    input: specInputFor(p, place),
+    listing: listingFacts(place),
+    base: baseUrl(),
+    host: p.site_text ? hostOf(p.site_url) || null : null,
+  });
   console.log("couldbe done", slug, out.source, `${Date.now() - started} ms`);
   await saveDesign(slug, out.spec, out.source);
 }

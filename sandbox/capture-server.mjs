@@ -1,7 +1,9 @@
 // Capture server that runs INSIDE the Luxor sandbox (real Chrome via Playwright).
 // It keeps one browser warm and answers POST /capture with what a phone visitor sees:
 // a phone-size screenshot, load timings and concrete layout faults, plus the rendered HTML
-// for the site-signal module. Started by sandbox/provision.mjs; reached through a Luxor preview URL.
+// for the site-signal module. POST /render opens a draft of our own could-be page in the same Chrome
+// and returns its audit (see render() below). Started by sandbox/provision.mjs; reached through a
+// Luxor preview URL.
 import http from "node:http";
 import dns from "node:dns/promises";
 import net from "node:net";
@@ -365,6 +367,350 @@ async function capture({ url, budgetMs = 9000 }) {
   }
 }
 
+// --- Render + audit of our own could-be drafts ----------------------------------------------
+// The could-be studio (web/lib/studio) renders each draft of a redesigned page here, in the same
+// real Chrome at phone size, and reads back what a visitor would get: contrast of every text and
+// background pair, overflow and clipped text, words broken across lines, how many sizes and colours,
+// what is on the first screen, broken images and tap target sizes, plus a screenshot.
+// Only our own domain and only the could-be route are allowed; the page still goes through the
+// egress guard like every capture.
+const RENDER_HOSTS = new Set((process.env.RENDER_HOSTS || "lead-agent-mu.vercel.app").split(",").map((s) => s.trim()).filter(Boolean));
+const RENDER_PATH = /^\/p\/[A-Za-z0-9_-]{10,40}\/could-be$/;
+
+function renderTarget(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw Object.assign(new Error("invalid_url"), { code: "invalid_url" });
+  }
+  if (u.protocol !== "https:" || !RENDER_HOSTS.has(u.hostname) || u.port || u.username || u.password || !RENDER_PATH.test(u.pathname))
+    throw Object.assign(new Error("not_our_page"), { code: "invalid_url" });
+  for (const k of u.searchParams.keys()) if (!["d", "e", "t"].includes(k)) throw Object.assign(new Error("bad_query"), { code: "invalid_url" });
+  return u;
+}
+
+// Runs in the page at 390 x 844, scrolled to the top: what the first screen holds, layout faults,
+// tap targets, images, and the distinct sizes and colours the page uses.
+function foldPass() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const visible = (el) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const short = (s, n = 60) => s.replace(/\s+/g, " ").trim().slice(0, n);
+  const scroller = (el) => {
+    for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
+      const ox = getComputedStyle(e).overflowX;
+      if (ox === "auto" || ox === "scroll" || ox === "hidden" || ox === "clip") return e;
+    }
+    return null;
+  };
+  const words = (s) => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’&.-]*/gu) || []).length;
+
+  // first screen: words, things, and where the main parts are
+  let foldWords = 0, pageWords = 0;
+  const foldThings = new Set();
+  const foldText = [];
+  const sizes = new Map(), colors = new Map(), families = new Set();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.textContent.replace(/\s+/g, " ").trim();
+    const el = n.parentElement;
+    if (!t || !el || !visible(el)) continue;
+    const cs = getComputedStyle(el);
+    const px = Math.round(parseFloat(cs.fontSize) * 2) / 2;
+    sizes.set(px, (sizes.get(px) || 0) + t.length);
+    colors.set(cs.color, (colors.get(cs.color) || 0) + t.length);
+    families.add(cs.fontFamily.split(",")[0].replace(/["']/g, "").trim());
+    const w = words(t);
+    pageWords += w;
+    const r = el.getBoundingClientRect();
+    if (r.top < H && r.bottom > 0 && r.left < W) {
+      // a block the fold cuts counts only with the part that is on the first screen
+      foldWords += r.bottom <= H ? w : w * Math.max(0, (H - r.top) / r.height);
+      foldThings.add(el);
+      foldText.push(t);
+    }
+  }
+  for (const img of document.images) {
+    const r = img.getBoundingClientRect();
+    if (visible(img) && r.top < H && r.bottom > 0) foldThings.add(img);
+  }
+  const rectOf = (sel) => {
+    const el = [...document.querySelectorAll(sel)].find(visible);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) };
+  };
+  const call = rectOf('a[href^="tel:"]');
+  const action = rectOf('a[href^="tel:"], a.ft-cb__btn, button');
+  const name = rectOf("h1");
+  const proof = rectOf("[data-lead], .ft-cb__rating");
+  // lines a text runs to, from the boxes of its glyph runs (padding does not count)
+  const linesOf = (el) => {
+    if (!el) return null;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const tops = new Set([...range.getClientRects()].filter((r) => r.width > 0.5).map((r) => Math.round(r.top / 4)));
+    return tops.size || null;
+  };
+  const headlineLines = linesOf([...document.querySelectorAll(".ft-cb__headline, .ft-cb__tagline, .ft-cb__line")].find(visible));
+  const nameLines = linesOf([...document.querySelectorAll("h1")].find(visible));
+
+  // overflow wider than the phone, outside the side-scrolling rows that are meant to scroll
+  const pageWidth = Math.max(document.documentElement.scrollWidth, document.body.scrollWidth);
+  const overflow = [];
+  for (const el of document.body.querySelectorAll("*")) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || (r.right <= W + 1 && r.left >= -1)) continue;
+    if (scroller(el) || !visible(el)) continue;
+    overflow.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || "").slice(0, 40), px: Math.round(Math.max(r.right - W, -r.left)), text: short(el.textContent || "", 40) });
+    if (overflow.length >= 6) break;
+  }
+
+  // text cut off by its box (line-clamped quotes are meant to be cut and are counted apart)
+  const clipped = [];
+  let clamped = 0;
+  for (const el of document.body.querySelectorAll("*")) {
+    if (!el.textContent.trim() || !visible(el)) continue;
+    const cs = getComputedStyle(el);
+    const clamp = cs.webkitLineClamp && cs.webkitLineClamp !== "none";
+    const hideX = cs.overflowX === "hidden" || cs.overflowX === "clip";
+    const hideY = cs.overflowY === "hidden" || cs.overflowY === "clip";
+    if (clamp) {
+      if (el.scrollHeight > el.clientHeight + 2) clamped++;
+      continue;
+    }
+    if (el.querySelector("img")) continue; // a photo frame crops its photo on purpose
+    const cutX = hideX && el.scrollWidth > el.clientWidth + 2;
+    const cutY = hideY && el.scrollHeight > el.clientHeight + 2 && cs.overflowY !== "auto";
+    if (cutX || cutY) clipped.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || "").slice(0, 40), text: short(el.textContent, 50) });
+    if (clipped.length >= 6) break;
+  }
+
+  // a word broken across two lines in a name, heading, fact or button
+  const broken = [];
+  for (const el of document.querySelectorAll("h1, h2, h3, a, button, b, .ft-cb__fact, .ft-cb__sign, .ft-cb__band-name")) {
+    if (!visible(el)) continue;
+    const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+      const re = /\S{4,}/g;
+      let m;
+      while ((m = re.exec(n.textContent))) {
+        const range = document.createRange();
+        range.setStart(n, m.index);
+        range.setEnd(n, m.index + m[0].length);
+        const tops = new Set([...range.getClientRects()].filter((r) => r.width > 0.5).map((r) => Math.round(r.top / 4)));
+        if (tops.size > 1) broken.push({ word: m[0].slice(0, 30), in: el.tagName.toLowerCase() });
+        if (broken.length >= 6) break;
+      }
+    }
+  }
+
+  // tap targets
+  const taps = [];
+  let tapCount = 0;
+  for (const el of document.querySelectorAll("a[href], button")) {
+    if (!visible(el)) continue;
+    tapCount++;
+    const r = el.getBoundingClientRect();
+    if (r.width < 44 || r.height < 44) taps.push({ text: short(el.textContent || el.getAttribute("aria-label") || "", 30), w: Math.round(r.width), h: Math.round(r.height) });
+  }
+
+  // images
+  const imgs = [...document.images];
+  const brokenImages = imgs.filter((i) => !i.getAttribute("src") || (i.complete && i.naturalWidth === 0)).map((i) => short(i.getAttribute("src") || "(none)", 80));
+  const emptySections = [...document.querySelectorAll("section, ul, ol")].filter((s) => visible(s) && !s.textContent.trim() && !s.querySelector("img")).length;
+
+  const backgrounds = new Set();
+  for (const el of document.body.querySelectorAll("*")) {
+    const c = getComputedStyle(el).backgroundColor;
+    if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c) && visible(el)) backgrounds.add(c);
+  }
+  const top = (m, n) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+  return {
+    viewport: { width: W, height: H },
+    pageHeight: Math.round(document.documentElement.scrollHeight),
+    pageWidth,
+    fold: {
+      words: Math.round(foldWords),
+      things: foldThings.size,
+      text: foldText.join(" / ").slice(0, 1200),
+      call,
+      action,
+      name,
+      proof,
+      headlineLines,
+      nameLines,
+    },
+    pageWords,
+    overflow,
+    clipped,
+    clamped,
+    brokenWords: broken,
+    taps: { count: tapCount, small: taps.slice(0, 12), smallCount: taps.length },
+    images: { count: imgs.length, broken: brokenImages },
+    emptySections,
+    distinct: { sizes: sizes.size, colors: colors.size, backgrounds: backgrounds.size, families: [...families], sizeList: top(sizes, 16).sort((a, b) => a - b) },
+    pageText: (document.body.innerText || "").replace(/\n{2,}/g, "\n").slice(0, 4000),
+  };
+}
+
+// Runs with the viewport as tall as the page, so every text has a point on screen: the colour of each
+// text against what is really behind it (the stack of backgrounds, or a photo).
+function contrastPass() {
+  const parse = (c) => {
+    if (!c) return null;
+    let m = c.match(/^rgba?\(([^)]+)\)/);
+    if (m) {
+      const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+      return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+    }
+    m = c.match(/^color\(srgb ([^)]+)\)/);
+    if (m) {
+      const p = m[1].split(/[\s/]+/).filter(Boolean).map(Number);
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p.length > 3 ? p[3] : 1];
+    }
+    return null;
+  };
+  const over = (t, b) => [0, 1, 2].map((i) => t[i] * t[3] + b[i] * (1 - t[3])).concat(1);
+  const lum = (c) => {
+    const f = (v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const hex = (c) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const bgOf = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c && c[3] > 0) {
+        layers.push(c);
+        if (c[3] >= 1) break;
+      }
+    }
+    let base = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) base = over(layers[i], base);
+    return base;
+  };
+  // is a photo the first thing painted under this point (before any solid background)?
+  const overPhoto = (x, y, el) => {
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return false;
+    for (const e of document.elementsFromPoint(x, y)) {
+      if (e === el || el.contains(e)) continue;
+      if (e.tagName === "IMG" || e.tagName === "VIDEO") return true;
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c && c[3] >= 1) return false;
+    }
+    return false;
+  };
+  // the part of the could-be page a text sits in (its nearest ft-cb__ class), so a fault can be named
+  const where = (el) => {
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const m = String(e.className || "").match(/ft-cb__([a-z-]+)/);
+      if (m) return m[1] + (e.dataset && e.dataset.kind ? ":" + e.dataset.kind : "");
+    }
+    return el.tagName.toLowerCase();
+  };
+  const pairs = new Map();
+  let photoText = 0;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const t = n.textContent.replace(/\s+/g, " ").trim();
+    const el = n.parentElement;
+    if (!t || !el) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    if (overPhoto(r.left + Math.min(r.width, 40) / 2, r.top + r.height / 2, el)) {
+      photoText++;
+      continue;
+    }
+    const bg = bgOf(el);
+    let fg = parse(cs.color);
+    if (!fg) continue;
+    if (fg[3] < 1) fg = over(fg, bg);
+    const size = parseFloat(cs.fontSize);
+    const weight = Number(cs.fontWeight) || 400;
+    const large = size >= 24 || (size >= 18.66 && weight >= 700);
+    const q = ratio(fg, bg);
+    const key = hex(fg) + "|" + hex(bg);
+    const p = pairs.get(key);
+    if (!p) pairs.set(key, { fg: hex(fg), bg: hex(bg), ratio: Math.round(q * 100) / 100, need: large ? 3 : 4.5, minSize: size, chars: t.length, sample: t.slice(0, 40), where: where(el) });
+    else {
+      p.chars += t.length;
+      if (!large && p.need === 3) {
+        p.need = 4.5;
+        p.minSize = size;
+        p.sample = t.slice(0, 40);
+        p.where = where(el);
+      }
+    }
+  }
+  const list = [...pairs.values()].sort((a, b) => a.ratio / a.need - b.ratio / b.need);
+  return { pairs: list.slice(0, 24), pairCount: list.length, failing: list.filter((p) => p.ratio < p.need), photoText, minRatio: list.length ? list[0].ratio : null };
+}
+
+async function render({ url }) {
+  const started = Date.now();
+  const target = renderTarget(url);
+  const browser = await getBrowser();
+  const context = await browser.newContext({ ...PHONE });
+  const page = await context.newPage();
+  let consoleErrors = 0;
+  page.on("console", (m) => m.type() === "error" && consoleErrors++);
+  try {
+    const response = await page.goto(target.href, { waitUntil: "load", timeout: 12000 }).catch((e) => {
+      throw Object.assign(new Error(String(e.message || e).split("\n")[0]), { code: /timeout/i.test(String(e)) ? "timeout" : "unreachable" });
+    });
+    const status = response ? response.status() : null;
+    if (status !== 200) return { ok: false, error: "bad_status", status, elapsedMs: Date.now() - started };
+    const loadedMs = Date.now() - started;
+    // the draft streams in after the shell: wait for the page itself (a refused link renders "not found")
+    if (!(await page.waitForSelector(".ft-cb", { timeout: 6000 }).catch(() => null))) return { ok: false, error: "not_rendered", status, elapsedMs: Date.now() - started };
+    await page.evaluate(() => document.fonts.ready).catch(() => {});
+    // bring lazy images in, then wait for every image to settle (bounded)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForTimeout(250);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page
+      .evaluate(() => Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r)))))), new Promise((r) => setTimeout(r, 3000))]))
+      .catch(() => {});
+    await page.waitForTimeout(120);
+    const fold = await page.evaluate(foldPass);
+    const shot = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
+    await page.setViewportSize({ width: PHONE.viewport.width, height: Math.min(Math.max(fold.pageHeight, PHONE.viewport.height), 9000) });
+    await page.waitForTimeout(80);
+    const contrast = await page.evaluate(contrastPass);
+    return {
+      ok: true,
+      status,
+      ...fold,
+      contrast,
+      consoleErrors,
+      loadedMs,
+      screenshot: { type: "image/jpeg", width: PHONE.viewport.width * PHONE.deviceScaleFactor, height: PHONE.viewport.height * PHONE.deviceScaleFactor, base64: shot.toString("base64") },
+      browser: browser.version(),
+      renderedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - started,
+    };
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
 function tokenOk(given) {
   if (!TOKEN || typeof given !== "string") return false;
   const a = Buffer.from(given), b = Buffer.from(TOKEN);
@@ -395,6 +741,16 @@ http
         const budgetMs = Math.min(Math.max(Number(body.budgetMs) || 9000, 3000), 15000);
         const out = await capture({ url: String(body.url || ""), budgetMs });
         return send(res, 200, out);
+      }
+      if (req.method === "POST" && req.url === "/render") {
+        if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });
+        let raw = "";
+        for await (const c of req) {
+          raw += c;
+          if (raw.length > 4_000) return send(res, 413, { ok: false, error: "too_large" });
+        }
+        const body = JSON.parse(raw || "{}");
+        return send(res, 200, await render({ url: String(body.url || "") }));
       }
       send(res, 404, { ok: false, error: "not_found" });
     } catch (e) {

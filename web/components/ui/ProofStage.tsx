@@ -2,25 +2,52 @@
 // The proof page's stage: today's site and the could-be page standing side by side on the street,
 // the faults on today's side, the owner's reply on the could-be side.
 // Below 1024 px it recomposes for the owner's phone: a switch, one window at a time, the reply under it.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Phone, Fascia } from "./Phone";
 import { CaptureScreen, SnagList, type CaptureState, type Snag } from "./Capture";
 import { CouldBe, type CouldBeData } from "./CouldBe";
+import { Icon } from "./Icon";
 import { Reply, type ReplyState } from "./Reply";
 import { Switch } from "./Switch";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
+import type { StudioView } from "@/lib/studio/progress";
 
-// While the could-be page is being designed, its window says so in honest words.
-function Designing({ name }: { name: string }) {
+// While the could-be page is being designed, its window shows the studio's real steps (lib/studio):
+// the look chosen, the words written, each draft rendered in Chrome and checked, each revision.
+// It follows them by polling; the page itself swaps in the result when the design lands.
+function Designing({ name, studio }: { name: string; studio?: { endpoint: string; initial: StudioView | null } }) {
+  const [view, setView] = useState<StudioView | null>(studio?.initial ?? null);
+  const endpoint = studio?.endpoint;
+  useEffect(() => {
+    if (!endpoint) return;
+    let stop = false;
+    let t: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      const j = await fetch(endpoint, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      if (stop) return;
+      if (j?.view) setView(j.view as StudioView);
+      if (!j?.view?.done) t = setTimeout(tick, 1500);
+    };
+    t = setTimeout(tick, 1000);
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+  }, [endpoint]);
+  const steps = view?.steps.length ? view.steps : [{ key: "now", label: `Designing the new page for ${name}`, state: "now" as const }];
   return (
     <div className="ft-capture" data-kind="capturing" role="status" aria-live="polite">
       <div className="ft-capture__work">
         <span className="ft-capture__scan" aria-hidden="true" />
         <ol className="ft-steps">
-          <li data-step="now">
-            <span className="ft-steps__dot" />
-            Designing the new page for {name}
-          </li>
+          {steps.map((s) => (
+            <li key={s.key} data-step={s.state === "failed" ? "done" : s.state}>
+              {s.state === "done" ? <Icon name="check" /> : s.state === "failed" ? <Icon name="alert" /> : <span className="ft-steps__dot" />}
+              {s.label}
+            </li>
+          ))}
         </ol>
       </div>
     </div>
@@ -37,12 +64,18 @@ export function ProofStage({
   replyEndpoint,
   replyInitial,
   demo,
+  studio,
+  couldBeNote,
 }: {
   capture: CaptureState;
   snags: Snag[];
   couldBe: CouldBeData;
   // undefined: the fallback design from the data; "building": the shutter is down; a spec: the designed page.
   couldBeSpec?: CouldBeSpec | "building";
+  // while building: where the studio's real steps are read (and the steps known when the page was made)
+  studio?: { endpoint: string; initial: StudioView | null };
+  // under the could-be phone once it is shown: how it was made, when that is true
+  couldBeNote?: string | null;
   sender: string | null; // freelancer's real name, or null when unknown (Reply then says "the designer")
   contact?: string | null;
   replyEndpoint?: string;
@@ -87,8 +120,13 @@ export function ProofStage({
       <div className="ft-stage__win" data-side="could" key={`c${show}-${reveals}`}>
         <Fascia lit={!building}>Could be</Fascia>
         <Phone light={building ? "dim" : "lit"} scale={0.66} scroll={!building} label={`${couldBe.name} rebuilt as a mobile page`}>
-          {building ? <Designing name={couldBe.name} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
+          {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
         </Phone>
+        {!building && couldBeNote ? (
+          <p className="ft-small ft-quiet" style={{ maxWidth: "calc(var(--s-10) * 2)", textAlign: "center", textWrap: "balance" }}>
+            {couldBeNote}
+          </p>
+        ) : null}
       </div>
 
       <div className="ft-stage__reply">

@@ -1,0 +1,4 @@
+/* The could-be page alone at the phone's width: the business's page fills the screen, nothing of Frontage around it. */
+body:has(.cb-route) { background: transparent; }
+.cb-route { flex: 1 0 auto; display: flex; flex-direction: column; }
+.cb-route > .ft-cb { flex: 1 0 auto; }

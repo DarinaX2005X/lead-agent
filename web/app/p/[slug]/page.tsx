@@ -19,6 +19,7 @@ import { photoUrl, placeDetails, type PlaceDetails } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
 import { baseUrl } from "@/lib/pitch/run";
 import { parseCouldBeSpec } from "@/lib/couldbe";
+import { studioProgress } from "@/lib/studio/store";
 import { ProofClient, RemoveControl } from "./ProofClient";
 
 type Props = PageProps<"/p/[slug]">;
@@ -99,7 +100,7 @@ async function Proof({ params }: { params: Props["params"] }) {
     );
   }
 
-  const [place, signer] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id)]);
+  const [place, signer, studio] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id), studioProgress(p.slug).catch(() => null)]);
   const photo = await photoUrl(place?.photoName ?? null).catch(() => null);
   const name = businessName(p, place);
   const host = hostOf(p.site_url);
@@ -183,6 +184,8 @@ async function Proof({ params }: { params: Props["params"] }) {
             replyEndpoint={`/api/p/${p.slug}/event`}
             replyInitial={replyInitial}
             couldBeSpec={couldBeSpec}
+            studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null }}
+            couldBeNote={stored ? (studio?.note ?? null) : null}
           />
         </div>
       </Street>
