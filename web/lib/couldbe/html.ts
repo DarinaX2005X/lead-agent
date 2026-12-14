@@ -139,13 +139,28 @@ export const templateUrls: UrlRule = (kind, raw) => {
 };
 
 // ---------- CSS ----------
-const BAD_CSS = /expression\s*\(|behavior\s*:|-moz-binding|javascript:|vbscript:/i;
+const BAD_CSS = /expression\s*\(|behavior\s*:|-moz-binding|javascript:|vbscript:|url\s*\(|@import|image-set\s*\(|(^|[\s;{])src\s*:|@font-face|binding/i;
+// CSS escapes ("u\72l(", "\40import") are decoded the way the browser decodes them, so the checks see
+// what the browser will see; NUL, comments and stray quotes cannot hide a token either.
+export function decodeCssEscapes(s: string): string {
+  return s
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?/gi, (_m, h: string) => {
+      const n = parseInt(h, 16);
+      return n > 0 && n < 0x110000 && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : "�";
+    })
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\(.)/g, "$1")
+    .replace(/\u0000/g, "�");
+}
+const unsafeCss = (s: string) => BAD_CSS.test(s) || BAD_CSS.test(decodeCssEscapes(s));
 // One declaration block: drop anything that loads a URL or could run code.
 export function cleanDecls(css: string): string {
   return css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
     .split(/;(?![^(]*\))/)
     .map((d) => d.trim())
-    .filter((d) => d && d.includes(":") && !/url\s*\(|@import|image-set\s*\(|src\s*:/i.test(d) && !BAD_CSS.test(d))
+    .filter((d) => d && d.includes(":") && !unsafeCss(d))
     .join("; ")
     .replace(/</g, "\\3c ");
 }
@@ -159,8 +174,8 @@ function parseCss(css: string): Rule[] {
     const open = s.indexOf("{", i);
     const semi = s.indexOf(";", i);
     if (open < 0) break;
-    if (s.slice(i, open).trim().startsWith("@") && semi >= 0 && semi < open) {
-      i = semi + 1; // @import, @charset: dropped
+    if (semi >= 0 && semi < open) {
+      i = semi + 1; // a statement without a block (@import, @charset, stray text): dropped
       continue;
     }
     const head = s.slice(i, open).trim();
@@ -185,51 +200,26 @@ function parseCss(css: string): Rule[] {
   }
   return out;
 }
-function splitSelectors(sel: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let cur = "";
-  for (const ch of sel) {
-    if (ch === "(" || ch === "[") depth++;
-    if (ch === ")" || ch === "]") depth--;
-    if (ch === "," && depth === 0) {
-      out.push(cur.trim());
-      cur = "";
-    } else cur += ch;
-  }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
-function scopeSelector(sel: string, scope: string): string {
-  const s = sel.trim();
-  const m = /^(?:(?:html|:root)\s*)?(?:body)?(?=$|[\s>+~.:#[])/i.exec(s);
-  const rootLike = /^(html|:root|body)\b/i.test(s);
-  if (rootLike && m) {
-    const rest = s.slice(m[0].length).trim();
-    return rest ? (/^[.:#[]/.test(rest) ? `${scope}${rest}` : `${scope} ${rest}`) : scope;
-  }
-  return `${scope} ${s}`;
-}
-function writeCss(rules: Rule[], scope: string | null): string {
+// A selector or an at-rule head with an escape, a quote-breaking character or a URL is dropped whole.
+const badHead = (h: string) => /[\\<{}]/.test(h) || unsafeCss(h);
+function writeCss(rules: Rule[]): string {
   return rules
     .map((r) => {
       if ("sel" in r) {
         const body = cleanDecls(r.body);
-        if (!body) return "";
-        const sel = scope ? splitSelectors(r.sel).map((x) => scopeSelector(x, scope)).join(", ") : r.sel;
-        if (/[<>{}]/.test(sel.replace(/>/g, ""))) return "";
-        return `${sel.replace(/</g, "")}{${body}}`;
+        return body && !badHead(r.sel) ? `${r.sel}{${body}}` : "";
       }
-      if ("rules" in r) return `${r.at.replace(/[<{}]/g, "")}{${writeCss(r.rules, scope)}}`;
+      if (badHead(r.at)) return "";
+      if ("rules" in r) return `${r.at}{${writeCss(r.rules)}}`;
       const frames = parseCss(r.raw)
-        .map((f) => ("sel" in f ? `${f.sel.replace(/[<{}]/g, "")}{${cleanDecls(f.body)}}` : ""))
+        .map((f) => ("sel" in f && !badHead(f.sel) ? `${f.sel}{${cleanDecls(f.body)}}` : ""))
         .join("");
-      return `${r.at.replace(/[<{}]/g, "")}{${frames}}`;
+      return `${r.at}{${frames}}`;
     })
     .join("\n");
 }
-export function cleanCss(css: string, scope: string | null = null): string {
-  return writeCss(parseCss(css), scope);
+export function cleanCss(css: string): string {
+  return writeCss(parseCss(css));
 }
 
 // ---------- the sanitizer ----------
@@ -395,15 +385,26 @@ export function filledUrls(data: SlotData): UrlRule {
 }
 
 // The page as the browser gets it: filled, then sanitized again against the real addresses.
-export function renderPage(tpl: PageTemplate, data: SlotData, scope: string | null): { body: string; css: string; fonts: string[] } {
+export function renderPage(tpl: PageTemplate, data: SlotData): { body: string; css: string; fonts: string[] } {
   const filled = sanitize(fill(tpl.body, data), filledUrls(data));
-  return { body: filled.body, css: cleanCss(tpl.css, scope), fonts: tpl.fonts };
+  return { body: filled.body, css: cleanCss(tpl.css), fonts: tpl.fonts };
 }
 
-// The sandboxed document for the proof page's iframe.
+// The sandbox a generated page runs in: never allow-scripts or allow-same-origin. Links leave it: tel:
+// as a top-level custom-protocol navigation, the map and booking pages in a new tab.
+export const PAGE_SANDBOX = "allow-popups allow-popups-to-escape-sandbox allow-top-navigation-to-custom-protocols";
+
+export function pageCsp(photo: string | null | undefined): string {
+  let img = "'none'";
+  try {
+    if (photo) img = new URL(photo).origin;
+  } catch {}
+  return `default-src 'none'; style-src 'unsafe-inline' ${FONT_CSS_HOST}; font-src ${FONT_FILE_HOST}; img-src ${img}; base-uri 'none'; form-action 'none'`;
+}
+
+// The whole document of a generated page: in the iframe's srcdoc on the proof page, and served on its
+// own (with the same CSP as a header, plus sandbox) to the Luxor Chrome that renders and measures it.
 export function pageDocument(tpl: PageTemplate, data: SlotData): string {
-  const p = renderPage(tpl, data, null);
-  const img = data.photo ? new URL(data.photo).origin : "";
-  const csp = `default-src 'none'; style-src 'unsafe-inline' ${FONT_CSS_HOST}; font-src ${FONT_FILE_HOST}; img-src ${img || "'none'"} data:; base-uri 'none'; form-action 'none'`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(csp)}"><meta name="viewport" content="width=390, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%}\n${p.css}</style></head><body>${p.body}</body></html>`;
+  const p = renderPage(tpl, data);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(pageCsp(data.photo))}"><meta name="viewport" content="width=390, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%;filter:none!important;mix-blend-mode:normal!important;opacity:1!important}\n${p.css}</style></head><body class="ft-cb">${p.body}</body></html>`;
 }

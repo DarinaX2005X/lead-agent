@@ -29,3 +29,9 @@ export function verifyDraft(slug: string, draft: unknown, exp: unknown, token: u
   const given = Buffer.from(token);
   return want.length === given.length && timingSafeEqual(want, given) ? draft : null;
 }
+
+// The same signed link to the generated page's own document (app/p/[slug]/could-be/raw), served with a
+// sandboxing CSP: what the Luxor Chrome renders and measures for a studio-built draft.
+export function rawDraftPath(slug: string, draft: string, ttlS = TTL_S): string {
+  return draftPath(slug, draft, ttlS).replace("/could-be?", "/could-be/raw?");
+}

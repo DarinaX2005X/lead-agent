@@ -375,7 +375,7 @@ async function capture({ url, budgetMs = 9000 }) {
 // Only our own domain and only the could-be route are allowed; the page still goes through the
 // egress guard like every capture.
 const RENDER_HOSTS = new Set((process.env.RENDER_HOSTS || "lead-agent-mu.vercel.app").split(",").map((s) => s.trim()).filter(Boolean));
-const RENDER_PATH = /^\/p\/[A-Za-z0-9_-]{10,40}\/could-be$/;
+const RENDER_PATH = /^\/p\/[A-Za-z0-9_-]{10,40}\/could-be(\/raw)?$/; // raw: a studio-built page as its own sandboxed document
 
 function renderTarget(raw) {
   let u;

@@ -224,7 +224,3 @@ ul.ft-cb__plate { list-style: none; }
 /* ---------- a page the studio designed and built (lib/couldbe/html.ts) ---------- */
 .ft-cb[data-gen] { padding: 0; background: transparent; min-height: 0; }
 .ft-cb__genframe { display: block; width: 100%; height: 844px; border: 0; background: #fff; }
-.ft-cb__gen { display: none; }
-/* where the page is the whole document (the could-be route), it is drawn inline and measured */
-.cb-route .ft-cb__genframe { display: none; }
-.cb-route .ft-cb__gen { display: block; }

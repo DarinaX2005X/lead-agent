@@ -7,7 +7,7 @@ import { Icon } from "./Icon";
 import { PALETTES, TYPES, type CouldBeSpec, type CouldBeSpecInput, type LeadId, type SectionId, type Trade } from "@/lib/couldbe/spec";
 import { fallbackCouldBeSpec, fitToData } from "@/lib/couldbe/validate";
 import { readable } from "@/lib/couldbe/color";
-import { pageDocument, renderPage, type PageTemplate } from "@/lib/couldbe/html";
+import { PAGE_SANDBOX, pageDocument, type PageTemplate } from "@/lib/couldbe/html";
 import { slotsOf } from "@/lib/couldbe/slots";
 
 export type { Trade };
@@ -121,28 +121,14 @@ function nameLength(name: string): "s" | "m" | "l" {
   return "l";
 }
 
-// A page the studio designed and built for this business. On the proof page it runs in a sandboxed
-// iframe with its own CSP (no scripts, no forms, our photo and Google Fonts only); where it is the whole
-// page (the could-be route the Luxor Chrome renders and measures) the same sanitized page is drawn
-// inline with its CSS scoped to it, and the iframe is hidden by couldbe.css.
+// A page the studio designed and built for this business, shown only in a sandboxed iframe: no scripts,
+// no same-origin access, a CSP of its own (our photo and Google Fonts only), so nothing it holds can
+// reach the page around it. It fills the phone screen and scrolls inside it.
 function Generated({ data, page }: { data: CouldBeData; page: PageTemplate }) {
   const slots = slotsOf({ ...data, photo: data.photo ?? data.photos?.[0] ?? null });
-  const doc = pageDocument(page, slots);
-  const inline = renderPage(page, slots, ".ft-cb__gen");
-  const html =
-    inline.fonts.map((f) => `<link rel="stylesheet" href="${f.replace(/"/g, "&quot;")}">`).join("") +
-    `<style>.ft-cb__gen{margin:0}\n${inline.css}</style>` +
-    inline.body.replace(/<img /g, '<img loading="lazy" ');
   return (
     <article className="ft-cb" data-gen="true">
-      <iframe
-        className="ft-cb__genframe"
-        title={`${data.name}, rebuilt`}
-        srcDoc={doc}
-        sandbox="allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-        referrerPolicy="no-referrer"
-      />
-      <div className="ft-cb__gen" dangerouslySetInnerHTML={{ __html: html }} />
+      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots)} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" />
     </article>
   );
 }

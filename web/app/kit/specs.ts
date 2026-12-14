@@ -1,7 +1,8 @@
-// Kit only: four specs produced by the real designer model (lib/couldbe) on the kit businesses's sample site texts
-// (app/kit/site-texts.ts), copied from /kit/live. Re-run /kit/live to see fresh ones.
+// Kit only: the four sample businesses' could-be pages. Each holds the page the studio's rules built for
+// it (./pages.ts) and, under it, the safe spec CouldBe's own renderer draws when no page exists.
 import { parseCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
+import { KIT_PAGES } from "./pages";
 
 const RAW: Record<string, unknown> = {
   "Saguaro Plumbing & Drain": {
@@ -146,5 +147,5 @@ const RAW: Record<string, unknown> = {
 };
 
 export const KIT_SPECS: Record<string, CouldBeSpec> = Object.fromEntries(
-  Object.entries(RAW).map(([k, v]) => [k, parseCouldBeSpec(v)!]),
+  Object.entries(RAW).map(([k, v]) => [k, { ...parseCouldBeSpec(v)!, ...(KIT_PAGES[k] ? { page: KIT_PAGES[k] } : {}) }]),
 );

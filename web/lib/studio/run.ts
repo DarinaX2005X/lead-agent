@@ -21,7 +21,7 @@ import { chatText, htmlOf } from "./llm";
 import { briefUser, buildUser, reviseUser } from "./prompts";
 import { renderDraft } from "./render";
 import { BRIEF_SYSTEM, BUILD_SYSTEM, REVISE_SYSTEM } from "./rules";
-import { draftPath } from "./token";
+import { draftPath, rawDraftPath } from "./token";
 import { openRun, recentLooks, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
 import type { StudioStage, StudioStep } from "./progress";
 
@@ -123,7 +123,11 @@ function lookOf(c: Ctx, brief: Record<string, unknown>): Look {
 }
 // A brief that repeats a recent page's lettering and colours is sent back once.
 function repeats(look: Look, looks: Look[]): Look | null {
-  return looks.slice(0, 6).find((l) => l.display.toLowerCase() === look.display.toLowerCase() && (rgbDist(l.accent, look.accent) < 70 || rgbDist(l.field, look.field) < 50)) ?? null;
+  return (
+    looks.slice(0, 6).find((l) => l.display.toLowerCase() === look.display.toLowerCase() && (rgbDist(l.accent, look.accent) < 70 || rgbDist(l.field, look.field) < 50)) ??
+    looks.slice(0, 3).find((l) => rgbDist(l.field, look.field) < 45 && rgbDist(l.accent, look.accent) < 90) ??
+    null
+  );
 }
 
 // ---------- 1. the design brief ----------
@@ -146,7 +150,7 @@ async function brief(c: Ctx): Promise<Record<string, unknown> | null> {
       if (!r) return null;
       const same = repeats(lookOf(c, r.value), c.looks);
       if (same && left(c) > 70_000) {
-        const again = await ask(c, s, BRIEF_SYSTEM, briefUser(c.input, c.slots, c.looks, `Your first brief repeated a recent page (lettering ${same.display}, accent ${same.accent}). Decide again from this business's own world: other colours and other lettering.`), { capMs: 15_000, reserveMs: 55_000, maxTokens: 2500, parse });
+        const again = await ask(c, s, BRIEF_SYSTEM, briefUser(c.input, c.slots, c.looks, `Your first brief repeated a recent page (lettering ${same.display}, field ${same.field}, accent ${same.accent}). Decide again from this business's own world: another field colour, another accent and other lettering.`), { capMs: 15_000, reserveMs: 55_000, maxTokens: 2500, parse });
         if (again) r = again;
       }
       s.model = r.model;
@@ -166,6 +170,8 @@ function templateFrom(c: Ctx, text: string): { tpl: PageTemplate; scrubbed: numb
   const { tpl, dropped } = toTemplate(scrub.html);
   // a dash used as punctuation in visible text becomes a comma (ranges like 9–5 stay)
   tpl.body = tpl.body.replace(/>([^<]+)</g, (_m, t: string) => ">" + t.replace(/\s+[–—]\s+/g, ", ").replace(/\s+-\s+/g, ", ") + "<");
+  // a short label before an inline element keeps its space inside a flex button ("Call <span>" -> "Call(480)")
+  tpl.body = tpl.body.replace(/>(\s*[\w’']{1,14}) <(span|b|strong|em|small)\b/g, ">$1&nbsp;<$2");
   if (tpl.body.length < 400 || !/<h1[\s>]/.test(tpl.body)) return null;
   if (tpl.body.length + tpl.css.length > 60_000) return null;
   return { tpl, scrubbed: scrub.replaced, dropped };
@@ -206,7 +212,8 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
     draft.n,
     `Rendering draft ${draft.n} in Chrome on a phone`,
     async () => {
-      const r = await renderDraft(c.base + draftPath(c.slug, String(draft.n)), Math.min(25_000, left(c) - 2500));
+      const path = draft.spec.page ? rawDraftPath(c.slug, String(draft.n)) : draftPath(c.slug, String(draft.n));
+      const r = await renderDraft(c.base + path, Math.min(25_000, left(c) - 2500));
       if (!r.ok) {
         console.log("studio render failed", c.slug, draft.n, r.error, "detail" in r ? r.detail : "");
         return null;

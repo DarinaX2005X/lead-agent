@@ -56,6 +56,13 @@ export const BLISS: CouldBeData = {
   mapsUrl: "https://maps.google.com/",
   services: ["Cut and style", "Colour and balayage", "Blowouts", "Keratin treatment"],
   reviews: [{ author: "Jess K.", when: "1 week ago", rating: 5, text: "Mara listened to what I wanted and it is the best colour I have had in years." }],
+  hours: [
+    { day: "Monday", time: "Closed" },
+    { day: "Tuesday to Friday", time: "9 am to 7 pm" },
+    { day: "Saturday", time: "9 am to 4 pm", today: true },
+    { day: "Sunday", time: "Closed" },
+  ],
+  preparedBy: SENDER,
 };
 
 export const MESA: CouldBeData = {
@@ -69,7 +76,14 @@ export const MESA: CouldBeData = {
   bookingUrl: "https://example.com/book",
   bookLabel: "Request a visit",
   mapsUrl: "https://maps.google.com/",
+  address: "1450 S Dobson Rd, Mesa, AZ 85202",
   services: ["Check-ups and cleanings", "Fillings and crowns", "Invisalign", "Emergency visits"],
+  hours: [
+    { day: "Monday to Thursday", time: "7 am to 5 pm", today: true },
+    { day: "Friday", time: "7 am to 1 pm" },
+    { day: "Saturday to Sunday", time: "Closed" },
+  ],
+  preparedBy: SENDER,
 };
 
 export const FONDA: CouldBeData = {
@@ -81,7 +95,14 @@ export const FONDA: CouldBeData = {
   reviewCount: 738,
   phone: "(602) 555-0190",
   mapsUrl: "https://maps.google.com/",
+  address: "3330 N 24th St, Phoenix, AZ 85016",
   services: ["Carne asada plates", "Green corn tamales", "Weekend brunch", "Catering for 20 and up"],
+  reviews: [{ author: "Marcus D.", when: "3 weeks ago", rating: 5, text: "The carne asada tastes like my grandmother's. Big tables, loud and happy, and the churros come out hot." }],
+  hours: [
+    { day: "Monday", time: "Closed" },
+    { day: "Tuesday to Sunday", time: "11 am to 10 pm", today: true },
+  ],
+  preparedBy: SENDER,
 };
 
 export const SNAGS: Snag[] = [
