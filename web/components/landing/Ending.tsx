@@ -1,23 +1,30 @@
-// The ending: the first message as the subject of the last shot, the action that sends it, and the footer,
-// a deep part of the table that holds every link, how the product is built, a word for owners who arrived
-// from their page, and the split storefront large and cut by the bottom edge.
+// The ending: the first message and the action that sends it beside the split storefront at poster scale,
+// and the footer, the deep end of the table that holds every link, how the product is built and a word for
+// owners who arrived from their page.
 import { ButtonLink, TextLink } from "@/components/ui/Button";
 import { Logo, Mark } from "@/components/ui/Mark";
 import { CopyRequest } from "./CopyRequest";
 import { AGENT_URL, HERO_SLUG, SOURCE_URL } from "./config";
 
+// The opening's pair: there the name stands at poster scale, here the split storefront does, half as it is
+// today and half as it could be, standing on the footer's deep band, with the first message beside it.
 export function Closing() {
   return (
     <section className="lp-close ft-field" aria-labelledby="lp-close-title">
-      <div className="lp-wrap lp-close__stack">
-        <h2 className="ft-sign-l" id="lp-close-title">
-          Send this first, then swap in your own trade and city
-        </h2>
-        <CopyRequest wide />
-        <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" className="lp-go">
-          Open Frontage in ASI:One
-        </ButtonLink>
-        <p className="ft-small ft-quiet">ASI:One is the chat app of Fetch.ai. It asks for a free sign-in before your first message.</p>
+      <div className="lp-wrap lp-close__grid">
+        <div className="lp-close__words">
+          <h2 className="ft-sign-l" id="lp-close-title">
+            Send this first, then swap in your own trade and city
+          </h2>
+          <CopyRequest wide />
+          <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" className="lp-go">
+            Open Frontage in ASI:One
+          </ButtonLink>
+          <p className="ft-small ft-quiet">ASI:One is the chat app of Fetch.ai. It asks for a free sign-in before your first message.</p>
+        </div>
+        <div className="lp-close__front" aria-hidden="true">
+          <Mark size={560} />
+        </div>
       </div>
     </section>
   );
@@ -86,9 +93,6 @@ export function Footer() {
             page&rdquo; at its foot.
           </p>
         </div>
-      </div>
-      <div className="lp-foot__front" aria-hidden="true">
-        <Mark size={520} />
       </div>
     </footer>
   );

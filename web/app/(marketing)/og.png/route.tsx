@@ -39,13 +39,13 @@ export async function GET() {
           fontFamily: face,
         }}
       >
-        <div style={{ display: "flex", flexDirection: "column", padding: "56px 0 0 72px", width: 760 }}>
-          <div style={{ display: "flex", fontSize: 212, fontWeight: 800, lineHeight: 0.82, letterSpacing: -7 }}>Frontage</div>
-          <div style={{ display: "flex", marginTop: 44, fontSize: 46, fontWeight: 800, lineHeight: 1.06, letterSpacing: -1 }}>
+        <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", padding: "60px 0 64px 72px", width: 780, height: "100%" }}>
+          <div style={{ display: "flex", fontSize: 262, fontWeight: 800, lineHeight: 0.82, letterSpacing: -9 }}>Frontage</div>
+          <div style={{ display: "flex", maxWidth: 600, fontSize: 54, fontWeight: 800, lineHeight: 1.04, letterSpacing: -1 }}>
             Find the local businesses that need your work, and show each owner what their site could be
           </div>
         </div>
-        <svg width="470" height="470" viewBox="0 0 32 32" style={{ position: "absolute", right: 36, bottom: -104 }}>
+        <svg width="470" height="470" viewBox="0 0 32 32" style={{ position: "absolute", right: 40, bottom: -140 }}>
           <path d={MARK_PATHS.today} fill={C.paper} fillRule="evenodd" />
           <path d={MARK_PATHS.could} fill={C.yellow} fillRule="evenodd" />
         </svg>

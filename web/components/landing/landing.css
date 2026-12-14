@@ -110,7 +110,6 @@
 }
 .lp-ask__copy { --btn-fg: var(--text); }
 .lp-ask__copy[data-state="copied"] { --btn-edge: var(--action); }
-.lp-ask[data-wide] { justify-content: center; }
 .lp-ask[data-wide] .lp-ask__bubble { font: var(--sign-m); font-variation-settings: "opsz" 72, "wdth" 88; letter-spacing: var(--track-sign); padding: var(--s-5) var(--s-6); }
 
 /* ---------- the conversation: a paper sheet laid over the foot of the opening ---------- */
@@ -273,13 +272,17 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
 .lp-mini__reply { padding: 0 var(--s-3); }
 
 /* ---------- the way in ---------- */
-.lp-close { padding: var(--s-10) 0; }
-.lp-close__stack { display: grid; justify-items: center; gap: var(--s-5); text-align: center; max-width: 900px; }
-.lp-close__stack > .ft-sign-l { margin-bottom: var(--s-3); }
-.lp-close__stack .lp-go { margin-top: var(--s-3); }
+.lp-close { padding-top: var(--s-10); }
+.lp-close__grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); align-items: end; }
+.lp-close__words { grid-column: 1 / 8; display: grid; gap: var(--s-5); justify-items: start; padding-bottom: var(--s-10); }
+.lp-close__words > .ft-sign-l { max-width: 640px; margin-bottom: var(--s-2); }
+.lp-close__words .lp-go { margin-top: var(--s-2); }
+/* the storefront stands on the footer's band; the band cuts its foot */
+.lp-close__front { grid-column: 8 / 13; justify-self: end; margin-bottom: -150px; color: var(--paper); line-height: 0; }
+.lp-close__front svg { display: block; }
 
 /* ---------- footer: the deep end of the table ---------- */
-.lp-foot { position: relative; overflow: hidden; padding: var(--s-9) 0 calc(var(--s-10) * 2); background: var(--grain), var(--field-deep); }
+.lp-foot { position: relative; z-index: 1; padding: var(--s-9) 0; background: var(--grain), var(--field-deep); box-shadow: var(--shadow-lift); }
 .lp-foot__grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s-7) var(--gutter); position: relative; z-index: 1; }
 .lp-foot__brand { grid-column: 1 / 5; display: grid; gap: var(--s-4); align-content: start; }
 .lp-foot__col { display: grid; gap: var(--s-4); align-content: start; }
@@ -288,7 +291,6 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
 .lp-foot__col--owner { grid-column: 6 / 13; max-width: 560px; }
 .lp-foot__col ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .lp-foot__col li { color: var(--text-quiet); }
-.lp-foot__front { position: absolute; right: max(var(--margin-phone), (100% - var(--content)) / 2); bottom: -120px; color: var(--paper); line-height: 0; }
 
 /* ---------- reduced motion: finished states, no travel ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -328,6 +330,10 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
   .lp-owner__stage { grid-column: 1 / -1; grid-row: 2; }
   .lp-foot__brand,
   .lp-foot__col { grid-column: 1 / -1 !important; }
+  .lp-close__words,
+  .lp-close__front { grid-column: 1 / -1; }
+  .lp-close__words { padding-bottom: var(--s-8); }
+  .lp-close__front { justify-self: center; }
 }
 
 @media (max-width: 640px) {
@@ -361,8 +367,8 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
   .lp-owner .ft-phone { --phone-scale: 0.74 !important; }
   .lp-ask[data-wide] { flex-direction: column; align-items: stretch; }
   .lp-ask[data-wide] .lp-ask__bubble { padding: var(--s-4) var(--s-5); }
-  .lp-close__stack .lp-go { display: flex; width: 100%; }
-  .lp-foot { padding-bottom: var(--s-10); }
-  .lp-foot__front svg { width: 300px; height: 300px; }
-  .lp-foot__front { bottom: -130px; }
+  .lp-close__words { justify-items: stretch; }
+  .lp-close__words .lp-go { display: flex; width: 100%; }
+  .lp-close__front svg { width: 300px; height: 300px; }
+  .lp-close__front { margin-bottom: -90px; }
 }
