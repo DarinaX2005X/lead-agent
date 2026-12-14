@@ -1,0 +1,246 @@
+// Pitch records, the proof page's events and the freelancer's signature, in Neon Postgres.
+// Tables: lib/db/schema.sql + lib/pitch/schema.sql. Places content is never written here.
+import "server-only";
+import { db } from "@/lib/db";
+import type { CaptureResult, Offer, PitchStatus, Signal, SiteSignals } from "@/lib/contracts";
+import type { Reading } from "@/lib/pitch/readings";
+import type { Makeover } from "@/lib/pitch/content";
+
+export type CaptureFacts = Omit<Extract<CaptureResult, { ok: true }>, "screenshot" | "html">;
+
+export type PitchRow = {
+  slug: string;
+  sender_id: string;
+  search_id: string | null;
+  lead_n: number | null;
+  place_id: string;
+  site_url: string;
+  site_title: string | null;
+  offer: Offer;
+  status: PitchStatus;
+  step: number;
+  kind: "site" | "no_site";
+  capture: CaptureFacts | null;
+  signals: SiteSignals | null;
+  readings: Reading[] | null;
+  lead: { reason: Signal | null; others: Signal[]; opener: string | null; niche: string | null } | null;
+  headline: string | null;
+  email: { subject: string; body: string } | null;
+  makeover: Makeover | null;
+  booking_url: string | null;
+  site_text: string | null;
+  couldbe: unknown;
+  couldbe_source: "model" | "fallback" | null;
+  couldbe_status: "building" | "ready";
+  couldbe_started_at: string | null;
+  error: string | null;
+  response: "want" | "not_interested" | null;
+  response_at: string | null;
+  response_from_sender: boolean;
+  removed_at: string | null;
+  sender_visitor: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+const sql = () => db();
+
+export async function getPitch(slug: string): Promise<PitchRow | null> {
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
+  const rows = (await sql()`select * from pitches where slug = ${slug}`) as PitchRow[];
+  return rows[0] ?? null;
+}
+
+export async function recentPitchFor(senderId: string, placeId: string): Promise<PitchRow | null> {
+  const rows = (await sql()`
+    select * from pitches where sender_id = ${senderId} and place_id = ${placeId} and removed_at is null
+      and created_at > now() - interval '24 hours' and status <> 'failed'
+    order by created_at desc limit 1`) as PitchRow[];
+  return rows[0] ?? null;
+}
+
+export async function insertPitch(p: {
+  slug: string;
+  senderId: string;
+  searchId: string | null;
+  leadN: number | null;
+  placeId: string;
+  siteUrl: string;
+  offer: Offer;
+  kind: "site" | "no_site";
+  lead: PitchRow["lead"];
+}): Promise<void> {
+  await sql()`
+    insert into pitches (slug, sender_id, search_id, lead_n, place_id, site_url, offer, status, kind, lead)
+    values (${p.slug}, ${p.senderId}, ${p.searchId}, ${p.leadN}, ${p.placeId}, ${p.siteUrl}, ${p.offer}, 'capturing', ${p.kind}, ${JSON.stringify(p.lead)}::jsonb)`;
+}
+
+export async function setStep(slug: string, step: number): Promise<void> {
+  await sql()`update pitches set step = ${step}, updated_at = now() where slug = ${slug} and status = 'capturing'`.catch(() => {});
+}
+
+// Saves the finished pitch once: only a pitch still in 'capturing' is completed (a second worker that
+// finishes the same pitch later changes nothing). Returns whether this call completed it.
+export async function completePitch(
+  slug: string,
+  r: {
+    status: Exclude<PitchStatus, "capturing">;
+    capture: CaptureFacts | null;
+    signals: SiteSignals | null;
+    readings: Reading[];
+    headline: string | null;
+    email: { subject: string; body: string } | null;
+    makeover: Makeover | null;
+    siteTitle: string | null;
+    bookingUrl: string | null;
+    siteText: string | null;
+    error: string | null;
+    shot: { width: number; height: number; bytes: Buffer } | null;
+  },
+): Promise<boolean> {
+  const rows = (await sql()`
+    update pitches set status = ${r.status}, step = 3, capture = ${r.capture ? JSON.stringify(r.capture) : null}::jsonb,
+      signals = ${r.signals ? JSON.stringify(r.signals) : null}::jsonb, readings = ${JSON.stringify(r.readings)}::jsonb,
+      headline = ${r.headline}, email = ${r.email ? JSON.stringify(r.email) : null}::jsonb,
+      makeover = ${r.makeover ? JSON.stringify(r.makeover) : null}::jsonb, site_title = ${r.siteTitle},
+      booking_url = ${r.bookingUrl}, site_text = ${r.siteText}, error = ${r.error}, updated_at = now()
+    where slug = ${slug} and status = 'capturing'
+    returning slug`) as { slug: string }[];
+  if (!rows.length) return false;
+  if (r.shot) {
+    await sql()`
+      insert into pitch_shots (slug, mime, width, height, bytes) values (${slug}, 'image/jpeg', ${r.shot.width}, ${r.shot.height}, ${r.shot.bytes})
+      on conflict (slug) do nothing`;
+  }
+  return true;
+}
+
+// A pitch whose worker died (its request ended before the capture landed) is taken over by the next
+// page poll: the claim moves updated_at, so only one poller wins it.
+export async function claimStale(slug: string): Promise<PitchRow | null> {
+  const rows = (await sql()`
+    update pitches set updated_at = now(), step = 0
+    where slug = ${slug} and status = 'capturing' and updated_at < now() - interval '35 seconds' and removed_at is null
+    returning *`) as PitchRow[];
+  return rows[0] ?? null;
+}
+
+export async function failStale(slug: string): Promise<void> {
+  await sql()`
+    update pitches set status = 'failed', error = 'capture_failed', readings = '[]'::jsonb, updated_at = now()
+    where slug = ${slug} and status = 'capturing' and created_at < now() - interval '3 minutes'`.catch(() => {});
+}
+
+export async function getShot(slug: string): Promise<{ bytes: Buffer; mime: string } | null> {
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
+  const rows = (await sql()`
+    select s.bytes, s.mime from pitch_shots s join pitches p on p.slug = s.slug
+    where s.slug = ${slug} and p.removed_at is null`) as { bytes: Buffer | Uint8Array | string; mime: string }[];
+  if (!rows[0]) return null;
+  const b = rows[0].bytes;
+  // the HTTP driver returns bytea as "\x…" hex text
+  const bytes = typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
+  return { bytes, mime: rows[0].mime };
+}
+
+// ---------- the could-be design (lib/couldbe), made after the chat reply ----------
+
+// Takes the design job for one pitch: only a pitch whose capture is finished and whose design is still
+// building, and only when no worker holds it (a lease of 100 s, longer than one generation).
+export async function claimDesign(slug: string): Promise<PitchRow | null> {
+  const rows = (await sql()`
+    update pitches set couldbe_started_at = now()
+    where slug = ${slug} and status <> 'capturing' and couldbe_status = 'building' and removed_at is null
+      and (couldbe_started_at is null or couldbe_started_at < now() - interval '100 seconds')
+    returning *`) as PitchRow[];
+  return rows[0] ?? null;
+}
+
+export async function saveDesign(slug: string, spec: unknown, source: "model" | "fallback"): Promise<void> {
+  await sql()`
+    update pitches set couldbe = ${JSON.stringify(spec)}::jsonb, couldbe_source = ${source}, couldbe_status = 'ready', updated_at = now()
+    where slug = ${slug} and couldbe_status = 'building'`;
+}
+
+// ---------- proof page events ----------
+
+export async function recordOpen(slug: string, visitor: string, claimAsSender: boolean): Promise<void> {
+  if (claimAsSender) await sql()`update pitches set sender_visitor = ${visitor} where slug = ${slug} and sender_visitor is null`;
+  await sql()`insert into proof_events (slug, type, visitor) values (${slug}, 'open', ${visitor})`;
+}
+
+export async function recordTime(slug: string, visitor: string, ms: number): Promise<void> {
+  await sql()`insert into proof_events (slug, type, value_ms, visitor) values (${slug}, 'time_on_page', ${Math.round(ms)}, ${visitor})`;
+}
+
+// One answer per page: a new tap replaces the previous one (the owner can change their mind).
+export async function setResponse(slug: string, type: "want" | "not_interested", visitor: string | null): Promise<boolean> {
+  const rows = (await sql()`
+    update pitches set response = ${type}, response_at = now(), response_told_at = null,
+      response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
+    where slug = ${slug} and removed_at is null and response is distinct from ${type}
+    returning slug`) as { slug: string }[];
+  await sql()`insert into proof_events (slug, type, visitor) values (${slug}, ${type}, ${visitor})`;
+  return rows.length > 0;
+}
+
+export async function removePitch(slug: string, visitor: string | null): Promise<void> {
+  await sql()`
+    update pitches set removed_at = now(), response_told_at = null, makeover = null, email = null,
+      response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
+    where slug = ${slug} and removed_at is null`;
+  await sql()`delete from pitch_shots where slug = ${slug}`;
+}
+
+// ---------- the freelancer's view ----------
+
+export type StatusRow = {
+  slug: string;
+  place_id: string;
+  site_url: string;
+  site_title: string | null;
+  status: PitchStatus;
+  kind: "site" | "no_site";
+  response: "want" | "not_interested" | null;
+  response_from_sender: boolean;
+  removed_at: string | null;
+  created_at: string;
+  opens: number;
+  own_opens: number;
+  total_ms: number;
+  last_open: string | null;
+};
+
+export async function statusRows(senderId: string, limit = 10): Promise<StatusRow[]> {
+  return (await sql()`
+    select p.slug, p.place_id, p.site_url, p.site_title, p.status, p.kind, p.response, p.response_from_sender, p.removed_at, p.created_at,
+      count(e.*) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor)::int as opens,
+      count(e.*) filter (where e.type = 'open' and e.visitor = p.sender_visitor)::int as own_opens,
+      coalesce(sum(e.value_ms) filter (where e.type = 'time_on_page' and e.visitor is distinct from p.sender_visitor), 0)::int as total_ms,
+      max(e.at) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor) as last_open
+    from pitches p left join proof_events e on e.slug = p.slug
+    where p.sender_id = ${senderId}
+    group by p.slug
+    order by p.created_at desc limit ${limit}`) as StatusRow[];
+}
+
+// Owner answers and removals the freelancer has not been told about yet; marks them told.
+export async function takeUntold(senderId: string): Promise<StatusRow[]> {
+  const rows = (await sql()`
+    update pitches set response_told_at = now()
+    where sender_id = ${senderId} and response_told_at is null and (response is not null or removed_at is not null)
+    returning slug, place_id, site_url, site_title, status, kind, response, response_from_sender, removed_at, created_at,
+      0 as opens, 0 as own_opens, 0 as total_ms, null as last_open`) as StatusRow[];
+  return rows;
+}
+
+export async function getSigner(senderId: string): Promise<{ name: string | null; contact: string | null }> {
+  const rows = (await sql()`select name, contact from senders where sender_id = ${senderId}`.catch(() => [])) as { name: string | null; contact: string | null }[];
+  return rows[0] ?? { name: null, contact: null };
+}
+
+export async function setSigner(senderId: string, name: string | null, contact: string | null): Promise<void> {
+  await sql()`
+    insert into senders (sender_id, name, contact) values (${senderId}, ${name}, ${contact})
+    on conflict (sender_id) do update set name = coalesce(excluded.name, senders.name), contact = coalesce(excluded.contact, senders.contact), updated_at = now()`;
+}

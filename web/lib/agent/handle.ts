@@ -5,8 +5,14 @@ import type { AgentMessage, AgentReply, Lead } from "@/lib/contracts";
 import { parseRequest, defaultOfferText } from "@/lib/leads/parse";
 import { runSearch, moreFromLatest, latestSearch, type SearchOutcome } from "@/lib/leads/search";
 import { PlacesError } from "@/lib/places";
+import { findByName } from "@/lib/pitch/place";
+import { startPitch, type PitchTarget } from "@/lib/pitch/run";
+import { getSigner, setSigner } from "@/lib/pitch/store";
+import { newsLines, parsePitchRef, parseSigner, pitchReply, statusReply, type PitchRef } from "@/lib/pitch/chat";
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
+// A pitch reply waits for the browser at most this long, then goes out with the link (the page fills in).
+const PITCH_WAIT_MS = 10_000;
 
 const EXAMPLE = "I sell websites, find plumbers in Phoenix who need one";
 
@@ -58,11 +64,72 @@ Tell me what you sell, the kind of business and the city, for example:
 
 Then say "pitch #3" and I'll check that business's site on a phone in a real browser and prepare the pitch.`;
 
+// "pitch 3" / "pitch Joe's Plumbing": the lead from the sender's latest search (or found by name),
+// then the pitch itself (lib/pitch/run.ts), answered inside the chat budget.
+async function pitchFor(msg: AgentMessage, ref: PitchRef, started: number): Promise<{ kind: AgentReply["kind"]; text: string }> {
+  const s = await latestSearch(msg.senderId);
+  let target: PitchTarget;
+  if ("n" in ref) {
+    if (!s) return { kind: "clarify", text: `Search first, then pick a number. Try: "${EXAMPLE}".` };
+    const lead = s.leads.find((l) => l.n === ref.n);
+    if (!lead)
+      return {
+        kind: "clarify",
+        text: s.leads.length
+          ? `Your last search (${s.niche} in ${s.city}) has leads #1 to #${s.leads.length}. Which one should I pitch?`
+          : `Your last search (${s.niche} in ${s.city}) found no leads to pitch. Try another niche or city.`,
+      };
+    target = { placeId: lead.placeId, leadN: lead.n, searchId: s.id, offer: s.offer, niche: s.niche, reason: lead.reason, others: lead.others, opener: lead.opener || null };
+  } else {
+    const found = await findByName(ref.name, s?.city ?? null, msg.senderId);
+    if (!found)
+      return { kind: "clarify", text: `I couldn't find "${ref.name}" on Google Maps${s ? ` near ${s.city}` : ""}. Say its number from the list, like "pitch 3", or its full name and city.` };
+    const lead = s?.leads.find((l) => l.placeId === found.placeId);
+    target = {
+      placeId: found.placeId,
+      leadN: lead?.n ?? null,
+      searchId: lead ? s!.id : null,
+      offer: s?.offer ?? "website",
+      niche: s?.niche ?? null,
+      reason: lead?.reason ?? null,
+      others: lead?.others ?? [],
+      opener: lead?.opener || null,
+    };
+  }
+  const [o, signer] = await Promise.all([startPitch(msg.senderId, target, started + PITCH_WAIT_MS), getSigner(msg.senderId)]);
+  if (o.kind === "no_place") return { kind: "error", text: "Google Maps did not give me that business's details just now. Please say the same thing again in a moment." };
+  if (o.kind === "bad_site")
+    return { kind: "error", text: `The website on ${o.name}'s Google listing is not a public web address, so I won't open it. Pick another lead.` };
+  return { kind: o.kind === "done" ? "pitch" : "pitch_pending", text: pitchReply(o, Boolean(signer.name)) };
+}
+
 export async function handleMessage(msg: AgentMessage): Promise<AgentReply> {
   const started = Date.now();
+  // Owner answers that arrived since this sender's last message are told at the top of this reply.
+  const news = newsLines(msg.senderId).catch(() => null);
+  const answer = await handleTurn(msg, started);
+  const top = await news;
+  return top ? { ...answer, text: `${top}\n\n${answer.text}`, elapsedMs: Date.now() - started } : answer;
+}
+
+async function handleTurn(msg: AgentMessage, started: number): Promise<AgentReply> {
   const deadline = started + BUDGET_MS;
   const reply = (kind: AgentReply["kind"], text: string): AgentReply => ({ kind, text, elapsedMs: Date.now() - started });
   try {
+    const signer = parseSigner(msg.text);
+    if (signer) {
+      await setSigner(msg.senderId, signer.name, signer.contact);
+      const now = await getSigner(msg.senderId);
+      return reply(
+        "help",
+        `Thanks${now.name ? `, ${now.name.split(" ")[0]}` : ""}. Your proof pages now say they were prepared by ${now.name ?? "you"}${now.contact ? `, with ${now.contact} for the owner to write to` : ""}, and new emails are signed with it.${now.contact ? "" : ` Add an email too if you like ("my email is …").`}`,
+      );
+    }
+    const ref = parsePitchRef(msg.text);
+    if (ref) {
+      const r = await pitchFor(msg, ref, started);
+      return reply(r.kind, r.text);
+    }
     const req = await parseRequest(msg.text);
     switch (req.intent) {
       case "help":
@@ -85,18 +152,11 @@ export async function handleMessage(msg: AgentMessage): Promise<AgentReply> {
         return reply("leads", formatLeads(o, true));
       }
       case "pitch": {
-        const s = await latestSearch(msg.senderId);
-        if (!s) return reply("clarify", `Search first, then pick a number. Try: "${EXAMPLE}".`);
-        const lead = s.leads.find((l) => l.n === req.leadNumber);
-        if (!lead) return reply("clarify", `Your last search has leads #1 to #${s.leads.length}. Which one should I pitch?`);
-        // v2 (next release): Luxor real-browser capture + public proof page + email. See PLAN "Pitch flow".
-        return reply(
-          "pitch_pending",
-          `Pitch pages for #${lead.n} are switching on in the next release: I'll open the site on a phone in a real browser, measure it and give you a proof page plus the email. For now, here is the reason to lead with: **${lead.reason.evidence}.**\n\nFirst line: "${lead.opener}"`,
-        );
+        const r = await pitchFor(msg, { n: req.leadNumber }, started);
+        return reply(r.kind, r.text);
       }
       case "status":
-        return reply("status", "You have no pitches yet. Run a search, then say \"pitch #1\" to make one.");
+        return reply("status", await statusReply(msg.senderId));
     }
   } catch (e) {
     if (e instanceof PlacesError && e.code === "quota")

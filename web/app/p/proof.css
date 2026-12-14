@@ -1,0 +1,42 @@
+/* Layout of the proof page only. Components and values come from styles/ (the kit). */
+
+body:has(.pf-root) { background: var(--field); }
+.pf-root { min-height: 100vh; display: flex; flex-direction: column; background: var(--field); }
+
+.pf-wrap {
+  position: relative;
+  width: min(var(--content), 100% - var(--margin-phone) * 2);
+  margin: 0 auto;
+}
+
+.pf-street { padding: var(--s-5) 0 calc(var(--pavement) - 40px); flex: 1 0 auto; }
+.pf-wait { min-height: 760px; }
+
+.pf-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 56px; }
+.pf-bar__from { display: flex; gap: var(--s-4); align-items: baseline; text-align: right; }
+.pf-bar__from a { color: var(--text); }
+
+.pf-head { text-align: center; margin: var(--s-6) auto; display: grid; gap: var(--s-2); max-width: 880px; }
+.pf-head h1 { text-wrap: balance; }
+
+.pf-gone { min-height: 70vh; }
+.pf-gone__text { display: grid; gap: var(--s-4); max-width: 640px; margin: var(--s-9) auto 0; text-align: center; }
+
+.pf-foot { background: var(--field-deep); padding: var(--s-6) 0 var(--s-7); }
+.pf-foot__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-6); align-items: start; }
+.pf-foot__print { display: grid; gap: var(--s-2); max-width: 720px; }
+.pf-foot__end { display: grid; justify-items: end; gap: var(--s-3); }
+.pf-foot__end > .ft-link { color: var(--text-quiet); }
+
+.pf-remove { display: grid; gap: var(--s-2); justify-items: end; max-width: 300px; text-align: right; }
+.pf-remove__actions { display: flex; gap: var(--s-2); }
+
+@media (max-width: 1023px) {
+  .pf-head { margin: var(--s-5) auto; }
+  .pf-bar__from { flex-direction: column; gap: 2px; align-items: flex-end; }
+}
+@media (max-width: 640px) {
+  .pf-bar__from { font-size: 13px; }
+  .pf-foot__row { grid-template-columns: minmax(0, 1fr); }
+  .pf-foot__end, .pf-remove { justify-items: start; text-align: left; }
+}

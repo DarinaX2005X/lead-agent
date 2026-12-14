@@ -3,6 +3,7 @@
 //   node provision.mjs setup     create a sticky sandbox, install Chrome + Playwright, start the
 //                                capture server, expose it, snapshot it (prints the env values to set)
 //   node provision.mjs deploy    upload capture-server.mjs to the running sandbox and restart it
+//   node provision.mjs snapshot  snapshot the running sandbox after a deploy (prints the new LUXOR_SNAPSHOT_ID)
 //   node provision.mjs status    session state + capture server health over the public preview URL
 //   node provision.mjs capture <url>   one capture through the preview URL, with timings
 //
@@ -96,6 +97,13 @@ if (cmd === "setup") {
   console.log("server:", await startServer(session));
   if (process.env.CAPTURE_URL) console.log("preview health:", await health(process.env.CAPTURE_URL));
   session.release();
+} else if (cmd === "snapshot") {
+  // After `deploy`: snapshot the running sandbox so a recovered copy runs the same server.
+  const session = await sb.get(process.env.LUXOR_SESSION_ID);
+  const t = performance.now();
+  const snap = await session.snapshot({ name: `lead-capture-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}` });
+  console.log(`snapshot ${snap.id} in ${ms(t)}\nSet on the web host: LUXOR_SNAPSHOT_ID=${snap.id}`);
+  session.release();
 } else if (cmd === "status") {
   const session = await sb.get(process.env.LUXOR_SESSION_ID);
   console.log(`session ${session.id} ${session.state} sticky=${session.sticky} network=${session.networkMode}`);
@@ -114,5 +122,5 @@ if (cmd === "setup") {
   if (j.html) j.html = `${j.html.length} chars`;
   console.log(`round trip ${ms(t)}`, JSON.stringify(j, null, 1));
 } else {
-  console.log("usage: node provision.mjs setup|deploy|status|capture <url> [--env <file>]");
+  console.log("usage: node provision.mjs setup|deploy|snapshot|status|capture <url> [--env <file>]");
 }

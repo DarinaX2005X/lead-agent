@@ -122,6 +122,9 @@ export type LeadSearch = {
 };
 
 // ---------- Luxor capture (sandbox/capture-server.mjs, POST /capture) ----------
+export type FaultMarkId = "small_text" | "tiny_tap" | "phone_not_tappable" | "stale_copyright" | "overflow";
+export type FaultMark = { x: number; y: number; w: number; h: number }; // top-left and size, fractions of the screen
+
 export type CaptureResult =
   | {
       ok: true;
@@ -149,6 +152,14 @@ export type CaptureResult =
       smallTextShare: number | null;
       tapTargets: number;
       tinyTapTargets: number;
+      // As the visitor sees it: the browser shrinks a page without a mobile layout (visualScale < 1),
+      // so sizes above are on-screen sizes. Optional: older capture servers did not send them.
+      visualScale?: number;
+      textPx?: number | null; // typical (median) on-screen text size
+      phoneText?: string | null; // a phone number on the page that no tel: link dials
+      // Where each fault sits on the first screen, as fractions (0..1) of the 390 x 844 screenshot,
+      // for the numbered snag tags. A fault below the first screen has no entry.
+      marks?: Partial<Record<FaultMarkId, FaultMark>>;
       screenshot: { type: "image/jpeg"; width: number; height: number; base64: string };
       html: string;
       htmlTruncated: boolean;

@@ -72,6 +72,52 @@ else {
   j2?.kind === "clarify" && ms2 < LIMIT_MS ? pass("vague request asks back", `${ms2} ms`) : fail("vague request", `HTTP ${r2.status} kind=${j2?.kind}`);
   const r3 = await agent("hi", "wrong-token");
   r3.status === 401 ? pass("wrong token refused") : fail("wrong token", `status ${r3.status}`);
+
+  // The pitch (v2): a fresh sender searches, says "pitch 1", and gets a public proof page in < 20 s;
+  // the page, its share image and today's phone screen open without sign-in; a wrong number asks back;
+  // "how are my pitches?" lists the page with the open the check itself made.
+  const fresh = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const say = (text) =>
+    fetch(`${base}/api/agent/message`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-agent-token": process.env.AGENT_API_TOKEN },
+      body: JSON.stringify({ senderId: fresh, text }),
+      signal: AbortSignal.timeout(30_000),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+  const [early] = await timed(() => say("pitch 2"));
+  early?.kind === "clarify" ? pass("pitch before any search asks to search first") : fail("pitch before search", `kind=${early?.kind}`);
+  const [s] = await timed(() => say(process.env.CHECK_PITCH_SEARCH || "I sell websites, find dentists in Tucson who need one"));
+  if (s?.kind !== "leads") fail("pitch: search first", `kind=${s?.kind}`);
+  else {
+    const [pj, pms] = await timed(() => say("make the pitch for #1"));
+    const slug = pj?.text?.match(/\/p\/([A-Za-z0-9_-]{10,40})/)?.[1];
+    const okPitch = (pj?.kind === "pitch" || pj?.kind === "pitch_pending") && slug && pms < LIMIT_MS && /\*\*Subject:\*\*/.test(pj.text);
+    (okPitch ? pass : fail)("pitch #1", `${pms} ms (server ${pj?.elapsedMs} ms), kind=${pj?.kind}, page=${slug ? `/p/${slug}` : "none"}`);
+    if (process.env.CHECK_VERBOSE && pj) console.log(pj.text);
+    if (slug) {
+      const page = await fetch(`${base}/p/${slug}`).catch(() => ({ status: 0, text: async () => "" }));
+      const html = await page.text();
+      page.status === 200 && /Would you like a site like this\?|has your answer|Thanks for letting/.test(html)
+        ? pass(`GET /p/${slug} 200 with the owner's answer panel`)
+        : fail("proof page", `status ${page.status}`);
+      const og = await fetch(`${base}/p/${slug}/og.png`).catch(() => ({ status: 0, headers: new Headers() }));
+      og.status === 200 && /image\/png/.test(og.headers.get("content-type") || "") ? pass("share image 200") : fail("share image", `status ${og.status}`);
+      if (pj.kind === "pitch" && /I opened/.test(pj.text)) {
+        const shot = await fetch(`${base}/p/${slug}/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
+        shot.status === 200 && /image\/jpeg/.test(shot.headers.get("content-type") || "") ? pass("today's phone screen 200") : fail("today's phone screen", `status ${shot.status}`);
+      }
+      const ev = await fetch(`${base}/api/p/${slug}/event`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "open" }) }).catch(() => ({ status: 0 }));
+      ev.status === 200 ? pass("open recorded") : fail("open event", `status ${ev.status}`);
+      const [st, sms] = await timed(() => say("how are my pitches?"));
+      st?.kind === "status" && st.text.includes(slug) && /opened it once|still being prepared/.test(st.text) && sms < LIMIT_MS
+        ? pass("pitch status", `${sms} ms, lists the page with its open`)
+        : fail("pitch status", `kind=${st?.kind} ${st?.text?.slice(0, 120)}`);
+    }
+    const [bad] = await timed(() => say("pitch 99"));
+    bad?.kind === "clarify" ? pass("pitch number that does not exist asks back") : fail("pitch 99", `kind=${bad?.kind}`);
+  }
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");

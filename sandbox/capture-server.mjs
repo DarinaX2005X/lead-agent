@@ -221,26 +221,103 @@ async function capture({ url, budgetMs = 9000 }) {
       const bytes = res.reduce((s, r) => s + (r.transferSize || 0), 0) + (nav?.transferSize || 0);
       const vp = document.querySelector('meta[name="viewport"]');
       const doc = document.documentElement;
-      // share of visible text rendered smaller than 12px
+      // Everything is measured as the visitor SEES it on the 390 x 844 screen: a page without a mobile
+      // layout is shrunk by the browser (visualViewport.scale < 1), so its 16 px text shows at ~6 px.
+      const vv = window.visualViewport;
+      const scale = vv ? vv.scale : 1;
+      const offX = vv ? vv.offsetLeft : 0;
+      const offY = vv ? vv.offsetTop : 0;
+      const SW = 390, SH = 844;
+      // A rect in layout px -> fractions of the phone screen; null when it is not on the first screen.
+      const onScreen = (r) => {
+        const x = (r.left - offX) * scale, y = (r.top - offY) * scale, w = r.width * scale, h = r.height * scale;
+        const cx = x + Math.min(w, 60) / 2, cy = y + Math.min(h, 60) / 2;
+        if (w < 1 || h < 1 || cx < 0 || cy < 0 || cx > SW || cy > SH) return null;
+        const f = (v, d) => Math.round(Math.max(0, Math.min(1, v / d)) * 1000) / 1000;
+        return { x: f(x, SW), y: f(y, SH), w: f(Math.min(w, SW - Math.max(0, x)), SW), h: f(Math.min(h, SH - Math.max(0, y)), SH) };
+      };
+      const visible = (el) => {
+        const cs = getComputedStyle(el);
+        return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.05;
+      };
+      const marks = {};
+      // share of visible text rendered smaller than 12 px on the screen, and the typical size
       let small = 0, total = 0;
+      const sizes = [];
+      let smallBest = null;
+      const PHONE_RE = /(?:\+?1[\s.-]?)?\(?[2-9]\d{2}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b|\+\d[\d\s().-]{8,16}\d/;
+      let phoneText = null, phoneRect = null, copyrightRect = null;
+      const telLinks = [...document.querySelectorAll('a[href^="tel:"]')];
       const walker = document.createTreeWalker(document.body || doc, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(), i = 0; n && i < 4000; n = walker.nextNode(), i++) {
+      for (let n = walker.nextNode(), i = 0; n && i < 5000; n = walker.nextNode(), i++) {
         const t = n.textContent.trim();
-        if (t.length < 3 || !n.parentElement) continue;
-        const cs = getComputedStyle(n.parentElement);
-        if (cs.visibility === "hidden" || cs.display === "none") continue;
+        const el = n.parentElement;
+        if (t.length < 3 || !el || !visible(el)) continue;
+        const px = parseFloat(getComputedStyle(el).fontSize) * scale;
         total += t.length;
-        if (parseFloat(cs.fontSize) < 12) small += t.length;
+        sizes.push([px, t.length]);
+        const r = el.getBoundingClientRect();
+        if (px < 12) {
+          small += t.length;
+          const at = onScreen(r);
+          if (at && (!smallBest || t.length > smallBest.len)) smallBest = { len: t.length, at };
+        }
+        if (!phoneText && PHONE_RE.test(t) && !el.closest('a[href^="tel:"]')) {
+          const num = t.match(PHONE_RE)[0].trim();
+          const digits = num.replace(/\D/g, "").slice(-10);
+          // only when no tel: link anywhere on the page dials this number
+          if (!telLinks.some((a) => a.getAttribute("href").replace(/\D/g, "").endsWith(digits))) {
+            phoneText = num;
+            phoneRect = onScreen(r);
+          }
+        }
+        if (!copyrightRect && /(©|&copy;|copyright)\s*(\d{4}\s*[-–]\s*)?(19|20)\d{2}/i.test(t)) copyrightRect = onScreen(r);
       }
-      // tap targets smaller than 32px
+      if (smallBest) marks.small_text = smallBest.at;
+      if (phoneRect) marks.phone_not_tappable = phoneRect;
+      if (copyrightRect) marks.stale_copyright = copyrightRect;
+      // median text size, weighted by characters
+      let textPx = null;
+      if (sizes.length) {
+        sizes.sort((a, b) => a[0] - b[0]);
+        let acc = 0;
+        for (const [px, len] of sizes) {
+          acc += len;
+          if (acc >= total / 2) { textPx = Math.round(px * 10) / 10; break; }
+        }
+      }
+      // tap targets smaller than 32 px on the screen
       let tinyTaps = 0, taps = 0;
       for (const el of document.querySelectorAll("a[href], button, input[type=submit]")) {
         const r = el.getBoundingClientRect();
-        if (!r.width || !r.height) continue;
+        if (!r.width || !r.height || !visible(el)) continue;
         taps++;
-        if (r.width < 32 || r.height < 32) tinyTaps++;
+        if (r.width * scale < 32 || r.height * scale < 32) {
+          tinyTaps++;
+          if (!marks.tiny_tap) {
+            const at = onScreen(r);
+            if (at) marks.tiny_tap = at;
+          }
+        }
+      }
+      // with a mobile layout, the element that pushes the page wider than the phone
+      if (vp) {
+        let widest = null;
+        const all = document.body ? document.body.querySelectorAll("*") : [];
+        for (let i = 0; i < Math.min(all.length, 4000); i++) {
+          const r = all[i].getBoundingClientRect();
+          if (r.right > window.innerWidth + 8 && r.width > 0 && (!widest || r.right > widest.right)) widest = r;
+        }
+        if (widest) {
+          const at = onScreen(widest);
+          if (at) marks.overflow = at;
+        }
       }
       return {
+        visualScale: Math.round(scale * 1000) / 1000,
+        textPx,
+        phoneText,
+        marks,
         title: document.title || null,
         ttfbMs: nav ? Math.round(nav.responseStart) : null,
         domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
