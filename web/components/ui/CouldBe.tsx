@@ -133,10 +133,12 @@ function Generated({ data, page, width = 390 }: { data: CouldBeData; page: PageT
   const height = measured && measured >= 600 ? Math.min(measured, 20000) : 844;
   return (
     <article className="ft-cb" data-gen="true" style={{ width }}>
-      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots)} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" style={{ height, width }} scrolling={measured ? "no" : undefined} />
+      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots, measured ? { screenH: SCREEN_H[width] ?? 844 } : {})} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" style={{ height, width }} scrolling={measured ? "no" : undefined} />
     </article>
   );
 }
+
+const SCREEN_H: Record<number, number> = { 390: 844, 768: 1024, 1440: 900 };
 
 // A could-be page that was designed for tablets and desktops too.
 export const responsive = (spec: CouldBeSpec | null | undefined): boolean => Boolean(spec?.page?.heights?.["1440"] && spec.page.heights["768"]);

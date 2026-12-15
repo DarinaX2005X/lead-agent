@@ -67,17 +67,53 @@ export async function saveShot(slug: string, jpeg: Buffer): Promise<void> {
   await db()`update studio_runs set shot = ${jpeg}, updated_at = now() where slug = ${slug}`;
 }
 
-// The last rendered first screen, only once the page is published and still up.
-export async function getStudioShot(slug: string): Promise<Buffer | null> {
-  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
-  const rows = (await db()`
-    select s.shot from studio_runs s join pitches p on p.slug = s.slug
-    where s.slug = ${slug} and p.removed_at is null and p.couldbe_status = 'ready' and s.shot is not null
-      and s.state->'final'->>'n' = s.state->>'shotDraft'`) as { shot: Buffer | Uint8Array | string }[];
-  const b = rows[0]?.shot;
-  if (!b) return null;
-  return typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
+// Each draft's rendered first screen at each width, kept per draft (the published one may be earlier).
+export async function saveDraftShots(slug: string, draft: number, shots: Record<number, Buffer>): Promise<void> {
+  for (const [w, bytes] of Object.entries(shots)) {
+    await db()`insert into studio_shots (slug, draft, width, bytes) values (${slug}, ${draft}, ${Number(w)}, ${bytes})
+      on conflict (slug, draft, width) do update set bytes = excluded.bytes`;
+  }
 }
+
+const bytesOf = (b: Buffer | Uint8Array | string | undefined | null): Buffer | null =>
+  !b ? null : typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
+
+// Which stored draft picture a route shows: the published draft's when there is one, else the latest
+// rendered draft's; at the asked width, falling back to the phone's. Pure.
+export function shotFor(rows: { draft: number; width: number }[], final: number | null, width: number): { draft: number; width: number } | null {
+  const drafts = final != null ? [final] : [...new Set(rows.map((r) => r.draft))].sort((a, b) => b - a).slice(0, 1);
+  for (const d of drafts) {
+    const hit = rows.find((r) => r.draft === d && r.width === width) ?? rows.find((r) => r.draft === d && r.width === 390);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function shotOf(slug: string, published: boolean, width: number): Promise<Buffer | null> {
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
+  const meta = (await db()`
+    select s.state->'final'->>'n' as final, p.couldbe_status from studio_runs s join pitches p on p.slug = s.slug
+    where s.slug = ${slug} and p.removed_at is null`) as { final: string | null; couldbe_status: string }[];
+  if (!meta.length) return null;
+  const final = meta[0].final != null ? Number(meta[0].final) : null;
+  if (published && (final == null || meta[0].couldbe_status !== "ready")) return null;
+  const rows = (await db()`select draft, width from studio_shots where slug = ${slug}`) as { draft: number; width: number }[];
+  const pick = shotFor(rows, published ? final : null, width);
+  if (pick) {
+    const r = (await db()`select bytes from studio_shots where slug = ${slug} and draft = ${pick.draft} and width = ${pick.width}`) as { bytes: Buffer | Uint8Array | string }[];
+    return bytesOf(r[0]?.bytes);
+  }
+  // a run from before per-draft pictures: the one picture it kept, if it is the published draft's
+  const old = (await db()`
+    select shot from studio_runs where slug = ${slug} and shot is not null
+      and (${!published} or state->'final'->>'n' = state->>'shotDraft')`) as { shot: Buffer | Uint8Array | string }[];
+  return bytesOf(old[0]?.shot);
+}
+
+// The published draft's first screen (shown once the page is published and still up), at a width.
+export const getStudioShot = (slug: string, width = 390) => shotOf(slug, true, width);
+// The latest rendered draft's first screen while the studio works (and after), at a width.
+export const getDraftShot = (slug: string, width = 390) => shotOf(slug, false, width);
 
 // The looks of the pages made lately and of those being made right now, newest first.
 export async function recentLooks(exceptSlug: string, limit = 8): Promise<Look[]> {
@@ -137,16 +173,6 @@ export async function studioProgress(slug: string): Promise<StudioProgress | nul
   };
 }
 
-// The latest rendered draft's first screen, while the studio is still working or after it.
-export async function getDraftShot(slug: string): Promise<Buffer | null> {
-  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
-  const rows = (await db()`
-    select s.shot from studio_runs s join pitches p on p.slug = s.slug
-    where s.slug = ${slug} and p.removed_at is null and s.shot is not null`) as { shot: Buffer | Uint8Array | string }[];
-  const b = rows[0]?.shot;
-  if (!b) return null;
-  return typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
-}
 
 export function studioNote(f: NonNullable<StudioState["final"]>, wide = false): string | null {
   if (!f.rendered) return null;

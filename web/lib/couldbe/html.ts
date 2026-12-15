@@ -429,7 +429,14 @@ export function pageCsp(data: SlotData | string | null | undefined): string {
 
 // The whole document of a generated page: in the iframe's srcdoc on the proof page, and served on its
 // own (with the same CSP as a header, plus sandbox) to the Luxor Chrome that renders and measures it.
-export function pageDocument(tpl: PageTemplate, data: SlotData): string {
+// Viewport units pinned to a device's real screen height: the proof page shows a generated page in a frame
+// as tall as the whole page, where 100vh would otherwise mean thousands of pixels.
+export function pinViewportUnits(css: string, screenH: number): string {
+  return css.replace(/(-?\d*\.?\d+)(?:s|l|d)?vh\b/gi, (_m, n: string) => `${Math.round(Number(n) * screenH) / 100}px`);
+}
+
+export function pageDocument(tpl: PageTemplate, data: SlotData, opts: { screenH?: number } = {}): string {
   const p = renderPage(tpl, data);
+  if (opts.screenH) p.css = pinViewportUnits(p.css, opts.screenH);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(pageCsp(data))}"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%;filter:none!important;mix-blend-mode:normal!important;opacity:1!important}\n${p.css}</style></head><body class="ft-cb">${p.body}</body></html>`;
 }

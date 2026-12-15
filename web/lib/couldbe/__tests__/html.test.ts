@@ -2,7 +2,7 @@
 // Run from app/web: `npx tsx --test lib/couldbe/__tests__/html.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cleanCss, cleanDecls, fill, pageCsp, pageDocument, renderPage, toTemplate } from "../html";
+import { cleanCss, cleanDecls, fill, pageCsp, pageDocument, pinViewportUnits, renderPage, toTemplate } from "../html";
 
 const FOREIGN = /evil\.example|url\s*\(|@import|image-set|expression|javascript:/i;
 
@@ -114,5 +114,9 @@ describe("html", () => {
     assert.doesNotMatch(sneaky.body, /href=/);
     const foreign = renderPage(toTemplate(`<h1>x</h1><img src="{{m1}}">`).tpl, { m1: "data:image/svg+xml,<svg onload=alert(1)>" });
     assert.doesNotMatch(foreign.body, /<img/);
+  });
+
+  it("pins viewport units to the device's screen height when the frame is as tall as the page", () => {
+    assert.equal(pinViewportUnits(".h{min-height:100vh;height:calc(80svh - 2rem);top:-5dvh}", 900), ".h{min-height:900px;height:calc(720px - 2rem);top:-45px}");
   });
 });

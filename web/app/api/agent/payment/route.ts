@@ -1,9 +1,10 @@
 // The shared payment registry for the agents (see lib/agent/payment-ledger.ts).
 // Body: { op: "issue", agent, requester, net, baseFet, ttlS } -> { reference, fet, amountAtto, createdAt, expiresAt }
 //       { op: "get", agent, reference }                      -> { quote }
-//       { op: "claim", agent, reference, txHash }            -> { ok }  (false: this transaction was already used)
+//       { op: "claim", agent, reference, txHash, status? }   -> { ok }  (false: this transaction was already used)
+//       { op: "near", agent, reference, net, paidAtto, decimals } -> { references } (open quotes that amount could be for)
 import { agentBody } from "@/lib/agent/auth";
-import { AGENTS, claimTx, getQuote, issueQuote, type PayingAgent } from "@/lib/agent/payment-ledger";
+import { AGENTS, claimTx, getQuote, issueQuote, nearQuotes, type PayingAgent } from "@/lib/agent/payment-ledger";
 
 export const maxDuration = 15;
 export const preferredRegion = "iad1";
@@ -20,8 +21,10 @@ export async function POST(request: Request) {
       const baseFet = String(b.baseFet ?? "");
       if (!/^\d{1,9}(\.\d{1,18})?$/.test(baseFet)) return Response.json({ error: "invalid_amount" }, { status: 400 });
       const ttlS = Math.min(7200, Math.max(60, Number(b.ttlS) || 1800));
-      const q = await issueQuote({ agent, requester: String(b.requester ?? "").slice(0, 120), net, baseFet, ttlS });
-      return q ? Response.json(q) : Response.json({ error: "no_amount" }, { status: 503 });
+      const requester = String(b.requester ?? "").slice(0, 120);
+      if (!requester) return Response.json({ error: "invalid_requester" }, { status: 400 });
+      // rate_limited / busy are answers, not failures: the agent tells the buyer plainly
+      return Response.json(await issueQuote({ agent, requester, net, baseFet, ttlS }));
     }
     const reference = String(b.reference ?? "");
     if (!/^(fr|au|st)-[0-9a-f]{24}$/.test(reference)) return Response.json({ error: "invalid_reference" }, { status: 400 });
@@ -29,7 +32,12 @@ export async function POST(request: Request) {
     if (b.op === "claim") {
       const txHash = String(b.txHash ?? "");
       if (!/^[0-9A-Fa-f]{64}$/.test(txHash) && !/^cs_test_[A-Za-z0-9]+$/.test(txHash)) return Response.json({ error: "invalid_tx" }, { status: 400 });
-      return Response.json({ ok: await claimTx({ agent, reference, txHash }) });
+      return Response.json({ ok: await claimTx({ agent, reference, txHash, status: b.status === "review" ? "review" : "paid" }) });
+    }
+    if (b.op === "near") {
+      const paidAtto = String(b.paidAtto ?? "");
+      if (!/^\d{1,40}$/.test(paidAtto)) return Response.json({ error: "invalid_amount" }, { status: 400 });
+      return Response.json({ references: await nearQuotes(b.net === "mainnet" ? "mainnet" : "testnet", paidAtto, b.decimals === 2 ? 2 : 4) });
     }
     return Response.json({ error: "invalid_op" }, { status: 400 });
   } catch (e) {

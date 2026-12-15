@@ -32,7 +32,7 @@ import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
 import { BUILD_SYSTEM, CONCEPT_SYSTEM, CRITIC_SYSTEM, LAYOUT_SYSTEM, REVISE_SYSTEM, UNDERSTAND_SYSTEM } from "./rules";
-import { openRun, recentLooks, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
+import { openRun, recentLooks, saveDraftShots, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
 import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
@@ -469,6 +469,9 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
       ]);
       const jpeg = Buffer.from(r.screenshot.base64, "base64");
       c.shots.set(draft.n, jpeg);
+      // every draft keeps its own first screen at each width: the published one may not be the last
+      const pics: Record<number, Buffer> = Object.fromEntries(views.map((v) => [v.width ?? 390, Buffer.from(v.screenshot.base64, "base64")]));
+      await saveDraftShots(c.slug, draft.n, pics).catch((e) => console.error("draft shots save failed", c.slug, (e as Error).message));
       await saveShot(c.slug, jpeg)
         .then(() => (c.run.state.shotDraft = draft.n))
         .catch(() => {});

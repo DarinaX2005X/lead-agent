@@ -125,7 +125,7 @@ const IMAGE_TYPES = /^image\/(jpeg|jpg|pjpeg|png|webp|gif|avif|svg\+xml)$/i;
 
 // Some sites' firewalls drop a request that claims to be Chrome from a client that is not, and some refuse
 // unknown clients: an honest identity is tried first, the browser's second.
-const HONEST_UA = "Mozilla/5.0 (compatible; FrontagePreview/1.0; image for a site preview)";
+const HONEST_UA = "FrontagePreview/1.0 (image for a site preview)"; // no browser prefix: firewalls drop a "Mozilla" that is not a browser
 export async function fetchImage(rawUrl: string, opts: { timeoutMs?: number; maxBytes?: number } = {}): Promise<AssetFetch> {
   const first = await fetchImageAs(rawUrl, HONEST_UA, opts);
   if (first.ok || first.error === "blocked" || first.error === "too_large" || first.error === "not_image") return first;

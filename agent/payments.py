@@ -162,18 +162,28 @@ def issue(agent: str, q: dict, requester: str, ttl: float = QUOTE_TTL_S) -> Opti
         return None
     if not r.get("reference"):
         return None
-    return {**q, "fet": r["fet"], "atto": r["amountAtto"], "reference": r["reference"], "at": float(r["createdAt"]), "exp": float(r["expiresAt"])}
+    return {**q, "fet": r["fet"], "base": r.get("baseFet") or q["fet"], "atto": r["amountAtto"], "reference": r["reference"], "at": float(r["createdAt"]), "exp": float(r["expiresAt"])}
 
 
-def claim(agent: str, reference: str, tx_hash: str) -> bool:
-    """Record a verified transaction as spent, once across all agents. False if it was already used
-    (or the registry cannot confirm it, in which case nothing is granted)."""
+def claim(agent: str, reference: str, tx_hash: str, status: str = "paid") -> bool:
+    """Record a transaction as spent, once across all agents ("paid", or "review" to hold it). False if it
+    was already used (or the registry cannot confirm it, in which case nothing is granted)."""
     from common import BrainError, brain
 
     try:
-        return bool(brain("/api/agent/payment", {"op": "claim", "agent": agent, "reference": reference, "txHash": tx_hash.strip()}, timeout=8, retries=1).get("ok"))
+        return bool(brain("/api/agent/payment", {"op": "claim", "agent": agent, "reference": reference, "txHash": tx_hash.strip(), "status": status}, timeout=8, retries=1).get("ok"))
     except BrainError:
         return False
+
+
+def near_quotes(agent: str, reference: str, net: str, paid_atto: int, decimals: int) -> Optional[list]:
+    """References of the open quotes (any agent) a paid amount could be for at that many decimals."""
+    from common import BrainError, brain
+
+    try:
+        return list(brain("/api/agent/payment", {"op": "near", "agent": agent, "reference": reference, "net": net, "paidAtto": str(paid_atto), "decimals": decimals}, timeout=8, retries=1).get("references") or [])
+    except BrainError:
+        return None
 
 
 def owns(agent: str, reference: Optional[str]) -> bool:
@@ -300,7 +310,7 @@ def check_transfer(tx: Optional[dict], expected_fet: str, recipient: str, refere
     if memo:
         return (True, "verified") if paid >= want else (False, "the transfer to the receiving wallet is lower than the price")
     if paid != want:
-        return False, "a transfer without the reference as memo must pay exactly the quoted amount"
+        return False, EXACT_MISS
     return True, "verified"
 
 
@@ -312,9 +322,59 @@ def verify_fet(tx_hash: str, expected_fet: str, recipient: str, reference: str, 
 
 def pending_record(q: dict, recipient: str, extra: dict) -> dict:
     """What a seller keeps for an open request: the amount it must be paid, where to, from when, until when."""
-    rec = {"fet": q["fet"], "atto": q.get("atto"), "net": q["net"], "to": recipient, "at": float(q.get("at") or time.time()), "exp": q.get("exp"), "reference": q.get("reference")}
+    rec = {"fet": q["fet"], "base": q.get("base") or q["fet"], "atto": q.get("atto"), "net": q["net"], "to": recipient, "at": float(q.get("at") or time.time()), "exp": q.get("exp"), "reference": q.get("reference")}
     rec.update(extra)
     return rec
+
+
+EXACT_MISS = "a transfer without the reference as memo must pay exactly the quoted amount"
+
+
+def near_miss(tx: Optional[dict], rec: dict) -> Optional[tuple]:
+    """(paid atto, decimals) when a memo-less transfer is valid in every way but the last digits of its
+    amount: it reached the right address, in time, in the right denomination, covers the price before the
+    tag, and equals the quote when both are rounded to 4 (or else 2) decimals. None otherwise."""
+    if not tx or tx["code"] != 0 or (tx.get("memo") or "").strip():
+        return None
+    if tx.get("time", 0) + 5 < float(rec.get("at") or 0) or (rec.get("exp") and tx.get("time", 0) > float(rec["exp"]) + 5):
+        return None
+    d = denom(rec.get("net"))
+    paid = sum(coins.get(d, 0) for (_frm, to, coins) in tx["sends"] if to == rec["to"])
+    if not paid or paid < to_atto(rec.get("base") or rec["fet"]):
+        return None
+    want = to_atto(rec["fet"])
+    for decimals in (4, 2):
+        unit = 10 ** (18 - decimals)
+        if round(paid / unit) == round(want / unit):
+            return paid, decimals
+    return None
+
+
+def settle(agent: str, rec: dict, tx_hash: str, reference: str) -> tuple:
+    """("ok" | "review" | "no", why). The whole check for one CommitPayment: the transfer on the ledger,
+    then the claim in the shared registry. A memo-less transfer that only differs from its quote by
+    rounding is credited when its amount can belong to this quote alone; if other open quotes could match
+    too, it is claimed for review (held, never silently refused, never usable twice)."""
+    if not tx_hash or not isinstance(tx_hash, str) or not re.fullmatch(r"[0-9A-Fa-f]{64}", tx_hash.strip()):
+        return "no", "missing or malformed transaction hash"
+    net = rec.get("net", "testnet")
+    tx = fetch_tx(tx_hash.strip().upper(), net)
+    ok, why = check_transfer(tx, rec["fet"], rec["to"], reference, float(rec.get("at") or 0), net, rec.get("exp"))
+    if not ok and why == EXACT_MISS:
+        near = near_miss(tx, rec)
+        if near:
+            refs = near_quotes(agent, reference, net, near[0], near[1])
+            if refs == [reference]:
+                ok, why = True, f"verified (amount rounded to {near[1]} decimals)"
+            elif refs is not None:
+                if claim(agent, reference, tx_hash, "review"):
+                    return "review", "the amount matches more than one open payment request, so it is held for a manual check"
+                return "no", "this transaction was already used"
+    if not ok:
+        return "no", why
+    if not claim(agent, reference, tx_hash):
+        return "no", "this transaction was already used"
+    return "ok", why
 
 
 def verify_for(rec: dict, tx_hash: str, reference: str) -> tuple:

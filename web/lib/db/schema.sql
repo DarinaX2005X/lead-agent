@@ -92,6 +92,16 @@ alter table pitches alter column place_id drop not null;                        
 create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);
 create index if not exists pitches_sender_url_idx on pitches (sender_id, site_url, created_at desc);
 
+-- Each draft's first screen as the Luxor Chrome rendered it, at each width (390, 768, 1440): the published
+-- draft is often not the last one rendered, so every draft keeps its own pictures.
+create table if not exists studio_shots (
+  slug text not null references pitches(slug) on delete cascade,
+  draft int not null,
+  width int not null,
+  bytes bytea not null,
+  primary key (slug, draft, width)
+);
+
 -- Every visitor's own answer on a proof page, one per browser: a later visitor can never overwrite the
 -- answer and contact the page already holds; the designer sees the others apart. Shown only to the designer.
 create table if not exists owner_answers (
