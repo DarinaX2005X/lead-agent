@@ -137,6 +137,12 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
     if (job.op === "plan") {
       const plan = job.plan ?? (await planSearch({ offer: job.offer, offerText: job.offerText, niche: job.niche, city: job.city }));
       const o = await runPlannedSearch({ senderId, sessionId, offer: job.offer, offerText: job.offerText, plan, count: job.count ?? 6, deadline });
+      if (o.leads.length < 3) {
+        const near = await fromClosest(senderId, sessionId, plan.kinds[0]?.label ?? job.niche, plan.cities[0] ?? job.city, job.offer, job.count ?? 6, started, o.leads.length);
+        if (near) return near;
+        if (!o.leads.length && (o.basicShare ?? 0) > 0.5)
+          return none("leads", `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(o.niche)} in ${md(o.city)}. They don't say which businesses have a website, and none of the sites I could find by name shows something worth a pitch. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign joesplumbing.com".`, started);
+      }
       return fromOutcome(o, false, started);
     }
     if (job.op === "more") {

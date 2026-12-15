@@ -68,5 +68,7 @@ export async function planSearch(a: { offer: Offer; offerText: string; niche: st
 // One request in plain words is enough for a single query; anything with lists, "any" or preferences
 // goes through the plan.
 export function needsPlan(niche: string, city: string): boolean {
-  return /[,;/&+]|\b(and|or|any|anything|prefer|preferably|ideally|especially|startups?)\b/i.test(`${niche} ${city}`);
+  // "Mesa, AZ" or "Austin, TX, USA" is one city with its state, not a list of cities
+  const one = city.replace(/(,\s*([A-Z]{2}|USA|US|United States)\.?)+\s*$/, "");
+  return /[,;/&+]|\b(and|or|any|anything|prefer|preferably|ideally|especially|startups?)\b/i.test(`${niche} ${one}`);
 }
