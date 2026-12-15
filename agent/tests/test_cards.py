@@ -81,6 +81,15 @@ class Cards(unittest.TestCase):
         self.assertTrue(d["ctas"] and all("selection" in c for c in d["ctas"]))
         self.assertEqual(d["ctas"][0]["selection"], {"action": "redesign", "url": "https://acme.example/"})
 
+    def test_private_handoff_links(self):
+        ready = cards.pitch_card(UPDATE.copy(update={"edit_link": "https://x.example/e/abc?k=t", "download_link": "https://x.example/api/editor/abc/export?k=t"}), done=True)
+        self.assertIn("Edit before you send", [b["label"] for b in buttons(ready["root"])])
+        self.assertNotIn("Edit before you send", [b["label"] for b in buttons(cards.pitch_card(UPDATE, done=True)["root"])])  # no link, no button
+        owner = cards.owner_answer_card({"name": "Acme", "contact": "joe@acme.example", "link": "https://x.example/p/abc", "edit": "https://x.example/e/abc?k=t", "download": "https://x.example/api/editor/abc/export?k=t"})
+        labels = {b["label"]: b["action"].get("redirect") for b in buttons(owner["root"])}
+        self.assertEqual(labels["Download site"], "https://x.example/api/editor/abc/export?k=t")
+        self.assertIn("Edit the site", labels)
+
 
 if __name__ == "__main__":
     unittest.main()

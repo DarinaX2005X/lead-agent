@@ -44,6 +44,7 @@ Frontage asks which businesses and where, with the form already filled with "Web
 - A proof page for any lead or any website: the site today next to a redesign built from its own words and photos, with a button for the owner to say "I want this".
 - A ready email that leads with the problem found on that business's own site.
 - Tracking: Frontage tells you in the chat as soon as an owner opens your proof page or taps "I want this", with the contact they left, and "how are my pitches?" shows every page with its opens and answers.
+- Your own editor: when the redesign is ready you get a private link to adjust it before you send the proof page, and when an owner says "I want this" you can download the finished site as files to hand it over.
 
 ## How it works
 

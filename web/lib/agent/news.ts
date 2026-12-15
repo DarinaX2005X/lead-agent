@@ -7,10 +7,11 @@ import "server-only";
 import { placeDetails } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
 import { pageUrl, senderUrl } from "@/lib/pitch/run";
-import { statusRows, takeUntold, type StatusRow } from "@/lib/pitch/store";
+import { getPitch, statusRows, takeUntold, type StatusRow } from "@/lib/pitch/store";
+import { handoffLinks } from "@/lib/agent/handoff";
 
 export type NewsEvent =
-  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string }
+  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string; edit: string | null; download: string | null }
   | { senderId: string; kind: "removed"; slug: string; name: string }
   | { senderId: string; kind: "opened"; slug: string; name: string; opens: number; seconds: number; lastOpen: string | null; link: string };
 
@@ -30,6 +31,9 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
           out.push({ senderId, kind: "removed", slug: r.slug, name });
           continue;
         }
+        // an owner who wants the site: the designer's editor and the site download for the hand-over
+        const full = r.response === "want" ? await getPitch(r.slug).catch(() => null) : null;
+        const h = full ? handoffLinks(full, senderId) : null;
         out.push({
           senderId,
           kind: "answer",
@@ -44,6 +48,8 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
           others: Number((r as { other_answers?: number }).other_answers ?? 0),
           link: senderUrl(r.slug),
           pageUrl: pageUrl(r.slug),
+          edit: h?.edit ?? null,
+          download: h?.download ?? null,
         });
       }
       for (const r of rows) {

@@ -125,6 +125,8 @@ class RedesignUpdate(Model):
     price_fet: Optional[str] = None
     steps: List[str] = []  # progress: what the redesign studio has just finished, in its own words
     draft_image: Optional[str] = None  # progress: the first rendered draft's screen, when there is one
+    edit_link: Optional[str] = None  # ready: the requester's private editor for the redesign, never for the business
+    download_link: Optional[str] = None  # ready: the site as files, for the hand-over
 
 
 # Protocols that carry these messages (handlers are attached in each agent).

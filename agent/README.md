@@ -79,6 +79,7 @@ Frontage uses ASI:One Interactive Cards where they make the job faster, and ever
 - **Site scores** (carousel): the leads' sites scored by the auditor in parallel, lowest first, each with its worst finding.
 - **Proof page card** (custom): today's capture, then today next to the redesign once it is ready, the first finding to lead with, and a button to open the page. While the studio works, its finished steps arrive as short messages, and the first rendered draft as a card when the studio exposes it.
 - **Owner answered** (custom): pushed the moment a business owner taps "I want this" on a proof page, with the contact and comment they left and the next step. A first open and a "Not interested" arrive as short messages. Frontage polls the proof pages' events every 30 seconds and sends each one once, without waiting for the designer to write.
+- **Editor and hand-over**: when the redesign is ready, the designer also gets a private "Edit before you send" link to adjust it in a visual editor (the public proof page is the one they send); when the owner says "I want this", the notification adds the edit link and "Download site" with the finished site as files. These links go only to the designer who made the pitch.
 - **Pitch pack** (review card) before any payment.
 
 A tap comes back as JSON (direct chat) or as prose (when ASI:One's planner routed the user). Selections carry an action and short ids such as `lead-3`, so both forms are read the same way.

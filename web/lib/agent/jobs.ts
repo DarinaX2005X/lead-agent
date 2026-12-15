@@ -22,6 +22,7 @@ import { claimStale, failStale, getPitch, getSigner, type PitchRow } from "@/lib
 import { pitchReply } from "@/lib/pitch/chat";
 import { studioProgress } from "@/lib/studio/store";
 import { hostOf } from "@/lib/pitch/readings";
+import { editNote, handoffLinks } from "@/lib/agent/handoff";
 import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, siteImage, type LeadOut } from "@/lib/agent/format";
 
 // ---------- scout ----------
@@ -279,6 +280,9 @@ export type StudioResult = {
   after: string | null; // the redesign's first screen, once the studio has published it
   readings: string[];
   email: { subject: string; body: string } | null;
+  // private to the designer who made the pitch, once the redesign exists: the editor and the site download
+  edit: string | null;
+  download: string | null;
   // the redesign studio's finished steps so far, in its own words ({ stage: "concept", label: "Chose one of 3 directions: …" })
   steps: { stage: string; label: string }[];
   draft: string | null; // the latest rendered draft's phone screen while the studio works
@@ -287,9 +291,12 @@ export type StudioResult = {
   elapsedMs: number;
 };
 
-function studioFields(p: PitchRow, name: string | null): Omit<StudioResult, "kind" | "text" | "reused" | "elapsedMs" | "steps" | "draft" | "details"> {
+function studioFields(p: PitchRow, name: string | null, requester: string): Omit<StudioResult, "kind" | "text" | "reused" | "elapsedMs" | "steps" | "draft" | "details"> {
   const base = baseUrl();
+  const h = handoffLinks(p, requester);
   return {
+    edit: h?.edit ?? null,
+    download: h?.download ?? null,
     slug: p.slug,
     link: senderUrl(p.slug),
     pageUrl: pageUrl(p.slug),
@@ -318,6 +325,8 @@ const studioNone = (kind: AgentReply["kind"], text: string, started: number): St
   after: null,
   readings: [],
   email: null,
+  edit: null,
+  download: null,
   steps: [],
   draft: null,
   details: null,
@@ -335,7 +344,7 @@ export async function studioStart(senderId: string, what: { url: string } | { ta
     return {
       kind: o.kind === "done" ? "pitch" : "pitch_pending",
       text: pitchReply(o, Boolean(me.name)),
-      ...studioFields(o.pitch, o.name),
+      ...studioFields(o.pitch, o.name, senderId),
       steps: [],
       draft: null,
       details: null,
@@ -366,14 +375,14 @@ export async function studioStatus(senderId: string, slug: string): Promise<Stud
   }
   const now = (await getPitch(slug).catch(() => null)) ?? p;
   const name = now.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() || hostOf(now.site_url) || "This business";
-  const f = studioFields(now, name);
+  const f = studioFields(now, name, senderId);
   const prog = await studioProgress(slug).catch(() => null);
   const steps = (prog?.view.steps ?? []).filter((x) => x.state === "done").map((x) => ({ stage: x.key.replace(/^\d+-/, ""), label: x.label }));
   const draft = prog?.draftUrl ? `${baseUrl()}${prog.draftUrl}` : null;
   const details = prog?.details ?? null;
   const text =
     now.couldbe_status === "ready"
-      ? `**The redesign for ${name} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).`
+      ? `**The redesign for ${name} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
       : now.status === "capturing"
         ? `I'm still opening ${f.host ?? "the site"} in the browser. The page fills in by itself: [open it](${f.link}).`
         : `The proof page is live and the redesign is still being built: [open it](${f.link}).`;

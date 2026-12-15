@@ -178,6 +178,9 @@ def pitch_card(u, done: bool) -> dict:
         children.append({"type": "badge", "label": "Redesign in progress", "variant": "info"})
     if u.link:
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": u.link}})
+    if done and getattr(u, "edit_link", None):
+        children.append({"type": "button", "label": "Edit before you send", "action": {"redirect": u.edit_link}})
+        children.append({"type": "text", "value": "The editor link is private to you: don't forward it. Send the owner the proof page link.", "style": "muted"})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
     children.append({"type": "text", "value": "Captured and rebuilt by Frontage Studio" + (", checked by Frontage Site Auditor" if u.readings else ""), "style": "muted"})
     return {"root": {"type": "section", "title": "Proof page" + (" with the redesign" if done else ""), "children": children}}
@@ -219,5 +222,11 @@ def owner_answer_card(e: dict) -> dict:
     children.append({"type": "text", "value": "Next step: reply today with your price and two times you can talk.", "style": "muted"})
     if e.get("link"):
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": e["link"]}})
+    if e.get("edit"):
+        children.append({"type": "button", "label": "Edit the site", "action": {"redirect": e["edit"]}})
+    if e.get("download"):
+        children.append({"type": "button", "label": "Download site", "action": {"redirect": e["download"]}})
+    if e.get("edit") or e.get("download"):
+        children.append({"type": "text", "value": "The edit and download links are private to you.", "style": "muted"})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
     return {"root": {"type": "section", "title": "Owner answered", "children": children}}

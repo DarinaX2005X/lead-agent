@@ -84,4 +84,6 @@ def update_from(job_id: str, r: dict, stage: str, price_fet: str = "") -> Redesi
         email_body=email.get("body"),
         reused=bool(r.get("reused")),
         price_fet=price_fet or None,
+        edit_link=r.get("edit"),
+        download_link=r.get("download"),
     )
