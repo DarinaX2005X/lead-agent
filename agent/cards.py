@@ -130,6 +130,7 @@ def buy_pack(price_usd: str, q: Optional[dict], pitches: int, stripe_ok: bool) -
     rows = [
         {"label": "Proof pages", "value": f"{pitches} more, each with a phone capture, a redesign and the email"},
         {"label": "Price", "value": " or ".join(pay)[:140]},
+        {"label": "Expiry", "value": "None: proof pages you buy never expire"},
         {"label": "Still free", "value": "Lead search, site scores and pitch tracking"},
     ]
     return {
@@ -163,7 +164,7 @@ def audit_detail(a, can_redesign: bool = True, intake: bool = True) -> dict:
     return card
 
 
-def pitch_card(u, done: bool) -> dict:
+def pitch_card(u, done: bool, pack_offer: Optional[str] = None) -> dict:
     """The proof page as it is now: today's capture (and the redesign once ready) with the link."""
     children = [{"type": "heading", "value": (u.name or u.host or "Proof page")[:80], "level": 2}]
     if u.before_image and u.after_image:
@@ -195,6 +196,12 @@ def pitch_card(u, done: bool) -> dict:
     if done and getattr(u, "edit_link", None):
         children.append({"type": "button", "label": "Edit before you send", "action": {"redirect": u.edit_link}})
         children.append({"type": "text", "value": "The editor link is private to you: don't forward it. Send the owner the proof page link.", "style": "muted"})
+    if done and getattr(u, "slug", None):
+        children.append({"type": "button", "label": "I sent it", "action": {"selection": {"action": "sent", "slug": u.slug}}})
+        children.append({"type": "button", "label": "All messages for this lead", "action": {"selection": {"action": "kit", "slug": u.slug, "all": True}}})
+    if done and pack_offer:
+        children.append({"type": "text", "value": pack_offer[:200], "style": "muted"})
+        children.append({"type": "button", "label": "Get the pitch pack", "action": {"selection": {"action": "buy_pack"}}})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
     children.append({"type": "text", "value": "Captured and rebuilt by Frontage Studio" + (", checked by Frontage Site Auditor" if u.readings else ""), "style": "muted"})
     return {"root": {"type": "section", "title": "Proof page" + (" with the redesign" if done else ""), "children": children}}
@@ -244,3 +251,29 @@ def owner_answer_card(e: dict) -> dict:
         children.append({"type": "text", "value": "The edit and download links are private to you.", "style": "muted"})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
     return {"root": {"type": "section", "title": "Owner answered", "children": children}}
+
+
+def profile_form(link: Optional[str] = None, name: Optional[str] = None) -> dict:
+    """Asked once, when the first proof page is made: who the owner sees as the sender, and the offer."""
+
+    def field(key, label, placeholder, default=None):
+        f = {"type": "input", "name": key, "kind": "text", "label": label, "placeholder": placeholder}
+        if default:
+            f["default"] = default
+        return f
+
+    children = []
+    if link:
+        children.append({"type": "button", "label": "Open the proof page", "action": {"redirect": link}})
+    children += [
+        {"type": "text", "value": "The owner sees this on every proof page. Fill in what you like; all of it is optional and you can change it later in a sentence.", "style": "muted"},
+        field("name", "Your name", "Dana Reyes", name),
+        field("portfolio", "Portfolio link", "https://dana.studio"),
+        field("price", "Sites start at (USD)", "1500"),
+        field("timeline", "Usual timeline", "2 to 3 weeks"),
+        field("payment", "Your payment link for deposits", "https://buy.stripe.com/..."),
+        field("logo", "Logo link (optional)", "https://dana.studio/logo.png"),
+        {"type": "button", "label": "Save", "primary": True, "action": {"selection": {"action": "save_profile"}}},
+        {"type": "button", "label": "Skip for now", "action": {"selection": {"action": "skip_profile"}, "bypass_required_validation": True}},
+    ]
+    return {"root": {"type": "section", "title": "Your details on the proof page", "children": children}}

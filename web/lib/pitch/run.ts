@@ -25,6 +25,7 @@ import {
   readingsFromLead,
   type Reading,
 } from "@/lib/pitch/readings";
+import { byStory, giftLine } from "@/lib/leads/story";
 import { completePitch, getPitch, getSigner, insertPitch, recentPitchFor, recentPitchForUrl, setStep, type PitchRow } from "@/lib/pitch/store";
 
 export function baseUrl(): string {
@@ -90,7 +91,7 @@ export async function startPitch(senderId: string, t: PitchTarget, deadline: num
     // No website: nothing to open. The page shows what a customer finds instead.
     await insertPitch({ slug, senderId, searchId: t.searchId, leadN: t.leadN, placeId: t.placeId, siteUrl: "", offer: t.offer, kind: "no_site", lead });
     const placeSignals = [t.reason, ...t.others].filter((s): s is Signal => Boolean(s) && s!.id !== "no_website");
-    const readings: Reading[] = [noWebsiteReading(t.niche), ...readingsFromLead(placeSignals, t.offer)].slice(0, 3);
+    const readings: Reading[] = byStory([noWebsiteReading(t.niche), ...readingsFromLead(placeSignals, t.offer)].slice(0, 3), (r) => r.weight);
     await completePitch(slug, {
       status: "ready",
       capture: null,
@@ -215,11 +216,14 @@ export async function runCapture(slug: string, deadline: number | null): Promise
   }
 
   const name = place?.name ?? siteTitle?.split(/\s[|\-–—:]\s/)[0]?.trim() ?? host;
+  // one story (lib/leads/story.ts): the page leads with what customers lose, and the opener says the same
+  readings = byStory(readings, (r) => r.weight);
+  void openerHolds;
   const email = writeEmail({
     businessName: name,
     host,
     link: pageUrl(slug),
-    opener: openerHolds ? (p.lead?.opener ?? null) : null,
+    opener: readings[0] ? giftLine({ name, reasonId: readings[0].id }) : (p.lead?.opener ?? null),
     readings,
     kind,
     offer: p.offer,

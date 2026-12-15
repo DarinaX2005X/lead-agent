@@ -28,7 +28,9 @@ import { studioProgress } from "@/lib/studio/store";
 import { hostOf } from "@/lib/pitch/readings";
 import { editNote, handoffLinks } from "@/lib/agent/handoff";
 import { channelsForPitch, rememberContacts } from "@/lib/agent/pitch-contacts";
-import { describe, outreachFor } from "@/lib/leads/contacts";
+import { describe } from "@/lib/leads/contacts";
+import { emailFor, esc, kitFor, kitInput, kitText } from "@/lib/agent/kit";
+import { pitchName } from "@/lib/agent/names";
 import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, siteImage, type LeadOut } from "@/lib/agent/format";
 
 // ---------- scout ----------
@@ -293,6 +295,7 @@ export type StudioResult = {
   contact: string | null;
   contactChannels: { kind: string; value: string; url: string | null }[]; // the same, as data (agents render it themselves)
   outreach: { channel: string; text: string } | null;
+  kit?: string | null; // ready: the send kit as Markdown (lib/agent/kit.ts), already escaped
   // the redesign studio's finished steps so far, in its own words ({ stage: "concept", label: "Chose one of 3 directions: …" })
   steps: { stage: string; label: string }[];
   draft: string | null; // the latest rendered draft's phone screen while the studio works
@@ -359,10 +362,14 @@ export async function studioStart(senderId: string, what: { url: string } | { ta
     if (o.kind === "bad_site") return studioNone("error", `The website on ${o.name}'s Google listing is not a public web address, so I won't open it. Pick another lead.`, started);
     // the business's published contacts go with the page (from the lead, or read from the site)
     if (!o.reused) after(() => rememberContacts(o.pitch).catch((e) => console.error("contacts failed", (e as Error).message)));
+    // the name the business goes by, and the first email from the lead's one story (lib/agent/kit.ts)
+    const input = await kitInput(o.pitch).catch(() => null);
+    const name = input?.name ?? o.name;
+    const mail = input ? emailFor(input, null) : null;
     return {
       kind: o.kind === "done" ? "pitch" : "pitch_pending",
-      text: pitchReply(o, Boolean(me.name)),
-      ...studioFields(o.pitch, o.name, senderId),
+      text: pitchReply({ ...o, name: esc(name) }, Boolean(me.name), mail ? { subject: mail.subject, body: mail.text } : null),
+      ...studioFields(o.pitch, name, senderId),
       steps: [],
       draft: null,
       details: null,
@@ -392,28 +399,28 @@ export async function studioStatus(senderId: string, slug: string): Promise<Stud
     after(() => runDesign(slug).catch((e) => console.error("design resume failed", slug, (e as Error).message)));
   }
   const now = (await getPitch(slug).catch(() => null)) ?? p;
-  const name = now.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() || hostOf(now.site_url) || "This business";
+  const name = await pitchName(now);
   const f = studioFields(now, name, senderId);
   const prog = await studioProgress(slug).catch(() => null);
   const steps = (prog?.view.steps ?? []).filter((x) => x.state === "done").map((x) => ({ stage: x.key.replace(/^\d+-/, ""), label: x.label }));
   const draft = prog?.draftUrl ? `${baseUrl()}${prog.draftUrl}` : null;
   const details = prog?.details ?? null;
-  // ready: where to send it, best channel first, and a first message for that channel (the designer sends it)
+  // ready: the send kit, a message for every channel the business published, best first (the designer sends it)
+  let kit: string | null = null;
   if (now.couldbe_status === "ready" && f.pageUrl) {
-    const [channels, me] = await Promise.all([channelsForPitch(now).catch(() => []), getSigner(senderId).catch(() => ({ name: null, contact: null }))]);
+    const k = await kitFor(now).catch(() => null);
+    const channels = await channelsForPitch(now).catch(() => []);
     if (channels.length) {
       f.contact = describe(channels);
       f.contactChannels = channels;
-      const finding = (now.readings ?? []).map((r) => r.fact).find(Boolean) ?? null;
-      f.outreach = outreachFor(channels[0], { name, pageUrl: f.pageUrl, finding, signer: [me.name, me.contact].filter(Boolean).join(", ") || null, email: now.email });
     }
+    if (k) kit = kitText(k);
   }
-  const sendIt = f.contact ? `\n\n**Where to send it:** ${f.contact}${f.outreach ? `\n\n**A first message for ${f.outreach.channel}** (you send it yourself, Frontage never contacts the business):\n\n${f.outreach.text.split("\n").map((l) => `> ${l}`).join("\n")}` : ""}` : "";
   const text =
     now.couldbe_status === "ready"
-      ? `**The redesign for ${name} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${sendIt}${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
+      ? `**The redesign for ${esc(name)} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${kit ? `\n\n${kit}` : ""}${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
       : now.status === "capturing"
         ? `I'm still opening ${f.host ?? "the site"} in the browser. The page fills in by itself: [open it](${f.link}).`
         : `The proof page is live and the redesign is still being built: [open it](${f.link}).`;
-  return { kind: "status", text, ...f, steps, draft, details, reused: false, elapsedMs: Date.now() - started };
+  return { kind: "status", text, ...f, kit, steps, draft, details, reused: false, elapsedMs: Date.now() - started };
 }

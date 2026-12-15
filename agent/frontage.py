@@ -25,7 +25,7 @@ import os
 import re
 import time
 from typing import Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from uagents import Agent, Context, Model, Protocol
 from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, chat_protocol_spec
@@ -67,6 +67,7 @@ from common import (
     new_turn,
     turn_card,
     channels_line,
+    drop_last_step,
 )
 from models import (
     AuditRequest,
@@ -175,13 +176,18 @@ def with_news(job: dict, text: str) -> str:
 
 # Card actions with names nobody types in a sentence, so a retold tap is recognised and plain words
 # ("audit joes.com", "cancel that") still go to the planner.
-TAP_ACTIONS = ("confirm_pitch", "pick_lead", "buy_pack", "no_pack")
+TAP_ACTIONS = ("confirm_pitch", "pick_lead", "buy_pack", "no_pack", "save_profile", "skip_profile")
+SLUG_ACTIONS = ("kit", "sent", "won")
 
 
 def prose_selection(text: str) -> Optional[dict]:
     """A card tap retold by the ASI:One planner in prose still names the action and the ids."""
     t = text.lower()
     action = next((a for a in TAP_ACTIONS if a in t), None)
+    slug = re.search(r'"slug"\s*:\s*"([A-Za-z0-9_-]{10,40})"', text)
+    act = re.search(r'"action"\s*:\s*"(kit|sent|won)"', text)
+    if slug and act:
+        return {"action": act.group(1), "slug": slug.group(1), "all": '"all": true' in t}
     lead = re.search(r"\blead-(\d+)\b", t)
     if not action and not lead:
         return None
@@ -202,6 +208,20 @@ async def say(ctx: Context, sender: str, text: str, card: Optional[tuple] = None
         await chat_send(ctx, sender, text_message(text))
 
 
+def price_line() -> str:
+    return f"Lead search, site scores and pitch tracking are free, and so are your first {free_pitches()} proof pages. After that, {pack_pitches()} more proof pages are ${pack_usd()} in FET, and they never expire."
+
+
+def with_price(ctx: Context, sender: str, text: str) -> str:
+    """The price, said once, in the first reply a designer gets (and never again unless they ask)."""
+    a = account(ctx, sender)
+    if a.get("priced") or "$" + pack_usd() in text:
+        return text
+    a["priced"] = True
+    save_account(ctx, sender, a)
+    return f"{text}\n\n{price_line()}" if text else price_line()
+
+
 async def plan(ctx: Context, sender: str, text: str, selection: Optional[dict] = None) -> None:
     body = {"senderId": sender_id(sender), "text": text[:2000] or "search", "sessionId": (session_of(ctx) or "")[:100] or None}
     if selection:
@@ -214,10 +234,13 @@ async def plan(ctx: Context, sender: str, text: str, selection: Optional[dict] =
         return
     if r.get("kind") != "dispatch":
         card = r.get("card") or {}
+        text = with_price(ctx, sender, r.get("text") or "")
         if card.get("kind") == "intake":
-            await say(ctx, sender, r.get("text") or "", ("custom", cards.intake_form(card.get("offer"), card.get("niche"), card.get("city"))))
+            await say(ctx, sender, text, ("custom", cards.intake_form(card.get("offer"), card.get("niche"), card.get("city"))))
+        elif card.get("kind") == "custom" and isinstance(card.get("payload"), dict):
+            await say(ctx, sender, text, ("custom", card["payload"]))
         else:
-            await say(ctx, sender, r.get("text") or "Sorry, I have no answer for that.")
+            await say(ctx, sender, text or "Sorry, I have no answer for that.")
         return
     await dispatch(ctx, sender, r["dispatch"], r.get("news"))
 
@@ -242,7 +265,7 @@ async def dispatch(ctx: Context, sender: str, d: dict, news: Optional[str] = Non
             plan_json=json.dumps(plan) if plan else None,
             on_behalf_of=user,
         )
-        await say(ctx, sender, f"Handing this to {agent_links('scout')}. {d.get('say') or 'It is searching now.'}")
+        await say(ctx, sender, with_price(ctx, sender, f"Handing this to {agent_links('scout')}. {d.get('say') or 'It is searching now.'}"))
         # a planned search takes up to about a minute: no second ask, just the direct run if it never answers
         await hire(ctx, sender, session, "scout", req, {**extra, "wait": 80, "tries": 2} if plan else extra)
     elif to == "auditor":
@@ -340,6 +363,8 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
         lines.append(f"Pay by card in the payment card above, or on this Stripe page: {hosted_url} (test mode: card 4242 4242 4242 4242, any future date, any CVC), then say **paid**.")
     if q:
         lines.append(f"Or pay {payments.quote_label(q)} from the payment card, or to `{to}` with `{reference}` as the memo.")
+        if q.get("rate"):
+            lines.append("If you buy FET on an exchange, withdraw it on the Fetch.ai network to your fetch1 wallet (Kraken offers that); FET sent as an Ethereum token never arrives on a fetch1 address.")
     await say(ctx, sender, " ".join(lines))
 
 
@@ -373,6 +398,55 @@ async def pack_paid(ctx: Context, sender: str, how: str) -> None:
     await say(ctx, sender, f"Payment confirmed ({how}). {pack_pitches()} proof pages are on your account.")
     if pending:
         await start_pitch(ctx, sender, pending)
+
+
+# ---------- the auditor rechecks a lead right before its proof page ----------
+
+async def recheck_then_pitch(ctx: Context, sender: str, lead: dict) -> None:
+    """The finding the list gave is checked again by the Site Auditor, so the page, the message and the
+    list tell the same story; the page is started when the recheck comes back."""
+    req = AuditRequest(job_id=jobbook.new_id("audit"), url=lead["website"], on_behalf_of=sender_id(sender), recheck_lead=int(lead["n"]))
+    await say(ctx, sender, f"Before the page is made, {agent_links('auditor')} is checking {inert(lead['name'])}'s site again, so the page leads with what is true today.")
+    await hire(ctx, sender, session_of(ctx), "auditor", req, {"recheck": int(lead["n"]), "lead_name": lead.get("name")})
+
+
+class in_session:
+    """Act inside the designer's chat (its session) while handling another agent's message."""
+
+    def __init__(self, ctx: Context, session: Optional[str]):
+        self.ctx, self.session, self.before = ctx, session, None
+
+    def __enter__(self):
+        if self.session and hasattr(self.ctx, "_session"):
+            self.before = self.ctx._session
+            self.ctx._session = UUID(self.session)
+        return self.ctx
+
+    def __exit__(self, *exc):
+        if self.session and hasattr(self.ctx, "_session"):
+            self.ctx._session = self.before
+        return False
+
+
+async def after_recheck(ctx: Context, job: dict, r: AuditResult) -> None:
+    n = job.get("recheck")
+    with in_session(ctx, job.get("session")):
+        if r.recheck_status == "fixed":
+            await say(ctx, job["user"], (r.recheck_text or "That site looks fixed now, so I didn't make a page and nothing was charged.") + " Pick another lead from the list, or say **more** for the next ones.")
+            return
+        if r.recheck_text:
+            await say(ctx, job["user"], r.recheck_text)
+        await plan(ctx, job["user"], f"pitch {n}")
+
+
+async def designer_op(ctx: Context, sender: str, body: dict) -> None:
+    """The designer's own work in the web API: profile, send kit, "I sent it", "won"."""
+    try:
+        r = await brain_async("/api/agent/designer", {"senderId": sender_id(sender), **body}, timeout=14, retries=1)
+    except BrainError:
+        await say(ctx, sender, "I couldn't reach my service just now. Please try that again in a moment.")
+        return
+    await say(ctx, sender, r.get("text") or "I couldn't find that page among yours. Say **how are my pitches?** to see them.")
 
 
 async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> bool:
@@ -411,7 +485,11 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
     if action == "confirm_pitch":
         ref = str(sel.get("ref") or sel.get("lead") or "")
         m = re.match(r"lead-(\d+)$", ref)
-        await plan(ctx, sender, f"pitch {m.group(1)}" if m else f"redesign {ref or sel.get('url', '')}")
+        lead = (a.get("leads") or {}).get(m.group(1)) if m else None
+        if lead and lead.get("website"):
+            await recheck_then_pitch(ctx, sender, lead)
+        else:
+            await plan(ctx, sender, f"pitch {m.group(1)}" if m else f"redesign {ref or sel.get('url', '')}")
         return True
     if action == "redesign":
         url = sel.get("url") or sel.get("ref")
@@ -421,6 +499,20 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
         return False
     if action == "buy_pack":
         await request_pack_payment(ctx, sender)
+        return True
+    if action == "save_profile":
+        fields = {k: str(sel.get(k))[:300] for k in ("name", "portfolio", "price", "timeline", "payment", "logo") if sel.get(k) not in (None, "")}
+        await designer_op(ctx, sender, {"op": "profile_save", "fields": fields})
+        return True
+    if action == "skip_profile":
+        await say(ctx, sender, "No problem. Your pages go out without a name for now. Whenever you like, tell me in a sentence, like \"my name is Dana Reyes\" or \"set my price to $1,500\".")
+        return True
+    if action in ("kit", "sent", "won"):
+        slug = str(sel.get("slug") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,40}", slug):
+            await plan(ctx, sender, "how are my pitches?")
+            return True
+        await designer_op(ctx, sender, {"op": action, "slug": slug, "all": bool(sel.get("all"))})
         return True
     if action == "no_pack":
         a.pop("pending", None)
@@ -486,10 +578,12 @@ async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
         # the swarm: the auditor scores the leads' own sites at the same time, while the designer reads the list
         sites = [l for l in r.leads if l.website and l.host and not DIRECTORY_HOSTS.search(l.host)][:AUDIT_BATCH]
         text = with_news(job, r.text)
+        if sites:
+            # one list: the auditor's scores are filled in next to each lead when they arrive
+            text += f"\n\n{agent_links('auditor')} is scoring the {len(sites)} website{'s' if len(sites) != 1 else ''} on this list now; each score appears next to its lead in a few seconds."
         await to_user(ctx, job, card_message(text, "carousel", cards.leads_carousel(r, free)))
         if sites:
-            await to_user(ctx, job, text_message(f"{agent_links('auditor')} is now checking the {len(sites)} website{'s' if len(sites) != 1 else ''} on this list at the same time, the way a visitor's browser loads them. The scores follow in a few seconds."))
-            await audit_batch(ctx, job, sites)
+            await audit_batch(ctx, job, sites, with_news(job, r.text))
     elif r.kind == "clarify":
         await to_user(ctx, job, card_message(with_news(job, r.text), "custom", cards.intake_form()))
     else:
@@ -500,7 +594,7 @@ AUDIT_BATCH = 3
 DIRECTORY_HOSTS = re.compile(r"(^|\.)(homeadvisor|angi|angieslist|yelp|facebook|fb|instagram|thumbtack|nextdoor|bbb|houzz|porch|yellowpages|linktr)\.", re.I)
 
 
-async def audit_batch(ctx: Context, job: dict, leads: list) -> None:
+async def audit_batch(ctx: Context, job: dict, leads: list, text: str = "") -> None:
     """Hire the auditor for several leads at once; one combined message when all scores are in."""
     batch_id = jobbook.new_id("batch")
     ids = []
@@ -508,44 +602,45 @@ async def audit_batch(ctx: Context, job: dict, leads: list) -> None:
         req = AuditRequest(job_id=jobbook.new_id("audit"), url=lead.website, on_behalf_of=sender_id(job["user"]))
         await hire(ctx, job["user"], job.get("session"), "auditor", req, {"batch": batch_id, "quiet": True, "lead": lead.n})
         ids.append(req.job_id)
-    save(ctx, f"batch:{batch_id}", {"user": job["user"], "session": job.get("session"), "jobs": ids, "results": {}, "at": time.time(), "sent": False})
+    save(ctx, f"batch:{batch_id}", {"user": job["user"], "session": job.get("session"), "jobs": ids, "results": {}, "at": time.time(), "sent": False, "text": text[:12000]})
     list_add(ctx, "batches_active", batch_id, 20)
 
 
+def with_scores(text: str, scores: dict) -> str:
+    """The leads list with each site's score added to its lead's first line ("· site score 42/100")."""
+    out = []
+    for line in text.split("\n"):
+        m = re.match(r"^\*\*(\d+)\. ", line)
+        sc = scores.get(m.group(1)) if m else None
+        out.append(f"{line} · site score {sc}" if sc else line)
+    return "\n".join(out)
+
+
 async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
+    """The leads list again, now with the auditor's score next to each lead: one list, ranked by the
+    reason a business is a lead; the score is a second opinion, never a second ranking."""
     if batch.get("sent") or not batch.get("results"):
         return
     batch["sent"] = True
     save(ctx, f"batch:{batch_id}", batch)
-    a = account(ctx, batch["user"])
-    leads = a.get("leads") or {}
-    rows = sorted(batch["results"].values(), key=lambda x: (x.get("score") is None, x.get("score") or 0))
-    lines, items = [], []
-    for x in rows:
-        lead = leads.get(str(x["lead"])) or {}
-        name = lead.get("name") or x.get("host") or "This business"
-        score = f"{x['score']}/100 ({x['grade']})" if x.get("score") is not None else "could not be checked"
-        lines.append(f"- **#{x['lead']} {inert(name)}**: {score}." + (f" {x['finding']}." if x.get("finding") else ""))
-        items.append({
-            "id": f"lead-{x['lead']}",
-            **({"image": lead["image"]} if lead.get("image") else {}),
-            "title": f"{x['lead']}. {name}"[:80],
-            "subtitle": (x.get("host") or "")[:90],
-            "badges": [{"label": score if x.get("score") is not None else "not checked", "variant": "danger" if (x.get("score") or 100) < 55 else "warning" if (x.get("score") or 100) < 85 else "success"}],
-            "secondary_text": (x.get("finding") or "Nothing clearly broken on the homepage")[:140],
-            "primary_cta": {"label": "Make proof page", "selection": {"action": "pick_lead", "lead": f"lead-{x['lead']}"}},
-        })
-    text = f"**Site scores** from {agent_links('auditor')}, checked at the same time (lowest first):\n" + "\n".join(lines)
-    card = {"title": "Site scores", "subtitle": "Checked by Frontage Site Auditor, the way a visitor's browser loads each site", "items": items}
-    # the leads carousel is still this turn's card (ASI:One replaces the bubble): the scores go onto it
+    scores = {}
+    for x in batch["results"].values():
+        scores[str(x["lead"])] = f"{x['score']}/100" if x.get("score") is not None else "not checked"
+    base = batch.get("text") or ""
+    text = with_scores(base, scores) if base else "\n".join(f"- #{k}: site score {v}" for k, v in scores.items())
+    text += f"\n\nSite scores from {agent_links('auditor')}, checked the way a visitor's browser loads each site."
     cur = turn_card(ctx, batch["user"], batch.get("session"))
-    if cur and cur["kind"] == "carousel" and (cur["payload"].get("items") or []) and all(str(i.get("id", "")).startswith("lead-") for i in cur["payload"]["items"]) and cur["payload"].get("title") != "Site scores":
-        scored = {i["id"]: i["badges"][0] for i in items}
-        for it in cur["payload"]["items"]:
-            if it["id"] in scored:
-                it["badges"] = [scored[it["id"]]] + [b for b in it.get("badges") or [] if b.get("label") != scored[it["id"]]["label"]][:1]
+    card = None
+    if cur and cur["kind"] == "carousel" and (cur["payload"].get("items") or []) and all(str(i.get("id", "")).startswith("lead-") for i in cur["payload"]["items"]):
         card = cur["payload"]
-    await send_in_session(ctx, batch["user"], card_message(text, "carousel", card), batch.get("session"))
+        for it in card["items"]:
+            sc = scores.get(str(it["id"]).split("-", 1)[1])
+            if sc and "site score" not in (it.get("subtitle") or ""):
+                it["subtitle"] = f"{it.get('subtitle') or ''} · site score {sc}"[:90]
+    # this message replaces the list in the bubble: the list's own line leaves the turn's log
+    drop_last_step(ctx, batch["user"], batch.get("session"))
+    message = card_message(text, "carousel", card) if card else text_message(text)
+    await send_in_session(ctx, batch["user"], message, batch.get("session"))
 
 
 @audit_jobs.on_message(AuditResult)
@@ -554,6 +649,9 @@ async def on_audit(ctx: Context, sender: str, r: AuditResult):
         return
     job = jobbook.accept(ctx.storage, r.job_id, sender)
     if not job:
+        return
+    if job.get("recheck"):
+        await after_recheck(ctx, job, r)
         return
     if job.get("batch"):
         batch = load(ctx, f"batch:{job['batch']}")
@@ -590,6 +688,27 @@ def refund(ctx: Context, job_id: str, user: str) -> None:
         save_account(ctx, user, a)
 
 
+async def profile_ask(job: dict) -> Optional[dict]:
+    """The designer's profile, when this is the moment to ask for it (once, at their first proof page)."""
+    try:
+        r = await brain_async("/api/agent/designer", {"senderId": job["sid"], "op": "profile_ask"}, timeout=6, retries=0)
+    except BrainError:
+        return None
+    return (r.get("profile") or {}) if r.get("ask") else None
+
+
+def pack_moment(ctx: Context, user: str) -> Optional[str]:
+    """Right after a strong proof page, when the free pages are nearly gone: the pack, once per page."""
+    a = account(ctx, user)
+    if a.get("owner"):
+        return None
+    free, paid = pitches_left(a)
+    if paid > 0 or free > 1:
+        return None
+    left = "This was your last free proof page." if free == 0 else "You have 1 free proof page left."
+    return f"{left} A pitch pack adds {pack_pitches()} more for ${pack_usd()} in FET, and they never expire."
+
+
 async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpdate) -> None:
     """For an update already accepted by jobbook.accept for its stage."""
     ctx.logger.info(f"studio update {job_id} stage={u.stage} slug={u.slug}")
@@ -601,7 +720,12 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
         if u.reused or not u.slug:  # the same page as before, or nothing made: the page is not charged
             refund(ctx, job_id, job["user"])
         if u.slug:
-            await to_user(ctx, job, card_message(with_news(job, u.text), "custom", cards.pitch_card(u, done=False)))
+            ask = await profile_ask(job)
+            if ask is not None:
+                text = with_news(job, u.text) + "\n\nWhile the redesign is built: who should the owner see as the sender? Your name, portfolio and starting price make the page an offer from a real person, not an anonymous link. Fill in the card, or just tell me (\"my name is Dana Reyes, sites from $1,500\")."
+                await to_user(ctx, job, card_message(text, "custom", cards.profile_form(u.link, ask.get("name"))))
+            else:
+                await to_user(ctx, job, card_message(with_news(job, u.text), "custom", cards.pitch_card(u, done=False)))
         else:
             await to_user(ctx, job, text_message(with_news(job, u.text)))
     elif u.stage == "progress":
@@ -617,15 +741,18 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
             text = f"{with_news(job, u.text)}\n\nThe redesign is already on the page, next to the site as it is today."
         else:
             text = f"**The redesign for {inert(u.name or u.host) or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
-        reach = channels_line(u.contact_channels)
-        if reach and "Where to send it" not in text:
-            text += f"\n\n**Where to send it:** {reach}"
-            if u.outreach_text:
-                quoted = "\n".join(f"> {inert(line, links=True)}" for line in u.outreach_text.split("\n"))
-                text += f"\n\n**A first message for {u.outreach_channel}** (you send it yourself, Frontage never contacts the business):\n\n{quoted}"
+        if u.kit_text and u.kit_text[:40] not in text:
+            text += f"\n\n{u.kit_text}"
+        else:
+            reach = channels_line(u.contact_channels)
+            if reach and "Where to send it" not in text and "Contact form" not in text:
+                text += f"\n\n**Where to send it:** {reach}"
         if u.edit_link and u.page_url and u.edit_link not in text:
             text += f"\n\nBefore you send it, you can adjust the redesign in your private editor: [Edit before you send]({u.edit_link}). That link is only for you, so don't forward it to the business. The link to send the owner is the proof page: {u.page_url}"
-        await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True)))
+        offer = pack_moment(ctx, job["user"])
+        if offer:
+            text += f"\n\n{offer}"
+        await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True, pack_offer=offer)))
     elif u.stage == "failed":
         if not job.get("slug") and not u.slug:
             refund(ctx, job_id, job["user"])
@@ -750,8 +877,14 @@ async def run_directly(ctx: Context, job_id: str, job: dict) -> None:
             r = await brain_async("/api/agent/scout", body, timeout=58 if req.get("op") == "plan" else 17, retries=0)
             await deliver_leads(ctx, job, result_from(job_id, r))
         elif job["to"] == "auditor":
-            r = await brain_async("/api/agent/audit", {"url": req.get("url")}, timeout=15, retries=0)
-            await deliver_audit(ctx, job, audit_from(job_id, r))
+            body = {"url": req.get("url")}
+            if job.get("recheck"):
+                body.update(senderId=job["sid"], recheckLead=job["recheck"])
+            r = await brain_async("/api/agent/audit", body, timeout=15, retries=0)
+            if job.get("recheck"):
+                await after_recheck(ctx, job, audit_from(job_id, r))
+            else:
+                await deliver_audit(ctx, job, audit_from(job_id, r))
         elif job["to"] == "studio":
             body = {"senderId": job["sid"], "waitMs": 8000}
             if req.get("url"):
@@ -864,7 +997,7 @@ async def proof_page_news(ctx: Context):
     by_sid = {}
     for addr in load(ctx, "designers", []):
         a = account(ctx, addr)
-        if time.time() - float(a.get("pitch_at") or 0) < 7 * 24 * 3600:
+        if time.time() - float(a.get("pitch_at") or 0) < 10 * 24 * 3600:  # day-7 follow-ups included
             by_sid[sender_id(addr)] = addr
     if not by_sid:
         return
@@ -890,6 +1023,22 @@ async def proof_page_news(ctx: Context):
             await send_in_session(ctx, addr, text_message(f"{name} tapped \"Not interested\" on your proof page." + (f" They wrote: \"{inert(e['comment'])}\"" if e.get("comment") else "") + " Say **more** for the next businesses on your list."), session)
         elif e["kind"] == "removed":
             await send_in_session(ctx, addr, text_message(f"The owner of {name} asked to take their proof page down, so it is removed."), session)
+        elif e["kind"] == "hot" and not load(ctx, f"hot:{e['slug']}:{e.get('day')}"):
+            save(ctx, f"hot:{e['slug']}:{e.get('day')}", time.time())
+            text = f"**{name} opened your proof page {int(e.get('opensToday') or 2)} times today.** This is a good moment to reach out" + (f": call {inert(e['phone'], links=True)}." if e.get("phone") else ".") + f" [See the page]({e['link']})."
+            if e.get("script"):
+                text += "\n\n**30-second call script**\n\n" + "\n".join(f"> {inert(line, links=True)}" for line in str(e["script"]).split("\n"))
+            await send_in_session(ctx, addr, text_message(text), session)
+        elif e["kind"] == "followup" and not load(ctx, f"fu:{e['slug']}:{e.get('day')}"):
+            save(ctx, f"fu:{e['slug']}:{e.get('day')}", time.time())
+            day = int(e.get("day") or 3)
+            lead = f"It's day {day} since your proof page for {name} went out and they haven't answered." + (" Here is a follow-up with a new angle, not a plain bump:" if day == 3 else " Here is a short last note; after this, let it rest:")
+            text = lead + (f"\n\n{e['draft']}" if e.get("draft") else "") + f"\n\n[The page]({e['link']}). You send it yourself; tap **I sent it** in your pipeline when you do."
+            await send_in_session(ctx, addr, text_message(text), session)
+        elif e["kind"] == "remind" and not load(ctx, f"remind:{e['slug']}:{time.strftime('%Y-%m-%d')}"):
+            save(ctx, f"remind:{e['slug']}:{time.strftime('%Y-%m-%d')}", time.time())
+            text = f"**{name} asked to be reminded about the redesign today.** Good moment to follow up." + (f" The best way to reach them: {inert(e['channel'], links=True)}." if e.get("channel") else "") + (f"\n\n{e['draft']}" if e.get("draft") else "") + f"\n\n[The page]({e['link']})"
+            await send_in_session(ctx, addr, text_message(text), session)
         elif e["kind"] == "opened" and not load(ctx, f"opened:{e['slug']}"):
             save(ctx, f"opened:{e['slug']}", time.time())
             secs = int(e.get("seconds") or 0)

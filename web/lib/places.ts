@@ -72,7 +72,7 @@ function toPlace(p: RawPlace, full = true): Place {
 }
 
 // Search results are kept by query and page, each business by its id: a repeated search costs nothing.
-const SEARCH_TTL_MS = 14 * DAY_MS;
+const SEARCH_TTL_MS = 30 * DAY_MS;
 export const PLACE_TTL_MS = 30 * DAY_MS;
 
 type Found = { places: Place[]; nextPageToken: string | null };
@@ -84,7 +84,7 @@ type Found = { places: Place[]; nextPageToken: string | null };
 export async function searchPlaces(
   query: string,
   senderId: string,
-  opts: { pageToken?: string; page?: number; timeoutMs?: number } = {},
+  opts: { pageToken?: string; page?: number; timeoutMs?: number; spendFull?: boolean } = {},
 ): Promise<Found & { tier: "full" | "basic"; fromCache: boolean }> {
   if (!env.googleMapsKey) throw new PlacesError("not_configured");
   const q = query.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 200);
@@ -94,7 +94,8 @@ export async function searchPlaces(
   if (full) return { ...full, tier: "full", fromCache: true };
   // a later page needs Google's token for this run; a cached first page has an old one, so it is asked fresh
   if (await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) {
-    if (await takeBudget("text_enterprise")) return { ...(await ask(query, FIELDS, opts, key("e"), true)), tier: "full", fromCache: false };
+    // the few full calls go to the main query of a search; its extra phrasings take the basic listing
+    if (opts.spendFull !== false && (await takeBudget("text_enterprise"))) return { ...(await ask(query, FIELDS, opts, key("e"), true)), tier: "full", fromCache: false };
     const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
     if (basic) return { ...basic, tier: "basic", fromCache: true };
     if (await takeBudget("text_pro")) return { ...(await ask(query, PRO_FIELDS, opts, key("p"), false)), tier: "basic", fromCache: false };

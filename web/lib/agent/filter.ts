@@ -1,10 +1,10 @@
 // "Only the ones without a website": narrows the sender's latest search to leads whose own findings
 // match, keeping their numbers so "pitch 7" still points at the same business. Names and details are
-// fetched live from Google (never stored); openers come from the search or the plain template.
+// read through the Places cache; openers come from the search or the same gift-first line.
 import "server-only";
 import type { Lead, SignalId } from "@/lib/contracts";
 import type { StoredSearch } from "@/lib/leads/search";
-import { templateOpener } from "@/lib/leads/openers";
+import { writeOpeners } from "@/lib/leads/openers";
 import { placeDetails } from "@/lib/pitch/place";
 import type { Filter } from "@/lib/agent/conversation";
 
@@ -40,7 +40,7 @@ export async function filteredLeads(s: StoredSearch, filter: Filter, count = 5):
       ...l,
       reason,
       others: all.filter((x) => x !== reason).slice(0, 3),
-      name: p.name,
+      name: l.brand ?? p.name,
       address: p.address,
       phone: p.phone,
       website: p.website,
@@ -49,7 +49,7 @@ export async function filteredLeads(s: StoredSearch, filter: Filter, count = 5):
       mapsUrl: p.mapsUrl,
       primaryType: p.primaryType,
     };
-    if (!lead.opener || reason !== l.reason) lead.opener = templateOpener(lead, s.offer_text);
+    if (!lead.opener || reason !== l.reason) lead.opener = writeOpeners([{ ...lead, owner: l.owner }])[0];
     leads.push(lead);
   });
   return { leads, total: hits.length };

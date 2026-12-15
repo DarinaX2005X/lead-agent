@@ -6,6 +6,7 @@ import { hostOf, type Reading } from "@/lib/pitch/readings";
 import { pageUrl, senderUrl, type PitchOutcome } from "@/lib/pitch/run";
 import { statusRows, takeUntold, type PitchRow, type StatusRow } from "@/lib/pitch/store";
 import { writeEmail } from "@/lib/pitch/content";
+import { byStory } from "@/lib/leads/story";
 
 // ---------- understanding pitch requests ----------
 
@@ -61,6 +62,9 @@ export function parseSigner(text: string): { name: string | null; contact: strin
 
 // ---------- replies ----------
 
+// names and words from a business's site, with every Markdown character escaped; links stay as they are
+const mdSafe = (t: string) => t.split(/(https?:\/\/\S+)/).map((x, i) => (i % 2 ? x : x.replace(/([\\`*_{}[\]()#+!<>|~])/g, "\\$1"))).join("");
+
 function quote(text: string): string {
   return text
     .split("\n")
@@ -69,18 +73,19 @@ function quote(text: string): string {
 }
 
 function readingLine(r: Reading): string {
-  const said = [r.fact, r.meaning].filter(Boolean).join(" ");
-  return said ? `**${r.title}.** ${said}` : `**${r.title}.**`;
+  const said = mdSafe([r.fact, r.meaning].filter(Boolean).join(" "));
+  return said ? `**${mdSafe(r.title)}.** ${said}` : `**${mdSafe(r.title)}.**`;
 }
 
 const SIGN_HINT = `Tell me your name and email once ("I'm Dana Reyes, dana@reyes.studio") and I'll sign your proof pages and emails with them.`;
 
-export function pitchReply(o: Extract<PitchOutcome, { kind: "done" | "pending" }>, signed: boolean): string {
+// email: the first email to send (lib/agent/kit.ts: the gift first, with an opt-out line); else the page's own
+export function pitchReply(o: Extract<PitchOutcome, { kind: "done" | "pending" }>, signed: boolean, mail?: { subject: string; body: string } | null): string {
   const p = o.pitch;
   const link = `[open it](${senderUrl(p.slug)})`;
   const host = hostOf(p.site_url);
   const parts: string[] = [];
-  const readings = p.readings ?? [];
+  const readings = byStory(p.readings ?? [], (r) => r.weight);
   const errText = p.error?.split("|")[1] ?? null;
 
   if (o.kind === "pending") {
@@ -102,9 +107,10 @@ export function pitchReply(o: Extract<PitchOutcome, { kind: "done" | "pending" }
   }
 
   const email =
+    mail ??
     p.email ??
     writeEmail({ businessName: o.name, host, link: pageUrl(p.slug), opener: p.lead?.opener ?? null, readings: [], kind: "site", offer: p.offer, hasServices: false, signer: { name: null, contact: null } });
-  parts.push(`**Email, ready to send** (it links to the clean page address):\n\n${quote(`**Subject:** ${email.subject}\n\n${email.body}`)}`);
+  parts.push(`**Email, ready to send** (it links to the clean page address):\n\n${quote(`**Subject:** ${mdSafe(email.subject)}\n\n${mdSafe(email.body)}`)}`);
   parts.push(`Your own visits through the link above are not counted. Say **"how are my pitches?"** later to see who opened it and who answered.${signed ? "" : ` ${SIGN_HINT}`}`);
   return parts.join("\n\n");
 }

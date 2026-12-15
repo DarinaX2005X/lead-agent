@@ -169,6 +169,15 @@ def step_line(text: str, limit: int = 260) -> str:
     return para[:end].rstrip() + "…"
 
 
+def drop_last_step(ctx: Context, dest: str, session: Optional[str]) -> None:
+    """The next message replaces the last one in full (the same list, updated): its log line goes."""
+    key = _turn_key(dest, session)
+    t = load(ctx, key) or {}
+    if t.get("lines"):
+        t["lines"] = t["lines"][:-1]
+        save(ctx, key, t)
+
+
 def turn_card(ctx: Context, dest: str, session: Optional[str]) -> Optional[dict]:
     """The card currently shown in this turn's bubble: {"kind", "payload"}."""
     t = load(ctx, _turn_key(dest, session)) or {}

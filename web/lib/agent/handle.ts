@@ -12,7 +12,12 @@ import { PlacesError } from "@/lib/places";
 import { findByName } from "@/lib/pitch/place";
 import { type PitchTarget } from "@/lib/pitch/run";
 import { getSigner, setSigner } from "@/lib/pitch/store";
-import { newsLines, parsePitchRef, parseSigner, parseSiteRef, statusReply, type PitchRef } from "@/lib/pitch/chat";
+import { newsLines, parsePitchRef, parseSigner, parseSiteRef, type PitchRef } from "@/lib/pitch/chat";
+import { checkPatch, getProfile, parseProfileText, profileLines, PROFILE_HINT, saveProfile } from "@/lib/agent/profile";
+import { exportUrl, findPitch, pipelineFor } from "@/lib/agent/pipeline";
+import { markSent, markWon } from "@/lib/agent/pipeline-store";
+import { esc, kitFor, kitText } from "@/lib/agent/kit";
+import { getPitch } from "@/lib/pitch/store";
 import { EXAMPLE } from "@/lib/agent/format";
 import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
@@ -21,7 +26,58 @@ const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One m
 // A pitch reply waits for the browser at most this long, then goes out with the link (the page fills in).
 const PITCH_WAIT_MS = 9_000;
 
-const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check and a first line for your email. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get a proof page and the email. You can also paste any website, like "redesign joesplumbing.com", and I'll make its proof page with a redesign built from what the site holds.`;
+export const PRICE_LINE = "Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that, 10 more proof pages are $19 in FET, and they never expire.";
+
+const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check, and make each owner a proof page with a free redesign and the message to send. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get its proof page. You can also paste any website, like "redesign joesplumbing.com". ${PRICE_LINE}`;
+
+// The designer's own pipeline as a reply with its card.
+async function pipelineReply(senderId: string, started: number): Promise<AgentReply> {
+  const p = await pipelineFor(senderId);
+  return { kind: "status", text: p.text, ...(p.card ? { card: { kind: "custom", payload: p.card } } : {}), elapsedMs: Date.now() - started };
+}
+
+// Profile, kit, "I sent it", "won", export: the designer's own words about their own work, read by rules.
+async function designerTurn(msg: AgentMessage, started: number): Promise<AgentReply | null> {
+  const reply = (kind: AgentReply["kind"], text: string): AgentReply => ({ kind, text, elapsedMs: Date.now() - started });
+  const t = msg.text.trim();
+  if (/^(show|what'?s|what is|see)?\s*(my\s+)?(designer\s+)?profile\??$/i.test(t)) {
+    const p = await getProfile(msg.senderId);
+    return reply("help", `**Your profile** (proof pages show it to the owner)\n\n${profileLines(p).map((l) => `- ${esc(l)}`).join("\n")}\n\n${PROFILE_HINT}`);
+  }
+  const prof = parseProfileText(t);
+  if (prof) {
+    const { patch, rejected } = checkPatch(prof.patch);
+    const p = await saveProfile(msg.senderId, patch, prof.clear);
+    const changed = Object.keys(patch).length + prof.clear.length > 0;
+    return reply(
+      "help",
+      `${changed ? "Saved. Your proof pages now show:" : "Nothing changed. Your profile:"}\n\n${profileLines(p).map((l) => `- ${esc(l)}`).join("\n")}${rejected.length ? `\n\nI left out the ${rejected.join(", ")}: it didn't look right.` : ""}`,
+    );
+  }
+  if (/\b(export|download|csv|spreadsheet)\b.*\b(leads?|pitches|pipeline|list|everything)\b|\b(leads?|pitches)\b.*\b(as\s+)?(a\s+)?(csv|spreadsheet)\b/i.test(t))
+    return reply("status", `Here are your leads, contacts, proof page links and where each one stands, as a CSV file for a spreadsheet or your CRM: [download the CSV](${exportUrl(msg.senderId)}). The link works for 24 hours and only for you.`);
+  const kit = t.match(/^(?:(?:send|show|give me)\s+(?:the\s+)?(?:send\s+)?kit|(all\s+)?messages?|outreach|how (?:do|should) i (?:send|reach))\s+(?:for|to)\s+(.{2,80}?)[?.!]*$/i);
+  if (kit) {
+    const f = await findPitch(msg.senderId, kit[2].trim());
+    if (!f) return reply("clarify", `I couldn't find a proof page for "${esc(kit[2].trim().slice(0, 60))}". Say **how are my pitches?** to see their names.`);
+    const p = await getPitch(f.slug);
+    if (!p) return null;
+    return reply("status", `**How to send ${esc(f.name)} their page**\n\n${kitText(await kitFor(p), Boolean(kit[1]) || /all/i.test(t))}`);
+  }
+  // "I sent it to Ocean Plumbing", "emailed Bliss Dental", "called #2", "mark Ocean Plumbing as won", "won #2"
+  const sent = t.match(/^(?:i\s+)?(?:just\s+)?(sent|emailed|messaged|called|dm'?d)\s+(?:it\s+to\s+|the\s+page\s+to\s+|to\s+)?(.{2,80}?)[?.!]*$/i);
+  const marked = t.match(/^mark\s+(.{2,80}?)\s+(?:as\s+)?(sent|won)[?.!]*$/i) ?? t.match(/^(?:we\s+|i\s+)?won\s+(.{2,80}?)()[?.!]*$/i);
+  const ref = (sent?.[2] ?? marked?.[1] ?? "").trim();
+  if (ref) {
+    const f = await findPitch(msg.senderId, ref);
+    if (!f) return reply("clarify", `I couldn't find a proof page for "${esc(ref.slice(0, 60))}". Say **how are my pitches?** to see their names and numbers.`);
+    const isWon = Boolean(marked && (marked[2] === "" || /won/i.test(marked[2])));
+    if (isWon && (await markWon(msg.senderId, f.slug))) return reply("status", `Congratulations on ${esc(f.name)}. It's marked as won in your pipeline.`);
+    if (!isWon && (await markSent(msg.senderId, f.slug, sent && /call/i.test(sent[1]) ? "phone" : null)))
+      return reply("status", `Noted: you sent ${esc(f.name)} their page. I'll tell you when they open it, and suggest a follow-up with a new angle on day 3 and day 7 if they haven't answered.`);
+  }
+  return null;
+}
 
 // ---------- what a turn can ask for ----------
 
@@ -174,8 +230,11 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
   // the intake form an orchestrator can show with a question, filled with what is already known
   const intake = (k?: Partial<Known>) => ({ kind: "intake", offer: k?.offer ?? null, niche: k?.niche ?? null, city: k?.city ?? null });
   try {
+    const mine = await designerTurn(msg, started);
+    if (mine) return mine;
     const signer = parseSigner(msg.text);
     if (signer) await setSigner(msg.senderId, signer.name, signer.contact);
+    if (signer?.name) await saveProfile(msg.senderId, checkPatch({ name: signer.name }).patch).catch(() => null);
     // "I'm Dana, find plumbers in Phoenix": the name is kept and the request still runs
     if (signer && !/\b(find|search|look(?:ing)? for|show me|pitch)\b/i.test(msg.text)) {
       const now = await getSigner(msg.senderId);
@@ -202,7 +261,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
       return exec({ to: "studio", job: { op: "pitch", target: t.target, name: t.name }, say: pitchSay(t.name) }, msg, started);
     }
     // Short commands are read by rules, without a model call.
-    if (quick?.intent === "status") return reply("status", await statusReply(msg.senderId));
+    if (quick?.intent === "status") return pipelineReply(msg.senderId, started);
     if (quick?.intent === "more") return moreTurn(msg, started, exec);
     if (quick?.intent === "help") return reply("help", HELP, intake());
 
@@ -211,7 +270,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
     const known = await loadKnown(msg.senderId, latest);
     const u = await understand(msg.text, known, Math.max(1500, Math.min(3500, deadline - Date.now() - 6000)));
     if (u.intent === "more") return moreTurn(msg, started, exec);
-    if (u.intent === "status") return reply("status", await statusReply(msg.senderId));
+    if (u.intent === "status") return pipelineReply(msg.senderId, started);
     // the general introduction only for a bare greeting or "what can you do"; someone who says who they
     // are or what they want ("I'm a full stack dev, how can you help?") gets an answer to that
     const bareHelp = /^(hi|hello|hey|yo|help|start|menu|what can you do|what do you do|who are you|how does (this|it) work)[\s?!.]*$/i.test(msg.text.trim());

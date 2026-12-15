@@ -17,6 +17,7 @@ import asyncio
 import os
 import re
 import time
+from typing import Optional
 
 from uagents import Agent, Context, Protocol
 from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, chat_protocol_spec
@@ -53,9 +54,13 @@ def wallet() -> str:
     return str(agent.wallet.address())
 
 
-async def audit(url: str, job_id: str) -> AuditResult:
+async def audit(url: str, job_id: str, recheck: Optional[tuple] = None) -> AuditResult:
+    """recheck: (user id, lead number) when Frontage asks to check a lead's finding again before its page."""
+    body = {"url": url}
+    if recheck:
+        body.update(senderId=recheck[0], recheckLead=recheck[1])
     try:
-        r = await brain_async("/api/agent/audit", {"url": url}, timeout=15, retries=1)
+        r = await brain_async("/api/agent/audit", body, timeout=15, retries=1)
     except BrainError:
         return AuditResult(job_id=job_id, ok=False, kind="error", text="I couldn't reach my audit service just now. Please send the address again in a moment.", url=url)
     return audit_from(job_id, r)
@@ -79,8 +84,10 @@ async def on_request(ctx: Context, sender: str, req: AuditRequest):
     if sender in addresses("PARTNER_AGENTS") or is_owner(sender) or used_today(ctx, sender) < free_per_day():
         if sender not in addresses("PARTNER_AGENTS") and not is_owner(sender):
             use_free(ctx, sender)
-        result = await audit(req.url, req.job_id)
-        ctx.logger.info(f"audit {req.job_id} {result.host} score={result.score}")
+        # only a partner (Frontage) may have a designer's lead rechecked, for that designer
+        recheck = (req.on_behalf_of, req.recheck_lead) if (req.recheck_lead and req.on_behalf_of and sender in addresses("PARTNER_AGENTS")) else None
+        result = await audit(req.url, req.job_id, recheck)
+        ctx.logger.info(f"audit {req.job_id} {result.host} score={result.score} recheck={result.recheck_status}")
         await ctx.send(sender, result)
         return
     # past the free audits: pay first, then the audit runs

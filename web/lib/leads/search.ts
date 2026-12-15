@@ -12,11 +12,15 @@ import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
 import { directoryOf } from "@/lib/leads/directories";
 import { checkSite, countryTld, findSite, knownBrands, placeWords, type LookupBudget } from "@/lib/leads/verify";
-import { gatherContacts, hasDirect, withPhone, type Contacts } from "@/lib/leads/contacts";
+import { finishContacts, gatherContacts, hasDirect, withPhone, type Contacts } from "@/lib/leads/contacts";
+import { after } from "next/server";
 import type { SearchPlan } from "@/lib/leads/plan";
 import { placeDetails } from "@/lib/pitch/place";
+import { leadName, ownerFirstName } from "@/lib/leads/brand";
+import { byStory } from "@/lib/leads/story";
 
-export type StoredLead = Omit<Lead, "name" | "address" | "phone" | "website" | "rating" | "reviewCount" | "mapsUrl" | "primaryType">;
+// brand: the name the business goes by (lib/leads/brand.ts); owner: the owner's first name when its own site says it
+export type StoredLead = Omit<Lead, "name" | "address" | "phone" | "website" | "rating" | "reviewCount" | "mapsUrl" | "primaryType"> & { brand?: string; owner?: string | null };
 
 export type SearchOutcome = {
   searchId: string;
@@ -70,9 +74,13 @@ const SUBSTANTIVE: Record<Offer, Set<string> | null> = {
   other: null,
 };
 
-function rank(signals: Signal[], offer: Offer): { fit: number; reason: Signal | null; others: Signal[] } {
+export function rankSignals(signals: Signal[], offer: Offer): { fit: number; reason: Signal | null; others: Signal[] } {
   if (offer === "booking" && signals.some((s) => s.id === "has_online_booking")) return { fit: 0, reason: null, others: [] };
-  const relevant = signals.filter((s) => s.severity > 0 && (offer === "other" ? true : s.offers.includes(offer))).sort((a, b) => b.severity - a.severity);
+  // one story per lead (lib/leads/story.ts): what customers lose comes before what only dates a site
+  const relevant = byStory(
+    signals.filter((s) => s.severity > 0 && (offer === "other" ? true : s.offers.includes(offer))),
+    (s) => s.severity,
+  );
   const must = SUBSTANTIVE[offer];
   const reason = relevant.find((s) => !must || must.has(s.id)) ?? null;
   if (!reason) return { fit: 0, reason: null, others: [] };
@@ -85,7 +93,7 @@ export function toLead(p: Place, s: StoredLead): Lead {
   return { ...s, name: p.name, address: p.address, phone: p.phone, website: p.website, rating: p.rating, reviewCount: p.reviewCount, mapsUrl: p.mapsUrl, primaryType: p.primaryType };
 }
 
-type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal[]; contacts?: Contacts };
+type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal[]; contacts?: Contacts; name: string | null; owner: string | null };
 
 // Checks businesses as their listings arrive: each one's own site is fetched (and a failure confirmed or
 // set aside, lib/leads/verify.ts), scored, and ranked for what the freelancer sells.
@@ -134,10 +142,13 @@ function makeChecker(offer: Offer, msLeft: () => number) {
             signals.push(...scoreSite({ url, finalUrl: site?.page.finalUrl ?? page.finalUrl, html: site ? site.html : page.html, fetchError: site ? site.error : page.error, httpStatus: site ? site.status : page.status }).signals);
           }
         }
-        const ranked = rank(signals, offer);
-        // where the designer can reach a business worth pitching: what its own site published
-        const contacts = ranked.reason ? await gatherContacts(judged, p.website, Math.min(2500, msLeft() - 3000)).catch(() => undefined) : undefined;
-        return { place: seen.get(key) ?? p, ...ranked, contacts };
+        const ranked = rankSignals(signals, offer);
+        // where the designer can reach a business worth pitching: what its own home page published; its
+        // contact page is read after the list has gone out (finishContacts), so the answer stays quick
+        const contacts = ranked.reason ? await gatherContacts(judged, p.website, 0).catch(() => undefined) : undefined;
+        // the name it goes by (a stuffed listing gives way to the name on its own site); none: not a lead
+        const name = leadName(p.name, p.primaryType, p.address, judged?.html);
+        return { place: seen.get(key) ?? p, ...ranked, contacts, name, owner: ranked.reason ? ownerFirstName(judged?.html) : null };
       })(),
     );
   };
@@ -171,6 +182,9 @@ async function runQueries(args: {
   firstPagesTogether?: boolean; // ask every query's first page at once (a short answer window)
 }): Promise<SearchOutcome> {
   const msLeft = () => args.deadline - Date.now();
+  const t0 = Date.now();
+  const marks: string[] = [];
+  const mark = (what: string) => marks.push(`${what} ${Date.now() - t0}`);
   const checker = makeChecker(args.offer, msLeft);
   let calls = 0;
   let firstError: unknown = null;
@@ -178,7 +192,7 @@ async function runQueries(args: {
   type Found = Awaited<ReturnType<typeof searchPlaces>> | null;
   const ask = (qi: number, query: string, token: string | null, page = 1): Promise<Found> => {
     calls++;
-    return searchPlaces(query, args.senderId, token ? { pageToken: token, page, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
+    return searchPlaces(query, args.senderId, token ? { pageToken: token, page, spendFull: qi === 0, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { spendFull: qi === 0, timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
       if (qi === 0 && !token) firstError = e;
       return null;
     });
@@ -209,17 +223,26 @@ async function runQueries(args: {
     if (qi === 0) nextPageToken = token;
     if (firstError) throw firstError;
     // stop widening once there is a decent list
-    if (args.queries.length > 1 && qi + 1 >= (args.minQueries ?? 1) && qualifiedOf(await Promise.all(checker.checks)).length >= args.target) break;
+    // (a single search reads all its queries: it does not wait for the sites between them)
+    if (args.target < 999 && args.queries.length > 1 && qi + 1 >= (args.minQueries ?? 1) && qualifiedOf(await Promise.all(checker.checks)).length >= args.target) break;
   }
   // a listing with no website that is really an office of a large company is not a lead; the listings are
   // known now, so that model call runs while the sites are still being checked
   const noSite = [...checker.seen.values()].filter((p) => !p.website || directoryOf(p.website)).map((p) => p.name);
   const brandsCall = knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2000)));
-  const scored = await Promise.all(checker.checks);
+  mark("listings");
+  // a site still being checked when the answer is due is left out (not inspected), never waited for
+  const cutoff = new Promise<null>((r) => setTimeout(() => r(null), Math.max(0, msLeft() - 1500)));
+  const scored = (await Promise.all(checker.checks.map((c) => Promise.race([c, cutoff])))).filter((x): x is Scored => x !== null);
+  mark("sites");
   const brands = await brandsCall;
+  mark("brands");
   const worth = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
+  // a listing that names nobody ("Plumber in Phoenix", "Plumbers Near Me …") and has no site naming it is
+  // not a business a designer can write to by name
+  const named = worth.filter((x) => x.name);
   // a business nobody can reach is not a lead: no phone on its listing and nothing on its own site
-  const qualified = worth.filter((x) => channelsOf(x).length > 0);
+  const qualified = named.filter((x) => channelsOf(x).length > 0);
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
     n: i + 1,
@@ -228,17 +251,21 @@ async function runQueries(args: {
     others: x.others,
     fit: Math.round(x.fit * 100) / 100,
     opener: "",
+    brand: x.name!,
+    owner: x.owner,
     ...(x.contacts ? { contacts: x.contacts } : {}),
   }));
   const shownCount = Math.min(args.count, stored.length);
-  const shown = qualified.slice(0, shownCount).map((x, i) => toLead(x.place, stored[i]));
+  const shown = qualified.slice(0, shownCount).map((x, i) => toLead({ ...x.place, name: x.name! }, stored[i]));
 
-  const openers = await writeOpeners(shown, args.offerText, Math.max(1500, Math.min(6000, msLeft() - 1500)));
+  const openers = writeOpeners(shown);
   shown.forEach((l, i) => {
     l.opener = openers[i];
     stored[i].opener = openers[i];
   });
 
+  mark("openers");
+  console.log(`search timing (ms): ${marks.join(", ")}, ${checker.seen.size} businesses, ${calls} Maps pages, deadline left ${msLeft()}`);
   const searchId = randomBytes(8).toString("hex");
   // "pitch 3" and "more" read this record, so a failed write is tried again
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -253,6 +280,7 @@ async function runQueries(args: {
     if (ok) break;
     await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
   }
+  laterContacts(searchId, stored);
 
   return {
     searchId,
@@ -263,10 +291,32 @@ async function runQueries(args: {
     leads: shown,
     totalFound: checker.seen.size,
     totalQualified: stored.length,
-    droppedNoContact: worth.length - qualified.length,
+    droppedNoContact: named.length - qualified.length,
     shownFrom: 1,
     queries: Math.min(args.queries.length, Math.max(1, calls)),
   };
+}
+
+// Contact pages left for later are read once the answer has gone out (4 at a time), and the stored search
+// gets the channels they publish, so "pitch 3" and the proof page use them.
+function laterContacts(searchId: string, stored: StoredLead[]): void {
+  const todo = stored.filter((l) => (l.contacts as Contacts | undefined)?.later);
+  if (!todo.length) return;
+  const work = async () => {
+    for (let i = 0; i < todo.length; i += 4)
+      await Promise.all(todo.slice(i, i + 4).map(async (l) => (l.contacts = await finishContacts(l.contacts as Contacts, 4000))));
+    // only the contacts change: the row is read again so a "more" in the meantime keeps its openers
+    const rows = (await db()`select leads from searches where id = ${searchId}`.catch(() => [])) as { leads: StoredLead[] }[];
+    if (!rows[0]) return;
+    const done = new Map(todo.map((l) => [l.placeId, l.contacts]));
+    const leads = rows[0].leads.map((l) => (done.has(l.placeId) ? { ...l, contacts: done.get(l.placeId) } : l));
+    await db()`update searches set leads = ${JSON.stringify(leads)}::jsonb where id = ${searchId}`.catch((e) => console.error("later contacts not stored", (e as Error).message));
+  };
+  try {
+    after(work);
+  } catch {
+    void work();
+  }
 }
 
 // One kind of business in one city. Google orders by prominence and its first 20 are the most established
@@ -350,9 +400,9 @@ export async function moreFromLatest(senderId: string, count: number, deadline: 
   const details = await Promise.all(next.map((l) => placeDetails(l.placeId, 3000).catch(() => null)));
   const leads = next.flatMap((l, i) => {
     const d = details[i];
-    return d ? [toLead({ placeId: d.placeId, name: d.name, address: d.address, phone: d.phone, website: d.website, rating: d.rating, reviewCount: d.reviewCount, mapsUrl: d.mapsUrl, primaryType: d.primaryType, status: null }, l)] : [];
+    return d ? [toLead({ placeId: d.placeId, name: l.brand ?? d.name, address: d.address, phone: d.phone, website: d.website, rating: d.rating, reviewCount: d.reviewCount, mapsUrl: d.mapsUrl, primaryType: d.primaryType, status: null }, l)] : [];
   });
-  const openers = await writeOpeners(leads, s.offer_text, Math.max(1500, Math.min(6000, deadline - Date.now() - 1500)));
+  const openers = writeOpeners(leads);
   leads.forEach((l, i) => (l.opener = openers[i]));
   const updated = s.leads.map((l) => {
     const i = leads.findIndex((x) => x.placeId === l.placeId);

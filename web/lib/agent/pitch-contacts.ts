@@ -4,7 +4,7 @@
 // site itself. The listing's phone is never stored: it is added live from Google when shown.
 import "server-only";
 import { db } from "@/lib/db";
-import { gatherContacts, withPhone, type Channel, type Contacts } from "@/lib/leads/contacts";
+import { finishContacts, gatherContacts, withPhone, type Channel, type Contacts } from "@/lib/leads/contacts";
 import { latestSearch } from "@/lib/leads/search";
 import { placeDetails } from "@/lib/pitch/place";
 import { fetchPage } from "@/lib/safe-fetch";
@@ -26,7 +26,7 @@ export async function rememberContacts(p: { slug: string; sender_id: string; pla
   if (p.place_id) {
     const s = await latestSearch(p.sender_id).catch(() => null);
     const lead = s?.leads.find((l) => l.placeId === p.place_id);
-    if (lead?.contacts) return store(p.slug, lead.contacts as Contacts);
+    if (lead?.contacts) return store(p.slug, await finishContacts(lead.contacts as Contacts, 5000));
   }
   const site = p.site_url && /^https?:/.test(p.site_url) ? await fetchPage(p.site_url, { timeoutMs: 6000, maxBytes: 1_500_000 }).catch(() => null) : null;
   const listing = p.place_id ? (await placeDetails(p.place_id, 3000).catch(() => null))?.website ?? null : null;

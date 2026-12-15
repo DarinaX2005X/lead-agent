@@ -1,7 +1,7 @@
 // The contacts a business published on its own site, never guessed.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { contactsFromPage, describe as describeChannels, gatherContacts, hasDirect, outreachFor, withPhone } from "../contacts";
+import { contactsFromPage, describe as describeChannels, finishContacts, gatherContacts, hasDirect, outreachFor, withPhone } from "../contacts";
 import type { PageFetch } from "@/lib/safe-fetch";
 
 const HOME = `<html><body>
@@ -40,6 +40,18 @@ describe("published contacts", () => {
     assert.deepEqual(opened, ["https://acmeplumbing.example/contact-us"]);
     assert.equal(c.channels[0].kind, "email");
     assert.ok(c.channels.some((x) => x.kind === "form") && c.channels.some((x) => x.kind === "instagram"));
+  });
+  it("with no time now, leaves the contact page for later and reads it after the answer", async () => {
+    const opened: string[] = [];
+    const fetcher = async (u: string): Promise<PageFetch> => (opened.push(u), { url: u, finalUrl: u, status: 200, html: CONTACT, error: null } as unknown as PageFetch);
+    const now = await gatherContacts({ url: "https://acmeplumbing.example/", html: HOME }, null, 0, fetcher);
+    assert.deepEqual(opened, []);
+    assert.equal(now.later, "https://acmeplumbing.example/contact-us");
+    assert.ok(now.channels.some((x) => x.kind === "instagram"));
+    const done = await finishContacts(now, 2000, fetcher);
+    assert.deepEqual(opened, ["https://acmeplumbing.example/contact-us"]);
+    assert.equal(done.channels[0].kind, "email");
+    assert.equal(done.later, undefined);
   });
   it("a listing that points at the business's Instagram is a channel; a phone alone is a weak one", async () => {
     const c = await gatherContacts(null, "https://instagram.com/acmecafe", 0);

@@ -72,6 +72,7 @@ class AuditRequest(Model):
     job_id: str
     url: str
     on_behalf_of: Optional[str] = None
+    recheck_lead: Optional[int] = None  # Frontage, right before a proof page: check lead #n of on_behalf_of's list again
 
 
 class Finding(Model):
@@ -96,6 +97,8 @@ class AuditResult(Model):
     copyright_year: Optional[int] = None
     load_ms: Optional[int] = None
     image: Optional[str] = None
+    recheck_status: Optional[str] = None  # holds | changed | fixed | unverified | none (for recheck_lead)
+    recheck_text: Optional[str] = None
 
 
 # ---------- studio: proof page with a redesign of one business's site ----------
@@ -134,6 +137,7 @@ class RedesignUpdate(Model):
     contact_channels: List[dict] = []  # the same as data: [{"kind", "value", "url"}], rendered by the agents through inert()
     outreach_channel: Optional[str] = None  # ready: the channel the first message below is written for
     outreach_text: Optional[str] = None  # ready: a first message with the public proof page; the designer sends it
+    kit_text: Optional[str] = None  # ready: the send kit (a message per channel, call script, flyer), Markdown already escaped
 
 
 # ---------- closer: the proposal after an owner says "I want this" ----------

@@ -36,6 +36,16 @@ await pool.query(`
     updated_at timestamptz not null default now()
   )`);
 
+// What only the designer knows about a pitch: when they sent it (and how), and that they won the job.
+await pool.query(`
+  create table if not exists pitch_pipeline (
+    slug text primary key references pitches(slug) on delete cascade,
+    sent_at timestamptz,
+    sent_channel text check (char_length(sent_channel) <= 40),
+    won_at timestamptz,
+    updated_at timestamptz not null default now()
+  )`);
+
 // Google Places results kept so a repeated search or page costs no call (lib/places-budget.ts).
 await pool.query(`
   create table if not exists places_cache (

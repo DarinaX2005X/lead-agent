@@ -8,7 +8,8 @@ import { fetchPage, type PageFetch } from "@/lib/safe-fetch";
 export type ChannelKind = "email" | "form" | "whatsapp" | "instagram" | "facebook" | "linkedin" | "phone";
 export type Channel = { kind: ChannelKind; value: string; url: string | null };
 // Stored with a lead and a pitch: what the site published (the phone is added live, see withPhone)
-export type Contacts = { channels: Channel[]; checked: string[] };
+// later: the site's contact page, not read yet (the list went out first); finishContacts reads it.
+export type Contacts = { channels: Channel[]; checked: string[]; later?: string | null };
 
 const ORDER: ChannelKind[] = ["email", "form", "whatsapp", "instagram", "facebook", "linkedin", "phone"];
 export const DIRECT: ReadonlySet<ChannelKind> = new Set(["email", "form", "whatsapp", "instagram", "facebook", "linkedin"]);
@@ -154,7 +155,9 @@ export async function gatherContacts(
     checked.push(site.url);
     const home = contactsFromPage(site.html, site.url);
     channels = merge(channels, home.channels);
-    if (home.contactPage && !channels.some((c) => c.kind === "email" || c.kind === "form") && timeoutMs >= 800) {
+    if (home.contactPage && !channels.some((c) => c.kind === "email" || c.kind === "form")) {
+      // no time for a second page now: it is read after the answer has gone out
+      if (timeoutMs < 800) return { channels: fewPerKind(rankChannels(channels)), checked, later: home.contactPage };
       const p = await fetcher(home.contactPage, timeoutMs).catch(() => null);
       if (p?.html && !p.error && (p.status ?? 200) < 400) {
         checked.push(home.contactPage);
@@ -163,6 +166,18 @@ export async function gatherContacts(
     }
   }
   return { channels: fewPerKind(rankChannels(channels)), checked };
+}
+
+// The contact page that was left for later: read it and add what it publishes.
+export async function finishContacts(
+  c: Contacts,
+  timeoutMs: number,
+  fetcher: (url: string, timeoutMs: number) => Promise<PageFetch> = (u, t) => fetchPage(u, { timeoutMs: t, maxBytes: 1_500_000 }),
+): Promise<Contacts> {
+  if (!c.later) return c;
+  const p = await fetcher(c.later, timeoutMs).catch(() => null);
+  if (!p?.html || p.error || (p.status ?? 200) >= 400) return { channels: c.channels, checked: c.checked };
+  return { channels: fewPerKind(merge(c.channels, contactsFromPage(p.html, p.finalUrl || c.later).channels)), checked: [...c.checked, c.later] };
 }
 
 // The phone from the listing, read live and never stored, added as the weakest channel.

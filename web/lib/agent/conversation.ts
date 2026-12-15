@@ -92,7 +92,8 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
     const same = (a: string | null, b: string | null) => Boolean(a && b && a.toLowerCase().replace(/,.*$/, "") === b.toLowerCase().replace(/,.*$/, ""));
     // "another city", "a different kind of business", "somewhere else" name nothing: the follow-up asks which
     const vague = (v: string | null) => (v && VAGUE.test(v) ? null : v);
-    const niche = vague(clean(raw.niche, 50)?.toLowerCase() ?? null);
+    // the model sometimes keeps the verb ("find plumbers"): the kind of business is what follows it
+    const niche = vague(clean(raw.niche, 50)?.toLowerCase().replace(/^(?:please\s+)?(?:find|search(?:\s+for)?|look(?:ing)?\s+for|get|show(?:\s+me)?|need|want)\s+(?:me\s+)?(?:some\s+)?/, "").trim() || null);
     const city = vague(clean(raw.city, 60));
     const ruleFilter = filterFromText(text);
     return {

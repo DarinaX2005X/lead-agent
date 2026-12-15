@@ -64,6 +64,8 @@ def audit_from(job_id: str, r: dict) -> AuditResult:
         copyright_year=facts.get("copyrightYear"),
         load_ms=facts.get("loadMs"),
         image=r.get("image"),
+        recheck_status=(r.get("recheck") or {}).get("status"),
+        recheck_text=(r.get("recheck") or {}).get("text"),
     )
 
 
@@ -93,4 +95,5 @@ def update_from(job_id: str, r: dict, stage: str, price_fet: str = "") -> Redesi
         contact_channels=[{"kind": str(c.get("kind") or ""), "value": str(c.get("value") or "")[:120]} for c in (r.get("contactChannels") or []) if isinstance(c, dict)][:8],
         outreach_channel=(r.get("outreach") or {}).get("channel"),
         outreach_text=(r.get("outreach") or {}).get("text"),
+        kit_text=r.get("kit") if isinstance(r.get("kit"), str) else None,
     )
