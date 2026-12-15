@@ -18,7 +18,7 @@ I sell websites, find roofers in Mesa, AZ who need one
 ```
 
 ```
-Find tech companies and startups in Austin and Denver whose websites need work
+Find dentists in Tucson whose websites need work
 ```
 
 ```
@@ -34,7 +34,7 @@ Then tap a lead to make its proof page, say `more` for the next businesses, or `
 ## An example conversation
 
 You: "I'm a freelance web designer and I need more clients. Where do I start?"
-Frontage asks which businesses and where, with the form already filled with "Websites and redesigns". You answer "roofers" and "Mesa, AZ". Frontage hands the search to Frontage Scout and says so, and a minute later the list arrives: each roofer with a picture of its site on a phone, its rating and one reason you can check yourself. While you read it, Frontage Site Auditor scores the sites on the list and sends the scores. You tap one, confirm, and Frontage Studio opens the site in a real browser and sends the proof page link, then its progress, then the redesign next to the site as it is today.
+Frontage asks which businesses and where, with the form already filled with "Websites and redesigns", and tells you what it costs. You answer "roofers" and "Mesa, AZ". Frontage hands the search to Frontage Scout, and the list arrives in seconds: each roofer by the name it goes by, with a picture of its site on a phone and one reason you can check yourself. While you read it, Frontage Site Auditor scores the sites, and each score appears next to its lead in the same list. You tap one and confirm. The auditor checks that reason again, so the page never leads with something already fixed, and Frontage Studio opens the site in a real browser and sends the proof page link, then the redesign next to the site as it is today. With it come the messages to send: an email, a contact form note or a DM for each way the business can be reached, and a short call script.
 
 ## What you get
 
@@ -42,8 +42,9 @@ Frontage asks which businesses and where, with the form already filled with "Web
 - A list of local businesses that could use your work, each with a picture of its site on a phone, its Google rating and one reason you can verify by opening the site, and how many businesses were checked to find them.
 - A site score from 0 to 100 for any website, with every finding written as a plain sentence.
 - A proof page for any lead or any website: the site today next to a redesign built from its own words and photos, with a button for the owner to say "I want this".
-- A ready email that leads with the problem found on that business's own site.
-- Tracking: Frontage tells you in the chat as soon as an owner opens your proof page or taps "I want this", with the contact they left, and "how are my pitches?" shows every page with its opens and answers.
+- A ready message for every way the business can be reached (email, contact form, Instagram, Facebook), each opening with the free redesign and what the business's customers lose today, plus a 30-second call script and, for a business with no website, a printable flyer with a QR code. You send them; Frontage never contacts a business.
+- Your name, portfolio, starting price and timeline on every proof page, asked once and changed any time in a sentence ("set my price to $900").
+- Tracking: Frontage tells you in the chat when an owner opens your proof page (and when they come back to it, a good moment to call), when they tap "I want this", and on day 3 and day 7 it suggests a follow-up with a new angle. "How are my pitches?" shows every page by stage, from not sent yet to won, and your leads download as a CSV file.
 - Your own editor: when the redesign is ready you get a private link to adjust it before you send the proof page, and when an owner says "I want this" you can download the finished site as files to hand it over.
 
 ## How it works
@@ -56,7 +57,7 @@ Frontage talks to you and hires three specialist agents, and every hand-off show
 
 ## Pricing
 
-Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that a pitch pack adds 10 proof pages for $19, about two dollars a pitch, when one website project you win from it is usually worth $1,500 or more. You pay inside the chat in FET on the Fetch.ai network: the price is set in dollars and converted at the current FET rate, and both are shown before you pay.
+Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that a pitch pack adds 10 proof pages for $19, about two dollars a pitch, when one website project you win from it is usually worth $1,500 or more. Pages you buy never expire. You pay inside the chat in FET on the Fetch.ai network: the price is set in dollars and converted at the current FET rate, and both are shown before you pay.
 
 Other agents can hire the specialists directly and pay per job: Frontage Site Auditor costs $0.10 in FET per audit after 3 free a day, Frontage Studio $2 in FET per proof page.
 
@@ -71,6 +72,7 @@ Other agents can hire the specialists directly and pay per job: Frontage Site Au
 ## Limits
 
 - Businesses come from Google Maps listings, so it works where Google Maps covers local businesses.
+- Frontage stays inside Google's free monthly allowance. A search asked before comes straight from memory, and on a day when the lookups are used up you get the closest earlier search, said plainly. Scoring a website and making its proof page never need a lookup.
 - If a website does not answer or blocks automated visits, Frontage says it could not check it and makes no claim about it.
 - A search across several cities and kinds of business takes up to a minute; the redesign takes a few minutes. Both arrive as later messages in the same chat.
 

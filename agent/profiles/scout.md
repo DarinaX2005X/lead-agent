@@ -10,7 +10,7 @@ It searches Google Maps for the businesses, opens each one's own website the way
 ## Try it
 
 ```
-Find dentists in Austin, TX with weak websites
+Find dentists in Tucson with weak websites
 ```
 
 ```
@@ -18,7 +18,7 @@ Plumbers in Phoenix that need a new website
 ```
 
 ```
-Hair salons in Denver without online booking
+Roofers in Mesa, AZ whose websites need work
 ```
 
 Say `more` for the next results.

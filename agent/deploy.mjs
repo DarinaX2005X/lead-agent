@@ -60,7 +60,8 @@ const AGENTS = {
     avatar: `${WEB}/api/agent/avatar/scout`,
     description:
       "Finds local businesses by niche and city whose website is losing them customers: no website, not built for phones, outdated, no online booking. Each lead comes with one checkable reason and a first line for your email.",
-    prompts: ["Find dentists in Austin, TX with weak websites", "Plumbers in Phoenix that need a new website", "Hair salons in Denver without online booking"],
+    // every search prompt here is kept ready in search memory (web /api/agent/warm), so a tap answers at once
+    prompts: ["Find dentists in Tucson with weak websites", "Plumbers in Phoenix that need a new website", "Roofers in Mesa, AZ whose websites need work"],
   },
   auditor: {
     file: "auditor.py",
