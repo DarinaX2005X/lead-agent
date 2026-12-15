@@ -38,6 +38,7 @@ export type SearchOutcome = {
 };
 
 const MIN_FIT = 0.3;
+export const NOT_INSPECTED = /^could not (inspect|check)/i;
 
 function siteKey(url: string): string {
   try {
@@ -79,7 +80,8 @@ export function rankSignals(signals: Signal[], offer: Offer): { fit: number; rea
   if (offer === "booking" && signals.some((s) => s.id === "has_online_booking")) return { fit: 0, reason: null, others: [] };
   // one story per lead (lib/leads/story.ts): what customers lose comes before what only dates a site
   const relevant = byStory(
-    signals.filter((s) => s.severity > 0 && (offer === "other" ? true : s.offers.includes(offer))),
+    // "could not inspect" says something about our visit, not the site: never a reason to pitch
+    signals.filter((s) => s.severity > 0 && !NOT_INSPECTED.test(s.evidence) && (offer === "other" ? true : s.offers.includes(offer))),
     (s) => s.severity,
   );
   const must = SUBSTANTIVE[offer];

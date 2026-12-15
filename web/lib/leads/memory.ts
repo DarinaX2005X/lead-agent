@@ -19,7 +19,7 @@ import { fetchPage } from "@/lib/safe-fetch";
 import { gatherContacts, withPhone, type Contacts } from "@/lib/leads/contacts";
 import { leadName } from "@/lib/leads/brand";
 import { writeOpeners } from "@/lib/leads/openers";
-import { toLead, type SearchOutcome, type StoredLead } from "@/lib/leads/search";
+import { NOT_INSPECTED, toLead, type SearchOutcome, type StoredLead } from "@/lib/leads/search";
 
 // searched_at: when the search itself ran (what the designer is told); prepared_at: when it was last made ready
 export type Memory = { key: string; niche: string; city: string; offer: Offer; offerText: string; leads: StoredLead[]; prepared_at: string; searched_at: string };
@@ -93,7 +93,7 @@ export async function serveMemory(senderId: string, sessionId: string | undefine
   const city = canonicalCity(kept.city) ?? canonicalCity(kept.key.split("|")[2] ?? "") ?? "your area";
   const m: Memory = { ...kept, niche, city, offerText: defaultOfferText(kept.offer) };
   const places = await Promise.all(m.leads.map((l) => knownPlace(l.placeId)));
-  const usable = m.leads.flatMap((l, i) => (places[i] && l.brand ? [{ l, p: places[i]! }] : []));
+  const usable = m.leads.flatMap((l, i) => (places[i] && l.brand && !NOT_INSPECTED.test(l.reason.evidence) ? [{ l, p: places[i]! }] : []));
   const stored: StoredLead[] = usable.map(({ l }, i) => ({ ...l, n: i + 1 }));
   const shown: Lead[] = usable.slice(0, count).map(({ p }, i) => toLead({ ...p, name: stored[i].brand! }, stored[i]));
   const openers = writeOpeners(shown.map((x, i) => ({ ...x, owner: stored[i].owner ?? null })));
@@ -125,6 +125,7 @@ async function siteOf(l: StoredLead, place: Place | null): Promise<string | null
 // One earlier lead made ready to show again: its name, its site and its published contacts, kept in the
 // Places cache as a basic listing (pp:). Null when it has no real name or nothing to reach it by.
 async function hydrate(l: StoredLead, deadline: number): Promise<StoredLead | null> {
+  if (NOT_INSPECTED.test(l.reason.evidence)) return null;
   const known = await knownPlace(l.placeId);
   const details = known ? null : await placeDetails(l.placeId, 3000).catch(() => null);
   const name = known?.name ?? details?.name;

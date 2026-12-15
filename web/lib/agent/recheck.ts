@@ -9,7 +9,7 @@ import { auditSite, type AuditResult } from "@/lib/agent/jobs";
 import { latestSearch, rankSignals, type StoredLead } from "@/lib/leads/search";
 import { giftLine } from "@/lib/leads/story";
 import { knownPlace } from "@/lib/places";
-import { bare } from "@/lib/agent/format";
+import { bare, md } from "@/lib/agent/format";
 
 export type Recheck = {
   status: "holds" | "changed" | "fixed" | "unverified" | "none";
@@ -33,12 +33,12 @@ export async function recheckLead(senderId: string, n: number, audit?: AuditResu
   // our own visit failed in a way any visitor would not see (a timeout, a firewall): nothing to contradict
   const faults = a.findings.map((f): Signal => ({ id: f.id as Signal["id"], severity: f.severity, evidence: f.evidence, offers: f.for }));
   if (a.kind !== "audit" || (!a.reachable && !faults.length)) {
-    return { recheck: { status: "unverified", reason: bare(lead.reason.evidence), text: `${name}'s site did not answer the recheck just now, so the page goes ahead with what the list found.` }, audit: a };
+    return { recheck: { status: "unverified", reason: bare(lead.reason.evidence), text: `${md(name)}'s site did not answer the recheck just now, so the page goes ahead with what the list found.` }, audit: a };
   }
   const now = rankSignals(faults, s.offer);
   if (!now.reason) {
     return {
-      recheck: { status: "fixed", reason: null, text: `${name} seems to have fixed it: ${lower1(bare(lead.reason.evidence))} is no longer true, and nothing else on the site is worth a pitch. I didn't make a page and nothing was charged.` },
+      recheck: { status: "fixed", reason: null, text: `${md(name)} seems to have fixed what the list found ("${md(bare(lead.reason.evidence))}"), and nothing else on the site is worth a pitch. I didn't make a page and nothing was charged.` },
       audit: a,
     };
   }
@@ -47,11 +47,11 @@ export async function recheckLead(senderId: string, n: number, audit?: AuditResu
   await save(s.id, next);
   return {
     recheck: same
-      ? { status: "holds", reason: bare(now.reason.evidence), text: `Rechecked just now: ${lower1(bare(now.reason.evidence))}.` }
+      ? { status: "holds", reason: bare(now.reason.evidence), text: `Rechecked just now, and it still holds: ${md(lower1(bare(now.reason.evidence)))}.` }
       : {
           status: "changed",
           reason: bare(now.reason.evidence),
-          text: `Rechecked just now: ${lower1(bare(lead.reason.evidence))} no longer holds, but ${lower1(bare(now.reason.evidence))}. The proof page and your message lead with that instead.`,
+          text: `Rechecked just now: what the list found ("${md(bare(lead.reason.evidence))}") no longer holds, but this does: ${md(lower1(bare(now.reason.evidence)))}. The proof page and your message lead with that instead.`,
         },
     audit: a,
   };
