@@ -4,9 +4,7 @@ Frontage helps freelance web designers find a business they can reach, verify a 
 
 ## Demo
 
-[**▶ Watch the 48-second demo**](https://darinax2005x.github.io/lead-agent/) · [Download MP4](https://darinax2005x.github.io/lead-agent/Frontage.mp4)
-
-[![Watch Frontage in action. Two phone screens show a dental practice’s current website and the redesign a designer can share with its owner.](media/frontage-demo.jpg)](https://darinax2005x.github.io/lead-agent/)
+https://github.com/user-attachments/assets/bb87f871-8199-47b2-aa26-f2601fa19916
 
 A designer finds a Tucson dental practice with a phone number visitors can’t tap. Watch how Frontage turns that finding into a working call button and a single link for the owner. The chat is condensed and animated. The website captures are from the [live example](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU).
 
