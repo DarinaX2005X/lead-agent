@@ -6,7 +6,9 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Lead, Offer, Signal } from "@/lib/contracts";
 import { db } from "@/lib/db";
-import { searchPlaces, type Place } from "@/lib/places";
+import { searchAlternative } from "./alternative";
+import { budgetLeft } from "@/lib/places-budget";
+import { PlacesError, searchPlaces, type Place } from "@/lib/places";
 import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
@@ -34,6 +36,7 @@ export type SearchOutcome = {
   totalQualified: number; // places with a real reason
   droppedNoContact?: number; // qualified, but no way to reach them was published anywhere
   shownFrom: number; // 1-based number of the first lead shown
+  directory?: boolean;
   queries?: number; // Maps queries run
   basicShare?: number; // share of the businesses read from basic listings (no website, phone or rating known)
 };
@@ -101,13 +104,13 @@ type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal
 
 // Checks businesses as their listings arrive: each one's own site is fetched (and a failure confirmed or
 // set aside, lib/leads/verify.ts), scored, and ranked for what the freelancer sells.
-function makeChecker(offer: Offer, msLeft: () => number) {
+function makeChecker(offer: Offer, msLeft: () => number, directOnly = false) {
   const seen = new Map<string, Place>(); // one business often has two listings with the same site
   const checks: Promise<Scored>[] = [];
-  let browserChecks = 3; // real-browser checks of server errors per search
+  let browserChecks = directOnly ? 0 : 3; // real-browser checks of server errors per search
   // lookups for a business's real site per search: businesses looked up, and page fetches spent on it
   // (a planned search checks up to a few hundred businesses; most need no lookup at all)
-  let lookups = 60;
+  let lookups = directOnly ? 0 : 60;
   const budget: LookupBudget = { fetches: 300 };
   const add = (p: Place) => {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
@@ -135,7 +138,8 @@ function makeChecker(offer: Offer, msLeft: () => number) {
         if (p.website && !directoryOf(p.website)) {
           // slow sites are left unjudged ("not inspected"), never a stall: the answer must land in time
           const page = await fetchPage(p.website, { timeoutMs: Math.max(1500, Math.min(3500, msLeft() - 4500)), maxBytes: 1_500_000 });
-          const failed = Boolean(page.error) || (page.status ?? 200) >= 400 || !page.html;
+          const unconfirmed = directOnly && (!page.html || page.html.length < 500 || siteKey(page.finalUrl || p.website) !== siteKey(p.website));
+          const failed = unconfirmed || Boolean(page.error) || (page.status ?? 200) >= 400 || !page.html;
           const useBrowser = failed && (page.status ?? 0) >= 500 && browserChecks > 0;
           if (useBrowser) browserChecks--;
           // past the lookup budget a failure is simply not checked further, so it says nothing
@@ -149,7 +153,7 @@ function makeChecker(offer: Offer, msLeft: () => number) {
         const ranked = rankSignals(signals, offer);
         // where the designer can reach a business worth pitching: what its own home page published; its
         // contact page is read after the list has gone out (finishContacts), so the answer stays quick
-        const contacts = ranked.reason ? await gatherContacts(judged, p.website, 0).catch(() => undefined) : undefined;
+        const contacts = ranked.reason ? await gatherContacts(judged, p.website, directOnly ? Math.min(2000, msLeft() - 1800) : 0).catch(() => undefined) : undefined;
         // the name it goes by (a stuffed listing gives way to the name on its own site); none: not a lead
         const name = leadName(p.name, p.primaryType, p.address, judged?.html);
         return { place: seen.get(key) ?? p, ...ranked, contacts, name, owner: ranked.reason ? ownerFirstName(judged?.html) : null };
@@ -176,6 +180,8 @@ async function runQueries(args: {
   offerText: string;
   niche: string; // the label stored and shown ("tech companies and AI startups")
   city: string; // likewise ("Astana and Almaty")
+  directory?: Place[];
+  preview?: boolean; // local test only, never store contacts or schedule work
   queries: string[];
   pages: number;
   count: number;
@@ -189,7 +195,8 @@ async function runQueries(args: {
   const t0 = Date.now();
   const marks: string[] = [];
   const mark = (what: string) => marks.push(`${what} ${Date.now() - t0}`);
-  const checker = makeChecker(args.offer, msLeft);
+  const checker = makeChecker(args.offer, msLeft, Boolean(args.directory));
+  args.directory?.forEach(checker.add);
   let calls = 0;
   let firstError: unknown = null;
   let nextPageToken: string | null = null;
@@ -233,11 +240,13 @@ async function runQueries(args: {
   // a listing with no website that is really an office of a large company is not a lead; the listings are
   // known now, so that model call runs while the sites are still being checked
   const noSite = [...checker.seen.values()].filter((p) => !p.website || directoryOf(p.website)).map((p) => p.name);
-  const brandsCall = knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2000)));
+  const brandsCall = knownBrands(args.directory ? [] : noSite, Math.max(1500, Math.min(7000, msLeft() - 2000)));
   mark("listings");
   // a site still being checked when the answer is due is left out (not inspected), never waited for
-  const cutoff = new Promise<null>((r) => setTimeout(() => r(null), Math.max(0, msLeft() - 1500)));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cutoff = new Promise<null>((r) => { timer = setTimeout(() => r(null), Math.max(0, msLeft() - 1500)); });
   const scored = (await Promise.all(checker.checks.map((c) => Promise.race([c, cutoff])))).filter((x): x is Scored => x !== null);
+  clearTimeout(timer);
   mark("sites");
   const brands = await brandsCall;
   mark("brands");
@@ -271,22 +280,24 @@ async function runQueries(args: {
   mark("openers");
   console.log(`search timing (ms): ${marks.join(", ")}, ${checker.seen.size} businesses, ${calls} Maps pages, deadline left ${msLeft()}`);
   const searchId = randomBytes(8).toString("hex");
-  // "pitch 3" and "more" read this record, so a failed write is tried again
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const ok = await db()`
-      insert into searches (id, sender_id, session_id, offer, offer_text, niche, city, leads, shown, next_page_token)
-      values (${searchId}, ${args.senderId}, ${args.sessionId ?? null}, ${args.offer}, ${args.offerText}, ${args.niche}, ${args.city},
-              ${JSON.stringify(stored)}::jsonb, ${shownCount}, ${nextPageToken})
-      on conflict (id) do nothing`.then(
-      () => true,
-      (e) => (console.error("search not stored", (e as Error).message), false),
-    );
-    if (ok) break;
-    await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+  if (!args.preview) {
+    // "pitch 3" and "more" read this record, so a failed write is tried again
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ok = await db()`
+        insert into searches (id, sender_id, session_id, offer, offer_text, niche, city, leads, shown, next_page_token)
+        values (${searchId}, ${args.senderId}, ${args.sessionId ?? null}, ${args.offer}, ${args.offerText}, ${args.niche}, ${args.city},
+                ${JSON.stringify(stored)}::jsonb, ${shownCount}, ${nextPageToken})
+        on conflict (id) do nothing`.then(
+        () => true,
+        (e) => (console.error("search not stored", (e as Error).message), false),
+      );
+      if (ok) break;
+      await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+    }
+    laterContacts(searchId, stored);
+    // a search with a proper list is kept, so asking again (or a designer out of lookups) gets it at once
+    if (!args.directory && stored.length >= 3) await keepSearch({ niche: args.niche, city: args.city, offer: args.offer, offerText: args.offerText, leads: stored });
   }
-  laterContacts(searchId, stored);
-  // a search with a proper list is kept, so asking again (or a designer out of lookups) gets it at once
-  if (stored.length >= 3) await keepSearch({ niche: args.niche, city: args.city, offer: args.offer, offerText: args.offerText, leads: stored });
 
   return {
     searchId,
@@ -299,6 +310,7 @@ async function runQueries(args: {
     totalQualified: stored.length,
     droppedNoContact: named.length - qualified.length,
     shownFrom: 1,
+    directory: Boolean(args.directory),
     queries: Math.min(args.queries.length, Math.max(1, calls)),
     basicShare: checker.seen.size ? [...checker.seen.values()].filter((p) => p.full === false).length / checker.seen.size : 0,
   };
@@ -326,6 +338,19 @@ function laterContacts(searchId: string, stored: StoredLead[]): void {
   }
 }
 
+type DirectoryQuery = {
+  senderId: string; sessionId?: string; offer: Offer; offerText: string;
+  niche: string; city: string; count: number; deadline: number;
+};
+
+// Open directory records supply only the candidates. Every search reads the actual sites again.
+export async function runDirectorySearch(args: DirectoryQuery, preview = false): Promise<SearchOutcome | null> {
+  if (args.offer === "reviews") return null;
+  const directory = await searchAlternative(args.niche, args.city, 1000);
+  if (!directory.length) return null;
+  return runQueries({ ...args, directory, preview, queries: [], pages: 0, target: 0, maxCalls: 0 });
+}
+
 // One kind of business in one city. Google orders by prominence and its first 20 are the most established
 // businesses, which rarely need help, so up to 3 pages are read, and alongside them "small …", which brings
 // up the independent businesses whose sites most often need the work.
@@ -343,7 +368,22 @@ export async function runSearch(args: {
 }): Promise<SearchOutcome> {
   const queries = [`${args.niche} in ${args.city}`];
   if (!args.mainOnly && /^[\x20-\x7e]+$/.test(args.niche) && !/^(small|independent|local)\b/i.test(args.niche)) queries.push(`small ${args.niche} in ${args.city}`);
-  return runQueries({ ...args, queries, pages: args.maxCalls === 1 ? 1 : 3, target: 999, maxCalls: args.maxCalls ?? 4, firstPagesTogether: true });
+  if (!args.mainOnly && args.offer !== "reviews") {
+    const remaining = await budgetLeft().catch(() => null);
+    if (remaining?.text_enterprise.today === 0) {
+      const local = await runDirectorySearch(args);
+      if (local) return local;
+    }
+  }
+  try {
+    return await runQueries({ ...args, queries, pages: args.maxCalls === 1 ? 1 : 3, target: 999, maxCalls: args.maxCalls ?? 4, firstPagesTogether: true });
+  } catch (error) {
+    if (error instanceof PlacesError && ["quota", "not_configured", "upstream"].includes(error.code)) {
+      const local = await runDirectorySearch(args);
+      if (local) return local;
+    }
+    throw error;
+  }
 }
 
 const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);

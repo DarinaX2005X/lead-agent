@@ -1,6 +1,6 @@
-// Where a designer can reach a business: only what the business itself published. Its phone comes live
+// Where a designer can reach a business: only what the business itself published. Its Google phone comes live
 // from its Google listing (never stored); from its own website (the home page, then its contact page)
-// come a business email, a contact form, and its Instagram, Facebook, LinkedIn and WhatsApp. Emails are
+// come a published tel: link, a business email, a contact form, and its Instagram, Facebook, LinkedIn and WhatsApp. Emails are
 // never guessed, and nothing is taken from third-party sites.
 // Pure parts (contactsFromPage, rankChannels, describe) have no I/O and are unit-tested.
 import { fetchPage, type PageFetch } from "@/lib/safe-fetch";
@@ -8,7 +8,7 @@ import { fetchPage, type PageFetch } from "@/lib/safe-fetch";
 // listing: only the business's Google Maps listing (its phone is shown there), for a search kept from earlier
 export type ChannelKind = "email" | "form" | "whatsapp" | "instagram" | "facebook" | "linkedin" | "phone" | "listing";
 export type Channel = { kind: ChannelKind; value: string; url: string | null };
-// Stored with a lead and a pitch: what the site published (the phone is added live, see withPhone)
+// Stored with a lead and a pitch: what the site published (a listing phone is added live, see withPhone)
 // later: the site's contact page, not read yet (the list went out first); finishContacts reads it.
 export type Contacts = { channels: Channel[]; checked: string[]; later?: string | null };
 
@@ -82,7 +82,15 @@ export function contactsFromPage(html: string, pageUrl: string): { channels: Cha
   const add = (c: Channel | null) => {
     if (c && !out.some((x) => x.kind === c.kind && x.value.toLowerCase() === c.value.toLowerCase())) out.push(c);
   };
-  const body = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ");
+  const body = html.replace(/<!--[\s\S]*?-->/g, " ").replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ");
+  // Use the published dial target, never an invoice number or digits extracted from prose.
+  for (const m of body.matchAll(/<a\b[^>]*?\shref\s*=\s*["']tel:([^"']{1,48})["']/gi)) {
+    const value = decode(m[1]).trim();
+    if (!/^\+?[\d(). -]+$/.test(value)) continue;
+    const digits = value.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15 || /^(\d)\1+$/.test(digits)) continue;
+    add({ kind: "phone", value, url: "tel:" + (value.startsWith("+") ? "+" : "") + digits });
+  }
   const siteHost = hostOf(pageUrl);
   let contactPage: string | null = null;
   let aboutPage: string | null = null;

@@ -1,6 +1,7 @@
 // The proof page: one business's site on a phone today, next to the same business rebuilt from its
 // own data, with the owner's one-tap answer. Public, no sign-in, addressed to the owner.
 // Places content (name, rating, reviews, hours, photo) is fetched live here and never stored.
+import { ALTERNATIVE_SOURCE } from "@/lib/leads/alternative";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cookies, headers } from "next/headers";
@@ -247,7 +248,9 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
               </p>
             ) : null}
             <p className="ft-small ft-quiet">
-              {inv
+              {p.place_id?.startsWith("alt:")
+                ? "Preview based on " + host + ". Business directory: " + ALTERNATIVE_SOURCE + "."
+                : inv
                 ? `Could be: a preview built from ${host}, with its own words, photos and ${inv.items.length ? "items" : "pages"}${place ? ", and its Google listing. Rating, reviews, hours and listing photos: Google Maps." : "."}`
                 : place
                   ? `Could be: a preview built from ${p.makeover?.services.length ? `${name}'s own website and ` : ""}its Google listing. Name, rating, reviews, hours and photos: Google Maps.`

@@ -6,7 +6,8 @@
 import "server-only";
 import type { AgentMessage, AgentReply, Offer } from "@/lib/contracts";
 import { quickParse, defaultOfferText } from "@/lib/leads/parse";
-import { latestSearch } from "@/lib/leads/search";
+import { searchAlternative } from "@/lib/leads/alternative";
+import { latestSearch, runDirectorySearch } from "@/lib/leads/search";
 import { askFallback, loadKnown, saveKnown, startingNiche, understand, type Filter, type Known } from "@/lib/agent/conversation";
 import { PlacesError } from "@/lib/places";
 import { findByName } from "@/lib/pitch/place";
@@ -18,8 +19,9 @@ import { exportUrl, findPitch, pipelineFor } from "@/lib/agent/pipeline";
 import { markSent, markWon } from "@/lib/agent/pipeline-store";
 import { esc, kitFor, kitText } from "@/lib/agent/kit";
 import { getPitch } from "@/lib/pitch/store";
-import { EXAMPLE, md } from "@/lib/agent/format";
-import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
+import { EXAMPLE, formatLeads, md } from "@/lib/agent/format";
+import { compareSites, comparisonSites, COMPARE_HINT } from "./compare";
+import { auditSite, QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
 import { findMemory, usable, whenSaid } from "@/lib/leads/memory";
 import { budgetLeft } from "@/lib/places-budget";
@@ -30,7 +32,7 @@ const PITCH_WAIT_MS = 9_000;
 
 export const PRICE_LINE = "Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that, 10 more proof pages are $19 in FET, and they never expire.";
 
-const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check, and make each owner a proof page with a free redesign and the message to send. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get its proof page. You can also paste any website, like "redesign joesplumbing.com". ${PRICE_LINE}`;
+const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check, and make each owner a proof page with a free redesign and the message to send. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get its proof page. You can also paste any website, like "redesign joesplumbing.com". ${COMPARE_HINT} For a fresh directory check, try "open data: plumbers in Phoenix". ${PRICE_LINE}`;
 
 // The designer's own pipeline as a reply with its card.
 async function pipelineReply(senderId: string, started: number): Promise<AgentReply> {
@@ -104,9 +106,8 @@ const runHere: Exec = async (j, msg, started) => {
     const r = await studioStart(msg.senderId, j.job.op === "site" ? { url: j.job.url } : { target: j.job.target }, started + PITCH_WAIT_MS);
     return { kind: r.kind, text: r.text, elapsedMs: Date.now() - started };
   }
-  // the single agent has no separate audit: a pasted address gets its proof page
-  const r = await studioStart(msg.senderId, { url: j.job.url }, started + PITCH_WAIT_MS);
-  return { kind: r.kind, text: r.text, elapsedMs: Date.now() - started };
+  const r = await auditSite(j.job.url);
+  return { kind: r.kind === "audit" ? "status" : r.kind, text: r.text, elapsedMs: Date.now() - started };
 };
 
 const handOn: Exec = async (j, _msg, started) => ({ kind: "dispatch", dispatch: j, elapsedMs: Date.now() - started });
@@ -181,6 +182,8 @@ async function upfront(j: Job): Promise<Job> {
   if (kept && usable(kept) >= 3) return { ...j, say: `It ran this search ${whenSaid(kept.searched_at)}, so the list comes straight from that, with no new lookup.` };
   const left = await budgetLeft().catch(() => null);
   if (!left) return j;
+  if (left.text_enterprise.today === 0 && q.offer !== "reviews" && (await searchAlternative(q.niche, q.city, 1000)).length)
+    return { ...j, say: "Detailed Maps searches are used up today. Scout is checking websites from Overture Maps for this search." };
   if (left.text_enterprise.today + left.text_pro.today === 0)
     return { ...j, say: `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so it will show the closest search it ran earlier instead. Scoring a website or making its proof page needs no lookup, so you can still paste any address.` };
   if (left.text_enterprise.today === 0)
@@ -221,7 +224,8 @@ async function resolveTarget(msg: AgentMessage, ref: PitchRef): Promise<{ target
       };
     return { target: { placeId: lead.placeId, leadN: lead.n, searchId: s.id, offer: s.offer, niche: s.niche, reason: lead.reason, others: lead.others, opener: lead.opener || null }, name: null };
   }
-  const found = await findByName(ref.name, s?.city ?? null, msg.senderId);
+  const local = s?.leads.find(l => l.placeId.startsWith("alt:") && l.brand?.toLowerCase() === ref.name.toLowerCase());
+  const found = local ? { placeId: local.placeId, name: local.brand! } : await findByName(ref.name, s?.city ?? null, msg.senderId);
   if (!found) return { clarify: `I couldn't find "${md(ref.name)}" on Google Maps${s ? ` near ${md(s.city)}` : ""}. Say its number from the list, like "pitch 3", or its full name and city.` };
   const lead = s?.leads.find((l) => l.placeId === found.placeId);
   return {
@@ -248,6 +252,20 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
   // the intake form an orchestrator can show with a question, filled with what is already known
   const intake = (k?: Partial<Known>) => ({ kind: "intake", offer: k?.offer ?? null, niche: k?.niche ?? null, city: k?.city ?? null });
   try {
+    if (/^open data\b/i.test(msg.text.trim())) {
+      const parts = msg.text.trim().match(/^open data:?\s+([\p{L} &'-]{2,48})\s+in\s+([\p{L} ,.'-]{2,64})$/iu);
+      const example = 'Try "open data: plumbers in Phoenix". This checks websites from Overture Maps without spending a Google lookup.';
+      if (!parts) return reply("clarify", example);
+      const result = await runDirectorySearch({ senderId: msg.senderId, sessionId: msg.sessionId, offer: "website",
+        offerText: "a better website", niche: parts[1].trim(), city: parts[2].trim(), count: 5, deadline: started + 9000 });
+      if (!result) return reply("clarify", "This category and city aren't in my open directory. " + example + " " + COMPARE_HINT);
+      return reply("leads", formatLeads(result, false));
+    }
+    const sites = comparisonSites(msg.text);
+    if (sites) {
+      if (!sites.length) return reply("clarify", "Give me two to five different public domains. " + COMPARE_HINT);
+      return reply("status", await compareSites(sites, url => auditSite(url, 5000)));
+    }
     const mine = await designerTurn(msg, started);
     if (mine) return mine;
     const signer = parseSigner(msg.text);
@@ -264,7 +282,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
     // a website named in the message: its score, or its proof page with a redesign
     const site = parseSiteRef(msg.text);
     if (site) {
-      const wantsRedesign = /\b(redesign|re-design|rebuild|pitch|proof|mock|could)\b/i.test(msg.text);
+      const wantsRedesign = /\b(redesign|re-design|rebuild|pitch|proof|mock|could)\b/i.test(msg.text.replace(site, ""));
       // a bare address or "check it" gets the score first, with the redesign one tap away
       if (!wantsRedesign)
         return exec({ to: "auditor", job: { url: site }, say: `It is checking ${site} the way a visitor's browser loads it.` }, msg, started);

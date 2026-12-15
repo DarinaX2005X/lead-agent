@@ -20,7 +20,7 @@ import { PlacesError } from "@/lib/places";
 
 // Google Maps lookups stay inside Google's free allowance (lib/places-budget.ts); past today's share, this.
 export const QUOTA_TEXT =
-  "I've used today's share of Google Maps lookups. Frontage stays inside Google's free allowance, so a new search opens again tomorrow. Searches you have already run still work, and I can score or redesign any website you paste.";
+  "I've used today's share of Google Maps lookups. Frontage stays inside Google's free allowance, so a new search opens again tomorrow. Searches you have already run still work, or say \"compare johnsonroofingaz.com azroofbusters.com\" for a live check of your own shortlist without Maps.";
 import { baseUrl, pageUrl, runCapture, senderUrl, startPitch, startUrlPitch, type PitchTarget } from "@/lib/pitch/run";
 import { runDesign } from "@/lib/pitch/design";
 import { claimStale, failStale, getPitch, getSigner, type PitchRow } from "@/lib/pitch/store";
@@ -36,7 +36,7 @@ import { db } from "@/lib/db";
 import type { StoredLead } from "@/lib/leads/search";
 import type { Signal } from "@/lib/contracts";
 import { pitchName } from "@/lib/agent/names";
-import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, md, siteImage, type LeadOut } from "@/lib/agent/format";
+import { EXAMPLE, businessSource, bare, formatLeads, hasMore, leadBlock, leadOut, md, siteImage, type LeadOut } from "@/lib/agent/format";
 
 // ---------- scout ----------
 
@@ -193,7 +193,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
         throw e;
       }
       // a thin list on a day with few lookups left: the closest earlier search may serve better
-      if (o.leads.length < 3) {
+      if (!o.directory && o.leads.length < 3) {
         const near = await fromClosest(senderId, sessionId, s.niche, s.city, s.offer, s.count ?? 5, started, o.leads.length);
         if (near) return near;
       }
@@ -243,7 +243,7 @@ async function filtered(senderId: string, filter: Filter, started: number, note 
   if (!leads.length)
     return { ...none("leads", `This search found no ${md(s.niche)} in ${md(s.city)} ${FILTER_WORDS[filter]}. A smaller town nearby or another kind of business may have some.`, started), ...base };
   const head = `**${md(s.niche.charAt(0).toUpperCase() + s.niche.slice(1))} in ${md(s.city)} ${FILTER_WORDS[filter]}** (${leads.length}${total > leads.length ? ` of ${total}` : ""}, with their numbers from the list)`;
-  const text = [head, ...leads.map(leadBlock), `Say **"pitch #${leads[0].n}"** for a proof page and the email. _Business data: Google Maps._`].join("\n\n");
+  const text = [head, ...leads.map(leadBlock), `Say **"pitch #${leads[0].n}"** for a proof page and the email. _Business data: ${businessSource(leads)}._`].join("\n\n");
   return { kind: "leads", text: note + text, leads: leads.map(leadOut), ...base, elapsedMs: Date.now() - started };
 }
 
@@ -283,7 +283,7 @@ export function scoreFrom(findings: { severity: number }[], reachable: boolean):
 export function normalizeUrl(raw: string): URL | null {
   try {
     const u = new URL(/^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`);
-    if (!/\.[a-z]{2,}$/i.test(u.hostname)) return null;
+    if (u.username || u.password || !/\.[a-z]{2,}$/i.test(u.hostname)) return null;
     u.hash = "";
     return u;
   } catch {
@@ -291,14 +291,14 @@ export function normalizeUrl(raw: string): URL | null {
   }
 }
 
-export async function auditSite(raw: string): Promise<AuditResult> {
+export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditResult> {
   const started = Date.now();
   const empty = { url: null, finalUrl: null, host: null, reachable: false, score: null, grade: null, findings: [], facts: { https: null, copyrightYear: null, builtForPhones: null, booking: null, generator: null, loadMs: null }, image: null };
   const u = normalizeUrl(raw);
   if (!u) return { kind: "clarify", text: `"${raw.slice(0, 80)}" doesn't look like a public website address. Send the full address, like https://example.com.`, ...empty, elapsedMs: Date.now() - started };
   // a site that answers slowly over http but not https still gets read
-  let page = await fetchPage(u.href, { timeoutMs: 6000, maxBytes: 1_500_000 });
-  if (page.error && page.error !== "blocked" && u.protocol === "https:") {
+  let page = await fetchPage(u.href, { timeoutMs, maxBytes: 1_500_000 });
+  if (timeoutMs >= 6000 && page.error && page.error !== "blocked" && u.protocol === "https:") {
     const plain = await fetchPage(u.href.replace(/^https:/, "http:"), { timeoutMs: 4000, maxBytes: 1_500_000 });
     if (!plain.error) page = plain;
   }
@@ -316,13 +316,13 @@ export async function auditSite(raw: string): Promise<AuditResult> {
   const lines = [
     `**${host}: ${score}/100 (${grade})**`,
     !sig.reachable
-      ? `The site did not load for me (${page.error === "timeout" ? "no answer within 6 seconds" : page.error === "dns_failed" ? "the address does not resolve" : page.status ? `HTTP ${page.status}` : "no answer"}), so a visitor sees an error instead of the business.`
+      ? `The site did not load for me (${page.error === "timeout" ? "no answer within the time limit" : page.error === "dns_failed" ? "the address does not resolve" : page.status ? `HTTP ${page.status}` : "no answer"}). I couldn’t verify what visitors see. Try again before pitching a fix.`
       : findings.length
         ? `What a visitor's browser shows, worst first:\n${findings.map((f) => `- ${f.evidence}.`).join("\n")}`
-        : `Nothing clearly broken: it loads over HTTPS, is built for phones and its footer is current.`,
+        : `I found no clear issue in the homepage checks I ran.`,
     [
       facts.loadMs !== null ? `The server sent the page in ${(facts.loadMs / 1000).toFixed(1)} s` : null,
-      sig.generator ? `built with ${sig.generator}` : null,
+      sig.generator ? `built with ${md(sig.generator)}` : null,
       sig.bookingProvider ? `online booking through ${sig.bookingProvider}` : sig.reachable && sig.signals.some((x) => x.id === "no_online_booking") ? "no online booking on the homepage" : null,
     ]
       .filter(Boolean)

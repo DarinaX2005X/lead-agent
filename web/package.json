@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "try:local": "npx --yes tsx@4.23.16 --conditions=react-server scripts/try-frontage.ts",
     "check": "node scripts/check.mjs",
     "check:prod": "node scripts/check.mjs https://lead-agent-mu.vercel.app",
     "db:migrate": "node scripts/migrate.mjs",

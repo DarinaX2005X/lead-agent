@@ -132,11 +132,15 @@ function openText(cur: Raw["currentOpeningHours"], offsetMin: number | undefined
 
 // What a business's details are, from the cache first; a call only when nothing fresh is kept.
 async function fetchDetails(placeId: string | null, timeoutMs: number): Promise<PlaceDetails | null> {
-  if (!placeId || !env.googleMapsKey || !/^[\w-]{10,300}$/.test(placeId)) return null;
+  if (placeId?.startsWith("alt:")) {
+    const place = await knownPlace(placeId);
+    return place ? { ...place, open: null, hours: [], reviews: [], photoName: null, photoCredit: null, photos: [] } : null;
+  }
+  if (!placeId || !/^[\w-]{10,300}$/.test(placeId)) return null;
   const kept = await cacheMany<PlaceDetails & { basic?: boolean }>([`d:${placeId}`, `db:${placeId}`], PLACE_TTL_MS);
   const full = kept.get(`d:${placeId}`);
   if (full) return full;
-  if (await takeBudget("details_atmosphere")) {
+  if (env.googleMapsKey && await takeBudget("details_atmosphere")) {
     const d = await callDetails(placeId, FIELDS, timeoutMs);
     if (d) {
       await remember(`d:${placeId}`, d);
@@ -147,7 +151,7 @@ async function fetchDetails(placeId: string | null, timeoutMs: number): Promise<
   const basic = kept.get(`db:${placeId}`) ?? null;
   const listing = await knownPlace(placeId);
   let pro = basic;
-  if (!pro && (await takeBudget("details_pro"))) {
+  if (!pro && env.googleMapsKey && (await takeBudget("details_pro"))) {
     pro = await callDetails(placeId, PRO_FIELDS, timeoutMs);
     if (pro) await remember(`db:${placeId}`, pro);
   }

@@ -90,3 +90,11 @@ describe("published contacts", () => {
     assert.match(mail.text, /^Subject: S/);
   });
 });
+
+it("reads only published dial links, excluding numbers in comments, scripts and prose", () => {
+  const links = contactsFromPage(
+    '<!-- <a href="tel:1122334455"> --><script>let t = "tel:123456789"</script>Order 12345678' +
+    '<a href="tel:1234567?foo=1">Bad</a><a href="tel:+1 (480) 555-0110">Call</a>', "https://example.com"
+  );
+  assert.deepEqual(links.channels, [{ kind: "phone", value: "+1 (480) 555-0110", url: "tel:+14805550110" }]);
+});

@@ -1,6 +1,7 @@
 // How leads read in chat (Markdown) and as data for the agents' cards. Shared by the single-agent
 // reply (/api/agent/message) and the scout agent's job route (/api/agent/scout).
 import "server-only";
+import { ALTERNATIVE_SOURCE } from "@/lib/leads/alternative";
 import type { Lead } from "@/lib/contracts";
 import type { SearchOutcome } from "@/lib/leads/search";
 import { baseUrl } from "@/lib/pitch/run";
@@ -34,16 +35,20 @@ export function leadBlock(l: Lead): string {
     `**${l.n}. ${md(l.name)}**: ${md(facts.join(" · "))}`,
     `**Reach them:** ${describe(channelsOfLead(l))}`,
     `**Why:** ${md(bare(l.reason.evidence))}.${l.others.length ? ` Also: ${md(l.others.map((o) => lower1(bare(o.evidence))).join("; "))}.` : ""}`,
-    `**First line:** "${md(l.opener)}"`,
+    `**After your proof page is ready:** "${md(l.opener)}"`,
   ].join("\n");
 }
+
+export const businessSource = (leads: Pick<Lead, "placeId">[]) =>
+  leads.some(l => l.placeId.startsWith("alt:")) ? ALTERNATIVE_SOURCE : "Google Maps";
 
 export function formatLeads(raw: SearchOutcome, isMore: boolean, pitchWord = "pitch"): string {
   const o = { ...raw, niche: md(raw.niche), city: md(raw.city), offerText: md(raw.offerText) };
   if (!o.leads.length) {
+    if (o.directory) return "I checked " + o.totalFound + " websites for " + o.niche + " in " + o.city + " from " + ALTERNATIVE_SOURCE + ". None had both a clear issue I could verify and a public contact. Try another category or compare websites you already know.";
     return isMore
       ? `That was everything with a clear reason from this search. Try another city or a nearby niche, for example "${o.niche} in a neighbouring city".`
-      : `I checked ${o.totalFound} businesses (${o.niche} in ${o.city}${(o.queries ?? 1) > 1 ? `, ${o.queries} Google Maps searches` : ""}) and none of them shows something you could honestly offer to fix: their sites are current and work on phones. Try another kind of business or a smaller town, where fewer businesses have invested in their site.`;
+      : `I checked ${o.totalFound} businesses (${o.niche} in ${o.city}${(o.queries ?? 1) > 1 ? `, ${o.queries} Google Maps searches` : ""}) and found no business with both a verified reason to reach out and a public contact. Try another kind of business or a smaller town, where fewer businesses have invested in their site.`;
   }
   const head = isMore
     ? `**More ${o.niche} in ${o.city}** (${o.shownFrom}–${o.shownFrom + o.leads.length - 1} of ${o.totalQualified})`
@@ -51,7 +56,7 @@ export function formatLeads(raw: SearchOutcome, isMore: boolean, pitchWord = "pi
   const tail = [
     `Say **"${pitchWord} #${o.leads[0].n}"** and I'll open their site on a phone in a real browser, measure it, and write the email with a proof page.`,
     hasMore(o) ? `Say **"more"** for the next ones.` : null,
-    `_Business data: Google Maps._`,
+    `_Business data: ${businessSource(o.leads)}._`,
   ].filter(Boolean);
   return [head, ...o.leads.map(leadBlock), tail.join(" ")].join("\n\n");
 }

@@ -3,6 +3,7 @@
 // the full listing (Enterprise SKU) to the basic one (Pro SKU) when the day's full calls are spent.
 // Pages show the data with "Google Maps" attribution.
 import "server-only";
+import { alternativePlace } from "@/lib/leads/alternative";
 import { env } from "@/lib/env";
 import { takeQuota } from "@/lib/db";
 import { cached, cacheMany, DAY_MS, rememberMany, takeBudget } from "@/lib/places-budget";
@@ -92,16 +93,12 @@ export async function searchPlaces(
   const key = (tier: "e" | "p") => `ts:${tier}:${q}#${page}`;
   const full = await cached<Found>(key("e"), SEARCH_TTL_MS);
   if (full) return { ...full, tier: "full", fromCache: true };
-  // a later page needs Google's token for this run; a cached first page has an old one, so it is asked fresh
+  // Even a cached basic page used to spend the sender's daily allowance.
+  const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
+  if (basic) return { ...basic, tier: "basic", fromCache: true };
   if (await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) {
-    // the few full calls go to the main query of a search; its extra phrasings take the basic listing
     if (opts.spendFull !== false && (await takeBudget("text_enterprise", senderId))) return { ...(await ask(query, FIELDS, opts, key("e"), true)), tier: "full", fromCache: false };
-    const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
-    if (basic) return { ...basic, tier: "basic", fromCache: true };
     if (await takeBudget("text_pro", senderId)) return { ...(await ask(query, PRO_FIELDS, opts, key("p"), false)), tier: "basic", fromCache: false };
-  } else {
-    const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
-    if (basic) return { ...basic, tier: "basic", fromCache: true };
   }
   throw new PlacesError("quota");
 }
@@ -133,6 +130,7 @@ async function ask(query: string, fields: string[], opts: { pageToken?: string; 
 
 // A business seen in a search, by id, without a call: the full listing if one was cached, else the basic one.
 export async function knownPlace(placeId: string): Promise<Place | null> {
+  if (placeId.startsWith("alt:")) return alternativePlace(placeId);
   const m = await cacheMany<Place>([`p:${placeId}`, `pp:${placeId}`], PLACE_TTL_MS);
   return m.get(`p:${placeId}`) ?? m.get(`pp:${placeId}`) ?? null;
 }
