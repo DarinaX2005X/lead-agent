@@ -4,7 +4,7 @@
 import { ButtonLink, TextLink } from "@/components/ui/Button";
 import { Logo, Mark } from "@/components/ui/Mark";
 import { CopyRequest } from "./CopyRequest";
-import { AGENT_URL, HERO_SLUG, SOURCE_URL } from "./config";
+import { AGENT_URL, AUDITOR_URL, HERO_SLUG } from "./config";
 
 // The opening's pair: there the name stands at poster scale, here the split storefront does, half as it is
 // today and half as it could be, standing on the footer's deep band, with the first message beside it.
@@ -52,6 +52,11 @@ export function Footer() {
               </TextLink>
             </li>
             <li>
+              <TextLink href={AUDITOR_URL} target="_blank" rel="noopener">
+                Open Frontage Site Auditor
+              </TextLink>
+            </li>
+            <li>
               <TextLink href="/#how">How it works</TextLink>
             </li>
             <li>
@@ -78,12 +83,7 @@ export function Footer() {
               </TextLink>
             </li>
             <li className="ft-body">Sites are opened in Chrome inside a Luxor sandbox</li>
-            <li className="ft-body">Business names, ratings and reviews come from Google Maps</li>
-            <li>
-              <TextLink href={SOURCE_URL} target="_blank" rel="noopener">
-                Source code on GitHub
-              </TextLink>
-            </li>
+            <li className="ft-body">Listings come from Google Maps or Overture Maps. Ratings and reviews come from Google Maps.</li>
           </ul>
         </div>
         <div className="lp-foot__col lp-foot__col--owner">

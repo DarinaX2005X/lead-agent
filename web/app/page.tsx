@@ -50,6 +50,7 @@ export default async function Home() {
       <main>
         <Hero proof={data.hero} />
         {data.search && data.hero && data.search.leads.length ? <Talk search={data.search} hero={data.hero} /> : null}
+        {!data.search?.leads.length ? <span id="how" /> : null}
         {data.hero ? <Scan proof={data.hero} /> : null}
         <Proofs proofs={data.proofs} />
         <Owner business={data.hero?.name ?? "a local business"} />

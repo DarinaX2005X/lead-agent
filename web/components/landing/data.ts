@@ -45,7 +45,7 @@ type StoredLead = { n: number; placeId: string; reason?: { evidence?: string } |
 function cleanTitle(t: string | null): string | null {
   if (!t) return null;
   const first = t.split(/\s[|:-]\s/)[0].trim();
-  return first.length > 2 && !/^(home|welcome|index)$/i.test(first) ? first : null;
+  return first.length > 2 && first.length <= 46 && !/^(home|welcome|index|page not found|not found|error|404)$/i.test(first) ? first : null;
 }
 
 // the name the proof page and /work show (a listing name stuffed with search words is shortened there)

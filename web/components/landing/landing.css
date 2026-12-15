@@ -44,7 +44,7 @@
   transition: transform var(--t-light) var(--ease-out);
 }
 .lp-hero::after { inset: 0; background: var(--grain); }
-.lp-hero__sentinel { position: absolute; top: var(--s-9); left: 0; width: 1px; height: 1px; }
+.lp-hero__sentinel { position: absolute; top: 6px; left: 0; width: 1px; height: 1px; }
 .lp-hero__stage {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -53,7 +53,8 @@
 }
 .lp-hero__name {
   grid-column: 1 / -1;
-  font-size: min(31vw, 452px);
+  font-size: min(27.5vw, 400px);
+  letter-spacing: -0.012em;
   line-height: 0.8;
   margin: var(--s-2) 0 0 -0.035em;
   white-space: nowrap;
@@ -62,19 +63,37 @@
 }
 .lp-hero__words { grid-column: 1 / 7; display: grid; gap: var(--s-4); align-content: start; padding: var(--s-6) 0 calc(var(--s-9) + var(--s-6)); position: relative; z-index: 3; }
 .lp-hero__line { max-width: 560px; }
-.lp-hero__act { display: grid; gap: var(--s-3); justify-items: start; margin-top: var(--s-3); }
+.lp-hero__act { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); justify-items: start; }
+.lp-hero__act .ft-switch { min-width: min(100%, 280px); }
+.lp-site { display: grid; gap: var(--s-2); width: 100%; min-width: 0; }
+.lp-site label { display: grid; gap: var(--s-2); min-width: 0; }
+.lp-site input {
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-control);
+  background: var(--surface-inset);
+  color: var(--text);
+  border: 2px solid var(--line-strong);
+}
+.lp-site input::placeholder { color: var(--text-quiet); }
+.lp-site input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.lp-site input[aria-invalid="true"] { border-color: var(--fail); }
+.lp-site:has(input[aria-invalid="true"]) .ft-small { color: var(--fail); }
+.lp-site .lp-ask { flex-wrap: nowrap; }
+.lp-site .lp-ask__bubble { overflow-wrap: anywhere; min-width: 0; }
 .lp-hero__go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-1); }
 
 .lp-hero__pair { grid-column: 7 / 13; position: relative; min-height: 560px; }
 .lp-hero__today,
 .lp-hero__could { position: absolute; transition: transform var(--t-light) var(--ease-out); }
-.lp-hero__today { left: 6%; top: var(--s-8); transform: translate(calc(var(--px, 0) * 7px), calc(var(--py, 0) * 4px)) rotate(-5deg); transform-origin: 50% 100%; }
+.lp-hero__today { left: 6%; top: calc(var(--s-8) + var(--s-3)); transform: translate(calc(var(--px, 0) * 7px), calc(var(--py, 0) * 4px)) rotate(-5deg); transform-origin: 50% 100%; }
 .lp-hero__could { right: 3%; top: calc(var(--s-7) * -1); z-index: 2; transform: translate(calc(var(--px, 0) * 16px), calc(var(--py, 0) * 9px)); }
 .lp-hero .ft-phone::after { display: none; }
 .lp-hero__tag { position: absolute; z-index: 3; margin: 0; white-space: nowrap; }
-.lp-hero__tag--today { left: 6%; top: var(--s-5); color: var(--text-quiet); }
+.lp-hero__tag--today { left: 6%; top: 40px; color: var(--text-quiet); }
 /* "Could be" stands beside its phone, on the same line as "Today", and moves with it */
-.lp-hero__tag--could { right: calc(100% + var(--s-4)); top: calc(var(--s-7) + var(--s-5)); color: var(--yellow); }
+.lp-hero__tag--could { right: calc(100% + var(--s-4)); top: calc(var(--s-7) + 40px); color: var(--yellow); }
 /* the pair opens the real proof page it shows; its crop corners open on hover like any lit phone */
 .lp-hero__pairlink { position: absolute; z-index: 4; inset: calc(var(--s-7) * -1) 0 0 0; border-radius: var(--r-board); }
 .lp-hero__pair:has(.lp-hero__pairlink:hover) .lp-hero__could .ft-crop i[data-c="tl"] { transform: translate(-4px, -4px); }

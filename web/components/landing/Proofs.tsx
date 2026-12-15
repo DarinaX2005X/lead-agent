@@ -56,7 +56,9 @@ export function Proofs({ proofs }: { proofs: LandingProof[] }) {
           <h2 className="ft-sign-l" id="lp-proofs-title">
             Pages it has made for real businesses
           </h2>
-          <p className="ft-body-l ft-quiet">Each page is addressed to the owner and opens without a sign-in. Open one to see exactly what the owner sees.</p>
+          <p className="ft-body-l ft-quiet">
+            Edit the words, photos and sections in your private editor. Then send the owner a link they can open without signing in. These are the pages owners see.
+          </p>
         </header>
         <div className="lp-proofs__grid" data-count={proofs.length}>
           <ProofCard p={first} size="l" />

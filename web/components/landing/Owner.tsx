@@ -21,7 +21,7 @@ export function Owner({ business }: { business: string }) {
             <p className="lp-bubble lp-bubble--ink ft-body-l">how are my pitches?</p>
             <p className="ft-body">
               Ask this any time. Frontage goes through every page you sent and tells you how often it was opened, how long it was looked at and which button was
-              pressed. Nothing about the people who open it is stored.
+              pressed. Owners can leave contact details if they want to hear from you.
             </p>
           </div>
         </div>
