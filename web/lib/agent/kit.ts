@@ -218,7 +218,8 @@ export function followUpText(f: FollowUp): string {
 
 // ---------- in chat ----------
 
-export const esc = (s: string) => s.replace(/([\\`*_{}[\]()#+!<>|~-])/g, "\\$1");
+// every inline formatting character; a dash, plus or "1." only where it would start a list
+export const esc = (s: string) => s.replace(/([\\`*_{}[\]()#!<>|~])/g, "\\$1").replace(/^(\s*)([-+]|\d+\.)(?=\s|$)/, "$1\\$2");
 // Text that holds names and words from a business's site: every Markdown character escaped, except in
 // our own links (the proof page, the flyer), which stay clickable.
 export function safeMd(t: string): string {

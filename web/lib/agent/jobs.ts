@@ -31,6 +31,10 @@ import { editNote, handoffLinks } from "@/lib/agent/handoff";
 import { channelsForPitch, rememberContacts } from "@/lib/agent/pitch-contacts";
 import { describe } from "@/lib/leads/contacts";
 import { emailFor, esc, kitFor, kitInput, kitText } from "@/lib/agent/kit";
+import { byStory } from "@/lib/leads/story";
+import { db } from "@/lib/db";
+import type { StoredLead } from "@/lib/leads/search";
+import type { Signal } from "@/lib/contracts";
 import { pitchName } from "@/lib/agent/names";
 import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, md, siteImage, type LeadOut } from "@/lib/agent/format";
 
@@ -437,6 +441,23 @@ export async function studioStart(senderId: string, what: { url: string } | { ta
   }
 }
 
+// The list's reason for a lead, checked against what the page leads with (the real browser's reading).
+// When they differ, the stored lead takes the page's story and the designer gets one sentence about it.
+const SAME_READING: Record<string, string[]> = { no_viewport_meta: ["desktop_only", "no_viewport_meta"], site_unreachable: ["broken_link", "server_error", "did_not_open", "site_unreachable"], no_click_to_call: ["phone_not_tappable", "no_click_to_call"] };
+async function alignLead(p: PitchRow): Promise<string | null> {
+  const reason = p.lead?.reason;
+  const top = byStory(p.readings ?? [], (r) => r.weight)[0];
+  if (!reason || !top || (SAME_READING[reason.id] ?? [reason.id]).includes(top.id)) return null;
+  if (p.search_id) {
+    const rows = (await db()`select leads from searches where id = ${p.search_id}`) as { leads: StoredLead[] }[];
+    if (rows[0]) {
+      const leads = rows[0].leads.map((l) => (l.placeId === p.place_id ? { ...l, reason: { id: top.id as Signal["id"], severity: top.weight, evidence: [top.title, top.fact].filter(Boolean).join(": "), offers: reason.offers } } : l));
+      await db()`update searches set leads = ${JSON.stringify(leads)}::jsonb where id = ${p.search_id}`;
+    }
+  }
+  return `The list said "${md(bare(reason.evidence))}", but in a real browser on a phone that didn't hold up, so the page and the messages lead with what the browser did find: ${md(top.title.charAt(0).toLowerCase() + top.title.slice(1))}.`;
+}
+
 // Where a proof page is now. Also keeps the work going: a capture or design whose worker died is
 // taken over here, as the proof page's own poll does.
 export async function studioStatus(senderId: string, slug: string): Promise<StudioResult> {
@@ -471,9 +492,12 @@ export async function studioStatus(senderId: string, slug: string): Promise<Stud
     }
     if (k) kit = kitText(k);
   }
+  // one story: when a real browser did not confirm what the list said, the designer is told, and the
+  // stored lead now says what the page says
+  const turned = now.couldbe_status === "ready" ? await alignLead(now).catch(() => null) : null;
   const text =
     now.couldbe_status === "ready"
-      ? `**The redesign for ${esc(name)} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${kit ? `\n\n${kit}` : ""}${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
+      ? `${turned ? `${turned}\n\n` : ""}**The redesign for ${esc(name)} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${kit ? `\n\n${kit}` : ""}${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
       : now.status === "capturing"
         ? `I'm still opening ${f.host ?? "the site"} in the browser. The page fills in by itself: [open it](${f.link}).`
         : `The proof page is live and the redesign is still being built: [open it](${f.link}).`;
