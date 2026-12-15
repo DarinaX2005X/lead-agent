@@ -130,7 +130,7 @@ export function Reply({
           ) : null}
           <div className="ft-field">
             <label htmlFor={`${ids}-m`}>{wantForm ? "Anything to add (optional)" : "Why not (optional)"}</label>
-            <textarea id={`${ids}-m`} name="comment" rows={3} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} disabled={sending} />
+            <textarea id={`${ids}-m`} name="comment" rows={3} maxLength={600} value={comment} onChange={(e) => setComment(e.target.value)} disabled={sending} />
           </div>
           <div className="ft-reply__actions">
             <Button variant={wantForm ? "paint" : "plain"} wide pending={sending} type="submit">

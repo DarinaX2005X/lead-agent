@@ -23,7 +23,7 @@ import { pageDocument, toTemplate, type PageTemplate, type SlotData } from "@/li
 import { scrubPlaces } from "@/lib/couldbe/slots";
 import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, type PitchRow } from "@/lib/pitch/store";
 import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
-import { composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
+import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
 import { gatherSite } from "@/lib/site/gather";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
@@ -214,7 +214,8 @@ async function read(c: Ctx): Promise<boolean> {
         return null;
       }
       c.seen = { site: g.screenshot ?? null, sheet: g.sheet?.base64 ?? null };
-      if (g.today) await saveViews(c.slug, g.today).catch((e) => console.error("views save failed", c.slug, (e as Error).message));
+      // today's tablet and desktop views are kept only when they show the site, not a firewall's check page
+      if (g.today && url && !blockedHome(g)) await saveViews(c.slug, g.today).catch((e) => console.error("views save failed", c.slug, (e as Error).message));
       const inv = stored ?? (url ? composeInventory(g) : null);
       if (inv && !stored) {
         await saveInventory(c.slug, inv).catch((e) => console.error("inventory save failed", c.slug, (e as Error).message));

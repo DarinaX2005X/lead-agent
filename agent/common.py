@@ -19,6 +19,7 @@ import asyncio
 import hmac
 import json
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -53,6 +54,34 @@ def now() -> datetime:
 
 def chat_text(msg: ChatMessage) -> str:
     return " ".join(c.text.strip() for c in msg.content if isinstance(c, TextContent) and c.text and c.text.strip())
+
+
+_URL = re.compile(r"\b(?:https?://|www\.)[^\s<>]+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s<>]*)?", re.I)
+
+
+def defang(text: Optional[str]) -> str:
+    """Web addresses in third-party text made inert: "https://x.com/p" -> "hxxps://x[.]com/p", so no client
+    turns them into links. For plain-text card fields."""
+    if not text:
+        return ""
+
+    def one(m):
+        v = m.group(0)
+        if "@" in v and "/" not in v:  # an email address stays readable, just not a mailto link
+            return v.replace("@", " (at) ").replace(".", "[.]")
+        return re.sub(r"^http", "hxxp", v, flags=re.I).replace(".", "[.]")
+
+    return _URL.sub(one, str(text))
+
+
+def inert(text: Optional[str], links: bool = False) -> str:
+    """Third-party text (an owner's comment, a business or site name) made safe for Markdown chat text:
+    addresses defanged (unless links=True, for an owner's validated email or phone) and every Markdown
+    character escaped, so it cannot format the message or fake a link."""
+    if not text:
+        return ""
+    out = str(text) if links else defang(text)
+    return re.sub(r"([\\`*_{}\[\]()#+\-!<>|~])", r"\\\1", out)
 
 
 def text_message(text: str) -> ChatMessage:

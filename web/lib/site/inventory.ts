@@ -82,12 +82,18 @@ export const cleanItemText = (t: string) => t.replace(BUTTONS, " ").replace(/\s+
 const BOILER = /^(skip to (main )?content|menu|search|close|toggle navigation|copyright|all rights reserved|powered by|back to top|read more|learn more|click here|home)$/i;
 
 // A home page that came back as an error or a block page holds none of the business's content.
-const ERROR_PAGE = /(temporarily unavailable|access denied|forbidden|not found|404|403|503|service unavailable|just a moment|attention required|are you a robot|captcha|site can.t be reached|account suspended)/i;
+const ERROR_PAGE = /(temporarily unavailable|access denied|forbidden|not found|404|403|503|service unavailable|just a moment|attention required|are you a robot|captcha|site can.t be reached|account suspended|security verification|security check)/i;
+
+// The home page came back as a firewall check or an error page, not the business's site.
+export function blockedHome(g: GatherResult): boolean {
+  const h = g.home?.inv;
+  return !h || (ERROR_PAGE.test(h.title) && (h.blocks?.length ?? 0) < 8) || /performing security verification|verify you are human|checking your browser/i.test((h.blocks ?? []).slice(0, 6).map((b) => b.text).join(" "));
+}
 
 export function composeInventory(g: GatherResult): Inventory | null {
   const home = g.home?.inv;
   if (!home || !g.home) return null;
-  if (ERROR_PAGE.test(home.title) && (home.blocks?.length ?? 0) < 8) return null;
+  if (blockedHome(g)) return null;
   // inner pages that came back as a block or error page are not their pages
   const all = [{ url: g.home.url, inv: home }, ...g.pages.filter((p) => !(ERROR_PAGE.test(p.inv.title) && (p.inv.blocks?.length ?? 0) < 8))];
   const inv: Inventory = {

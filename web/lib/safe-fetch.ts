@@ -123,7 +123,16 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, maxBytes: num
 export type AssetFetch = { ok: true; type: string; bytes: Buffer } | { ok: false; error: string };
 const IMAGE_TYPES = /^image\/(jpeg|jpg|pjpeg|png|webp|gif|avif|svg\+xml)$/i;
 
-export async function fetchImage(rawUrl: string, { timeoutMs = 6000, maxBytes = 6_000_000 } = {}): Promise<AssetFetch> {
+// Some sites' firewalls drop a request that claims to be Chrome from a client that is not, and some refuse
+// unknown clients: an honest identity is tried first, the browser's second.
+const HONEST_UA = "Mozilla/5.0 (compatible; FrontagePreview/1.0; image for a site preview)";
+export async function fetchImage(rawUrl: string, opts: { timeoutMs?: number; maxBytes?: number } = {}): Promise<AssetFetch> {
+  const first = await fetchImageAs(rawUrl, HONEST_UA, opts);
+  if (first.ok || first.error === "blocked" || first.error === "too_large" || first.error === "not_image") return first;
+  return fetchImageAs(rawUrl, UA, opts);
+}
+
+async function fetchImageAs(rawUrl: string, ua: string, { timeoutMs = 6000, maxBytes = 6_000_000 } = {}): Promise<AssetFetch> {
   let current: URL;
   try {
     current = new URL(rawUrl);
@@ -138,7 +147,7 @@ export async function fetchImage(rawUrl: string, { timeoutMs = 6000, maxBytes = 
         dispatcher: agent,
         redirect: "manual",
         signal,
-        headers: { "user-agent": UA, accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", referer: `${current.protocol}//${current.host}/` },
+        headers: { "user-agent": ua, accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", referer: `${current.protocol}//${current.host}/` },
       });
       if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
         const next = new URL(res.headers.get("location")!, current);

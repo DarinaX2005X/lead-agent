@@ -86,10 +86,23 @@ alter table pitches add column if not exists showcase boolean not null default f
 alter table pitches add column if not exists removal_requested_at timestamptz;           -- a visitor asked to take a showcase page down
 alter table pitches add column if not exists response_contact text;                     -- how the owner asked to be reached ("I want this"): an email or phone they typed; shown only to the designer
 alter table pitches add column if not exists response_comment text;                     -- the owner's optional comment or reason; shown only to the designer
+alter table pitches add column if not exists response_visitor text;                     -- the browser whose answer is the page's answer (the first "want" is kept)
 alter table pitches add column if not exists inventory jsonb;                            -- the business's own site as the studio read it (lib/site/inventory.ts): its text, items, images, links
 alter table pitches alter column place_id drop not null;                                 -- a pitch made from a bare URL has no Google listing
 create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);
 create index if not exists pitches_sender_url_idx on pitches (sender_id, site_url, created_at desc);
+
+-- Every visitor's own answer on a proof page, one per browser: a later visitor can never overwrite the
+-- answer and contact the page already holds; the designer sees the others apart. Shown only to the designer.
+create table if not exists owner_answers (
+  slug text not null references pitches(slug) on delete cascade,
+  visitor text not null,
+  type text not null,                -- want | not_interested
+  contact text,
+  comment text,
+  at timestamptz not null default now(),
+  primary key (slug, visitor)
+);
 
 -- Today's site at the tablet and desktop widths (first screen, JPEG), from the studio's reading of the
 -- site; the phone capture stays in pitch_shots. The business's own public site, as visitors see it.

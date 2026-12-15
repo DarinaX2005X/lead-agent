@@ -29,54 +29,55 @@ class Storage(dict):
 
 
 class CheckTransfer(unittest.TestCase):
-    def check(self, t, buyer=None):
-        return payments.check_transfer(t, "0.5", ME, REF, ASKED, buyer, "testnet")
+    def check(self, t, expected="0.5", net="testnet", expires=None):
+        return payments.check_transfer(t, expected, ME, REF, ASKED, net, expires)
 
     def test_valid_payment(self):
         self.assertEqual(self.check(tx()), (True, "verified"))
-        self.assertTrue(self.check(tx(amount="0.75"))[0])
-        self.assertTrue(self.check(tx(), buyer=BUYER)[0])
+        self.assertTrue(self.check(tx(amount="0.75"))[0])  # with the memo, paying more is fine
 
-    def test_wrong_or_missing_memo(self):
+    def test_wrong_memo(self):
         self.assertFalse(self.check(tx(memo="studio-other"))[0])
-        self.assertFalse(self.check(tx(memo=""))[0])
         self.assertIn("memo", self.check(tx(memo="x"))[1])
 
-    def test_transfer_older_than_the_request(self):
+    def test_no_memo_needs_the_exact_unique_amount(self):
+        self.assertTrue(self.check(tx(memo=""))[0])
+        self.assertFalse(self.check(tx(memo="", amount="0.75"))[0])
+        self.assertFalse(self.check(tx(memo="", amount="0.4999"))[0])
+
+    def test_transfer_older_than_the_request_or_after_expiry(self):
         ok, why = self.check(tx(when=ASKED - 3600))
         self.assertFalse(ok)
         self.assertIn("older", why)
+        ok, why = self.check(tx(when=ASKED + 4000), expires=ASKED + 1800)
+        self.assertFalse(ok)
+        self.assertIn("expired", why)
+        self.assertTrue(self.check(tx(when=ASKED + 1000), expires=ASKED + 1800)[0])
 
-    def test_someone_elses_payment_or_wrong_wallet(self):
+    def test_someone_elses_payment(self):
         self.assertFalse(self.check(tx(to=OTHER))[0])
-        # the commit names a wallet that did not send the transfer
-        self.assertFalse(self.check(tx(frm=OTHER), buyer=BUYER)[0])
 
     def test_amount_denom_and_failed_tx(self):
         self.assertFalse(self.check(tx(amount="0.4999"))[0])
         self.assertFalse(self.check(tx(denom="afet"))[0])  # mainnet coins do not pay a testnet price
-        # and test coins never pay a mainnet price
-        self.assertFalse(payments.check_transfer(tx(), "0.5", ME, REF, ASKED, None, "mainnet")[0])
-        self.assertTrue(payments.check_transfer(tx(denom="afet"), "0.5", ME, REF, ASKED, None, "mainnet")[0])
+        self.assertFalse(payments.check_transfer(tx(), "0.5", ME, REF, ASKED, "mainnet")[0])  # nor test coins a mainnet one
+        self.assertTrue(payments.check_transfer(tx(denom="afet"), "0.5", ME, REF, ASKED, "mainnet")[0])
         self.assertFalse(self.check(tx(code=5))[0])
         self.assertFalse(self.check(None)[0])
 
-    def test_replay_is_refused(self):
-        store = Storage()
-        h = "84C1FB48A7AE8EBA509C767A28F53A4E066D9C6EC7026CCBA19720F7351966FD"
-        self.assertTrue(payments.claim_tx(store, h, REF))
-        self.assertTrue(payments.tx_spent(store, h.lower()))
-        self.assertFalse(payments.claim_tx(store, h, "studio-second-job"))
-        self.assertFalse(payments.claim_tx(store, " " + h.lower(), "studio-third-job"))
+    def test_reference_namespaces(self):
+        self.assertTrue(payments.owns("auditor", "au-" + "a" * 24))
+        self.assertFalse(payments.owns("frontage", "au-" + "a" * 24))  # another agent's reference
+        self.assertFalse(payments.owns("studio", "e2e-studio-123"))  # a client's own job id
+        self.assertFalse(payments.owns("studio", None))
+
+    def test_malformed_hash(self):
+        self.assertFalse(payments.verify_fet("not-a-hash", "0.5", ME, REF, ASKED)[0])
 
     def test_to_atto(self):
         self.assertEqual(payments.to_atto("0.5"), 5 * 10**17)
         self.assertEqual(payments.to_atto("5"), 5 * 10**18)
         self.assertEqual(payments.to_atto("0.000000000000000001"), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Quotes(unittest.TestCase):

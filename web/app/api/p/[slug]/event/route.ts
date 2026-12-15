@@ -7,7 +7,7 @@ import { takeQuota } from "@/lib/db";
 import { getPitch, recordOpen, recordTime, removePitch, setResponse } from "@/lib/pitch/store";
 import { previewToken } from "@/lib/pitch/run";
 import { VISITOR_COOKIE, signVisitor, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
-import { cleanText as clean, validContact } from "@/lib/pitch/reply";
+import { COMMENT_MAX, cleanText as clean, validContact } from "@/lib/pitch/reply";
 
 export const preferredRegion = "iad1";
 
@@ -84,7 +84,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
       // "I want this" carries a way to reach them; the answer is confirmed only once it is stored
       const contact = body.type === "want" ? validContact(body.contact) : null;
       if (body.type === "want" && !contact) return withCookie(Response.json({ error: "contact" }, { status: 422 }));
-      const comment = clean(body.comment, 1000);
+      const comment = clean(body.comment, COMMENT_MAX);
       const allowed = (await takeQuota(`ans:${slug}:${ipKey}`, 20)) && (await takeQuota(`ans:${slug}`, 200));
       if (!allowed) return withCookie(Response.json({ error: "too_many" }, { status: 429 }));
       const stored = await setResponse(slug, body.type, visitor, contact, comment);

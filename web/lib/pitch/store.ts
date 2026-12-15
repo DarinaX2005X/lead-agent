@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import type { CaptureResult, Offer, PitchStatus, Signal, SiteSignals } from "@/lib/contracts";
 import type { Reading } from "@/lib/pitch/readings";
 import type { Makeover } from "@/lib/pitch/content";
+import { takesThePage, type HeldAnswer } from "@/lib/pitch/reply";
 
 export type CaptureFacts = Omit<Extract<CaptureResult, { ok: true }>, "screenshot" | "html">;
 
@@ -37,6 +38,7 @@ export type PitchRow = {
   error: string | null;
   response: "want" | "not_interested" | null;
   response_at: string | null;
+  other_answers?: number; // answers from other browsers, kept apart from the page's answer
   response_from_sender: boolean;
   removed_at: string | null;
   showcase: boolean;
@@ -224,17 +226,42 @@ export async function recordTime(slug: string, visitor: string, ms: number): Pro
 }
 
 // One answer per page: a new tap replaces the previous one (the owner can change their mind).
-// The owner's answer, with how to reach them and an optional comment. Returns once it is stored, so the
-// page can truthfully say it reached the designer (who reads it in their pitch status and news).
+// The owner's answer, with how to reach them and an optional comment. Every browser's own answer is kept
+// in owner_answers (one each, updated only by that browser); the page's answer changes only as
+// takesThePage allows, so a stranger cannot replace the owner's contact. The designer is told again only
+// when an answer is new or really changed. Returns once it is stored, so the page can say so truthfully.
 export async function setResponse(slug: string, type: "want" | "not_interested", visitor: string | null, contact: string | null = null, comment: string | null = null): Promise<boolean> {
-  const rows = (await sql()`
-    update pitches set response = ${type}, response_at = now(), response_told_at = null,
-      response_contact = ${contact}, response_comment = ${comment},
-      response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
-    where slug = ${slug} and removed_at is null
-    returning slug`) as { slug: string }[];
-  await sql()`insert into proof_events (slug, type, visitor) values (${slug}, ${type}, ${visitor})`;
-  return rows.length > 0;
+  const who = visitor ?? "unknown";
+  const before = (await sql()`select type, contact, comment from owner_answers where slug = ${slug} and visitor = ${who}`) as { type: string; contact: string | null; comment: string | null }[];
+  const changed = !before.length || before[0].type !== type || before[0].contact !== contact || before[0].comment !== comment;
+  await sql()`
+    insert into owner_answers (slug, visitor, type, contact, comment) values (${slug}, ${who}, ${type}, ${contact}, ${comment})
+    on conflict (slug, visitor) do update set type = excluded.type, contact = excluded.contact, comment = excluded.comment, at = now()`;
+  const rows = (await sql()`select response, response_visitor, removed_at from pitches where slug = ${slug}`) as { response: "want" | "not_interested" | null; response_visitor: string | null; removed_at: string | null }[];
+  const p = rows[0];
+  if (!p || p.removed_at) return false;
+  const held: HeldAnswer = p.response ? { type: p.response, visitor: p.response_visitor } : null;
+  if (takesThePage(held, type, who)) {
+    await sql()`
+      update pitches set response = ${type}, response_at = now(), response_visitor = ${who},
+        response_contact = ${contact}, response_comment = ${comment},
+        response_told_at = case when ${changed} then null else response_told_at end,
+        response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
+      where slug = ${slug} and removed_at is null`;
+  } else if (changed) {
+    // another browser's answer: kept apart, and the designer hears about it once
+    await sql()`update pitches set response_told_at = null where slug = ${slug}`;
+  }
+  if (changed) await sql()`insert into proof_events (slug, type, visitor) values (${slug}, ${type}, ${visitor})`;
+  return true;
+}
+
+// The other browsers' answers on one page (the page's own answer is on the pitch), newest first.
+export async function otherAnswers(slug: string, limit = 10): Promise<{ type: string; contact: string | null; comment: string | null; at: string }[]> {
+  return (await sql()`
+    select a.type, a.contact, a.comment, a.at from owner_answers a join pitches p on p.slug = a.slug
+    where a.slug = ${slug} and a.visitor is distinct from p.response_visitor
+    order by a.at desc limit ${limit}`) as { type: string; contact: string | null; comment: string | null; at: string }[];
 }
 
 export async function removePitch(slug: string, visitor: string | null): Promise<"removed" | "requested"> {
@@ -270,6 +297,7 @@ export type StatusRow = {
   response_contact: string | null; // the owner's email or phone, given with "I want this"
   response_comment: string | null; // their optional comment or reason
   response_at: string | null;
+  other_answers?: number; // answers from other browsers, kept apart from the page's answer
   response_from_sender: boolean;
   removed_at: string | null;
   created_at: string;
@@ -286,7 +314,8 @@ export async function statusRows(senderId: string, limit = 10): Promise<StatusRo
       count(e.*) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor)::int as opens,
       count(e.*) filter (where e.type = 'open' and e.visitor = p.sender_visitor)::int as own_opens,
       coalesce(sum(e.value_ms) filter (where e.type = 'time_on_page' and e.visitor is distinct from p.sender_visitor), 0)::int as total_ms,
-      max(e.at) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor) as last_open
+      max(e.at) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor) as last_open,
+      (select count(*) from owner_answers a where a.slug = p.slug and a.visitor is distinct from p.response_visitor)::int as other_answers
     from pitches p left join proof_events e on e.slug = p.slug
     where p.sender_id = ${senderId}
     group by p.slug

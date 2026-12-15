@@ -8,6 +8,8 @@ whether ASI:One sends the tap as JSON (direct chat) or retells it in prose (plan
 
 from typing import Optional
 
+from common import defang
+
 OFFERS = [
     {"value": "website", "label": "Websites and redesigns"},
     {"value": "seo", "label": "SEO and Google ranking"},
@@ -208,7 +210,9 @@ def owner_answer_card(e: dict) -> dict:
     if e.get("contact"):
         children.append({"type": "text", "value": f"Contact: {e['contact']}"[:300], "style": "emphasis"})
     if e.get("comment"):
-        children.append({"type": "text", "value": f"They wrote: \u201c{e['comment']}\u201d"[:320]})
+        children.append({"type": "text", "value": f"They wrote: \u201c{defang(e['comment'])}\u201d"[:640]})
+    if e.get("others"):
+        children.append({"type": "text", "value": f"{int(e['others'])} other answer{'s' if int(e['others']) != 1 else ''} on the page", "style": "muted"})
     children.append({"type": "text", "value": "Next step: reply today with your price and two times you can talk.", "style": "muted"})
     if e.get("link"):
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": e["link"]}})

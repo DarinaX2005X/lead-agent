@@ -86,7 +86,7 @@ Prices are set in US dollars (`PACK_PRICE_USD`, `AUDIT_PRICE_USD`, `STUDIO_PRICE
 
 Where the money goes: with `FET_NETWORK=mainnet` and `FET_RECEIVE_ADDRESS` set to a public `fetch1…` address, payments are made on Fetch.ai mainnet straight to that wallet; the agents hold no key to it and only read the ledger. Without both, payments run on the Dorado testnet with fixed test prices (`PACK_PRICE_TESTFET`, `AUDIT_PRICE_TESTFET`, `STUDIO_PRICE_TESTFET`) paid to the agent's own wallet, which is how the end-to-end tests run.
 
-How a payment is checked: every payment is bound to the request it pays. The transfer's memo must equal the request's reference, it must be in a block after the request was made, it must send at least the quoted amount in the right denomination (afet on mainnet, atestfet on the testnet) to the receiving address, and a transaction hash is accepted once. `buyer_fet_wallet` in the commit is cross-checked, never trusted on its own. A Stripe session counts only for the sender and the pack request it was created for, once.
+How a payment is bound to its request: the official FET example and the ASI:One wallet carry the request's reference in the protocol messages, not in the on-chain memo, so the amount itself is the binding. Every quote gets its reference (an agent prefix and a random id) and an amount (the price plus a random tag of 1 to 9,999 millionths of a FET) from one registry shared by all four agents (`/api/agent/payment`, a database table with a unique index on network and amount), so no two quotes of any agent ever share an amount. A transfer is accepted for a quote if it succeeded, reached the receiving address in the network's denomination (afet on mainnet, atestfet on the testnet) after the quote was issued and before it expired, and either carries the quote's reference as memo and pays at least the amount, or carries no memo and pays exactly the amount. The transaction hash is then claimed in the same registry, once across all agents, before the work is released. A reference issued by another agent never pays for this agent's work, and the wallet named in the commit is not trusted. A Stripe session counts only for the sender and the pack request it was created for, once.
 
 Internally, Frontage settles each proof page with the studio in test FET on the testnet (the studio invoices it after the job, the same request-commit-verify path), so no real money moves between our own agents.
 
@@ -98,13 +98,13 @@ Internally, Frontage settles each proof page with the studio in test FET on the 
 | `scout.py`, `auditor.py`, `studio.py` | the specialists |
 | `models.py` | the typed messages between agents (published in each manifest) |
 | `cards.py` | Interactive Card payloads |
-| `payments.py` | FET payment requests, on-chain checks with request binding, paying, the testnet faucet |
+| `payments.py` | prices and FET quotes, payment requests, on-chain checks bound to the request, test-FET settlement, the testnet faucet |
 | `jobbook.py` | Frontage's job record (who may answer a job, once) and the designer's allowance |
 | `common.py`, `wire.py` | chat helpers, the web API client, the Merry Shipmas user counter, JSON to messages |
 | `profiles/*.md` | the Agentverse profile READMEs |
 | `deploy.mjs` | creates, uploads, configures and describes the hosted agents |
 | `e2e_client.py` | end-to-end checks through Fetch's network |
-| `tests/` | unit tests for payment binding, replay and job acceptance |
+| `tests/` | payment checks on recorded mainnet and testnet transactions, the pack payment conversation against a mocked chain, job acceptance, cards |
 
 ## Run and test
 
@@ -114,7 +114,7 @@ Requirements: Python 3.10+, Node 22, an Agentverse API key.
 cd app/agent
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python -m unittest discover -s tests                 # payment binding, replay, job acceptance
+python -m unittest discover -s tests                 # payments on recorded transactions, the payment conversation, jobs, cards
 ```
 
 End to end, through Agentverse, the way ASI:One reaches the agents (a throwaway client agent registers a mailbox, taps cards by sending their selection, and pays in test FET from its own faucet-funded wallet):

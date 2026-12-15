@@ -15,12 +15,14 @@ Two kinds of payment, on purpose on different networks:
     read the ledger.
   - Settlements between our own agents (Frontage and the studio) always use the testnet. Never real money.
 
-Each payment is bound to the one request it pays for, so a transaction cannot unlock anything else:
-  - the transfer's memo must equal the request's reference (a fresh id per request);
-  - the transfer must be in a block at or after the time the request was made;
-  - it must send at least the quoted amount, in the network's denomination, to the stated recipient;
-  - a transaction hash is accepted once (claim_tx records it in the agent's storage).
-The buyer_fet_wallet in CommitPayment.metadata is only cross-checked, never taken as proof of who paid.
+Each payment is bound to the one open quote it pays for (see issue() and check_transfer()):
+  - the quote's amount is unique among this agent's open quotes (a random tag drawn by the agent);
+  - a transfer with the quote's reference as memo must pay at least that amount; one without a memo must
+    pay exactly that amount;
+  - it must reach the stated recipient in the network's denomination, after the quote was issued and
+    before it expired;
+  - a transaction hash is accepted once across all agents (claim() in the shared registry).
+The buyer_fet_wallet in CommitPayment.metadata is not needed and not trusted.
 """
 
 import calendar
@@ -137,14 +139,56 @@ def fet_funds(amount_fet: str) -> Funds:
     return Funds(currency="FET", amount=str(amount_fet), payment_method="fet_direct")
 
 
+# ---------- open quotes: the amount is the binding ----------
+#
+# The official FET example and the ASI:One wallet carry the request's reference in the protocol messages,
+# not in the on-chain memo, so a transfer cannot be assumed to carry a memo. On mainnet all agents receive
+# to the same wallet, so quotes and claims live in one registry shared by all agents (the web API's
+# database, /api/agent/payment): each open request gets a reference drawn there (agent prefix + random id)
+# and an amount no quote of any agent ever had (the price plus a random tag of 1 to 9,999 millionths of a
+# FET), and a transaction hash is claimed once across all agents.
+
+QUOTE_TTL_S = 1800
+AGENT_PREFIX = {"frontage": "fr", "auditor": "au", "studio": "st"}
+
+
+def issue(agent: str, q: dict, requester: str, ttl: float = QUOTE_TTL_S) -> Optional[dict]:
+    """Reserve this request's reference and unique amount. None if the registry is unavailable."""
+    from common import BrainError, brain
+
+    try:
+        r = brain("/api/agent/payment", {"op": "issue", "agent": agent, "requester": requester[:120], "net": q["net"], "baseFet": q["fet"], "ttlS": int(ttl)}, timeout=8, retries=1)
+    except BrainError:
+        return None
+    if not r.get("reference"):
+        return None
+    return {**q, "fet": r["fet"], "atto": r["amountAtto"], "reference": r["reference"], "at": float(r["createdAt"]), "exp": float(r["expiresAt"])}
+
+
+def claim(agent: str, reference: str, tx_hash: str) -> bool:
+    """Record a verified transaction as spent, once across all agents. False if it was already used
+    (or the registry cannot confirm it, in which case nothing is granted)."""
+    from common import BrainError, brain
+
+    try:
+        return bool(brain("/api/agent/payment", {"op": "claim", "agent": agent, "reference": reference, "txHash": tx_hash.strip()}, timeout=8, retries=1).get("ok"))
+    except BrainError:
+        return False
+
+
+def owns(agent: str, reference: Optional[str]) -> bool:
+    """A reference this agent issued (another agent's reference never pays for this agent's work)."""
+    return bool(reference) and re.fullmatch(rf"{AGENT_PREFIX[agent]}-[0-9a-f]{{24}}", reference or "") is not None
+
+
 def fet_request(recipient: str, q: dict, reference: str, description: str, service: str, extra: Optional[dict] = None) -> RequestPayment:
-    """What the seller asks for; the transfer's memo must be the reference."""
+    """What the seller asks for (q from issue(), with this request's unique amount)."""
     metadata = {
         "service": service,
         "fet_network": network_meta(q["net"]),
         "provider_agent_wallet": recipient,
         "memo": reference,
-        "content": f"{description}. Put {reference} in the transfer memo.",
+        "content": f"{description}. Pay exactly {q['fet']} FET; {reference} as the memo is welcome.",
     }
     if q.get("rate"):
         metadata.update(price_usd=str(q["usd"]), fet_usd_rate=f"{q['rate']:.6f}")
@@ -160,86 +204,121 @@ def fet_request(recipient: str, q: dict, reference: str, description: str, servi
 
 
 # ---------- checking a transfer on the ledger ----------
+#
+# Where the transaction is read: Fetch.ai's own gRPC endpoint through cosmpy first (grpc-fetchhub.fetch.ai,
+# grpc-dorado.fetch.ai), then Fetch.ai's own REST/LCD endpoint, then a public LCD as the last fallback.
+LCD = {
+    "mainnet": ["https://rest-fetchhub.fetch.ai", "https://fetch-rest.publicnode.com"],
+    "testnet": ["https://rest-dorado.fetch.ai"],
+}
 
-def fetch_tx(tx_hash: str, net: str) -> Optional[dict]:
-    """{code, time (epoch s), memo, sends: [(from, to, {denom: amount})]} or None if not found.
-    Reads the transaction body itself, so the memo and every MsgSend are seen exactly."""
+
+def _utc(ts: str) -> float:
+    """"2026-12-15T01:32:07Z", sometimes with fractions of a second; always UTC."""
+    try:
+        return float(calendar.timegm(time.strptime(ts.split(".")[0].rstrip("Z"), "%Y-%m-%dT%H:%M:%S")))
+    except (ValueError, AttributeError):
+        return 0.0
+
+
+def parse_lcd_tx(j: dict) -> Optional[dict]:
+    """A GET /cosmos/tx/v1beta1/txs/{hash} answer as {code, time, memo, sends: [(from, to, {denom: amount})]}.
+    Only bank MsgSend messages count as payments; anything else (MultiSend, IBC, contracts) is ignored."""
+    r, tx = j.get("tx_response"), j.get("tx")
+    if not r or not tx:
+        return None
+    sends = []
+    for m in tx.get("body", {}).get("messages", []):
+        if m.get("@type") == "/cosmos.bank.v1beta1.MsgSend":
+            coins = {}
+            for c in m.get("amount", []):
+                coins[c["denom"]] = coins.get(c["denom"], 0) + int(c["amount"])
+            sends.append((m.get("from_address"), m.get("to_address"), coins))
+    return {"code": int(r.get("code", 0)), "time": _utc(r.get("timestamp", "")), "memo": tx.get("body", {}).get("memo", ""), "sends": sends}
+
+
+def _grpc_tx(tx_hash: str, net: str) -> Optional[dict]:
     from cosmpy.protos.cosmos.bank.v1beta1.tx_pb2 import MsgSend
     from cosmpy.protos.cosmos.tx.v1beta1.service_pb2 import GetTxRequest
 
-    client = ledger(net)
-    for _ in range(6):  # a fresh transfer can take a few seconds to be indexed
-        try:
-            r = client.txs.GetTx(GetTxRequest(hash=tx_hash))
-            break
-        except Exception:
-            time.sleep(1.5)
-    else:
-        return None
+    r = ledger(net).txs.GetTx(GetTxRequest(hash=tx_hash))
     sends = []
     for m in r.tx.body.messages:
-        if m.type_url.endswith("MsgSend"):
+        if m.type_url == "/cosmos.bank.v1beta1.MsgSend":
             s = MsgSend()
             m.Unpack(s)
             coins = {}
             for c in s.amount:
                 coins[c.denom] = coins.get(c.denom, 0) + int(c.amount)
             sends.append((s.from_address, s.to_address, coins))
-    try:  # "2026-12-15T01:32:07Z", sometimes with fractions of a second; always UTC
-        when = float(calendar.timegm(time.strptime(r.tx_response.timestamp.split(".")[0].rstrip("Z"), "%Y-%m-%dT%H:%M:%S")))
-    except ValueError:
-        when = 0.0
-    return {"code": int(r.tx_response.code), "time": when, "memo": r.tx.body.memo, "sends": sends}
+    return {"code": int(r.tx_response.code), "time": _utc(r.tx_response.timestamp), "memo": r.tx.body.memo, "sends": sends}
 
 
-def check_transfer(tx: Optional[dict], expected_fet: str, recipient: str, reference: str, not_before: float, buyer_wallet: Optional[str] = None, net: str = "testnet") -> tuple:
-    """(ok, why) for one transfer read by fetch_tx. Pure: the tests drive it with made-up transfers."""
+def fetch_tx(tx_hash: str, net: str) -> Optional[dict]:
+    """The transfer as parse_lcd_tx describes it, or None if no endpoint has it (a fresh transfer can take a
+    few seconds to be indexed, so each source is tried a few times)."""
+    for attempt in range(4):
+        try:
+            return _grpc_tx(tx_hash, net)
+        except Exception:
+            pass
+        for base in LCD[net]:
+            try:
+                r = requests.get(f"{base}/cosmos/tx/v1beta1/txs/{tx_hash}", timeout=6)
+                if r.status_code == 200:
+                    parsed = parse_lcd_tx(r.json())
+                    if parsed:
+                        return parsed
+            except Exception:
+                continue
+        time.sleep(1.5 * (attempt + 1))
+    return None
+
+
+def check_transfer(tx: Optional[dict], expected_fet: str, recipient: str, reference: str, not_before: float, net: str = "testnet", expires: Optional[float] = None) -> tuple:
+    """(ok, why) for one transfer read by fetch_tx, against one open quote. Pure: the tests drive it with
+    recorded transfers. A successful transaction, in a block after the quote was issued and before it
+    expired, to the receiving address, in the network's own denomination, and either
+      - with the quote's reference as memo, paying at least the quoted amount, or
+      - without a memo, paying exactly the quoted amount (unique among open quotes, see issue())."""
     if tx is None:
         return False, "transaction not found on the ledger"
     if tx["code"] != 0:
         return False, "transaction failed on the ledger"
-    if not reference or tx.get("memo") != reference:
+    memo = (tx.get("memo") or "").strip()
+    if memo and memo != reference:
         return False, "the transfer memo does not match this payment request"
     if tx.get("time", 0) + 5 < not_before:  # a few seconds of clock skew between ledger and agent
         return False, "the transfer is older than this payment request"
+    if expires and tx.get("time", 0) > expires + 5:
+        return False, "the transfer came after this quote expired"
     d = denom(net)
     paid = sum(coins.get(d, 0) for (_frm, to, coins) in tx["sends"] if to == recipient)
-    senders = {frm for (frm, to, _c) in tx["sends"] if to == recipient}
-    if paid < to_atto(expected_fet):
-        return False, "the transfer to the receiving wallet is lower than the price" if paid else "the transfer did not go to the receiving wallet"
-    if buyer_wallet and buyer_wallet not in senders:
-        return False, "the transfer came from a different wallet than the one named in the commit"
+    want = to_atto(expected_fet)
+    if not paid:
+        return False, "the transfer did not send FET to the receiving wallet"
+    if memo:
+        return (True, "verified") if paid >= want else (False, "the transfer to the receiving wallet is lower than the price")
+    if paid != want:
+        return False, "a transfer without the reference as memo must pay exactly the quoted amount"
     return True, "verified"
 
 
-def verify_fet(tx_hash: str, expected_fet: str, recipient: str, reference: str, not_before: float, buyer_wallet: Optional[str] = None, net: str = "testnet") -> tuple:
-    if not tx_hash or not isinstance(tx_hash, str) or len(tx_hash) > 100:
-        return False, "missing transaction hash"
-    return check_transfer(fetch_tx(tx_hash.strip().upper(), net), expected_fet, recipient, reference, not_before, buyer_wallet, net)
-
-
-def claim_tx(storage, tx_hash: str, reference: str) -> bool:
-    """Record a verified transaction as spent. False if it already paid for something."""
-    key = f"tx:{tx_hash.strip().upper()}"
-    if storage.get(key):
-        return False
-    storage.set(key, reference)
-    return True
-
-
-def tx_spent(storage, tx_hash: str) -> bool:
-    return bool(storage.get(f"tx:{str(tx_hash).strip().upper()}"))
+def verify_fet(tx_hash: str, expected_fet: str, recipient: str, reference: str, not_before: float, net: str = "testnet", expires: Optional[float] = None) -> tuple:
+    if not tx_hash or not isinstance(tx_hash, str) or not re.fullmatch(r"[0-9A-Fa-f]{64}", tx_hash.strip()):
+        return False, "missing or malformed transaction hash"
+    return check_transfer(fetch_tx(tx_hash.strip().upper(), net), expected_fet, recipient, reference, not_before, net, expires)
 
 
 def pending_record(q: dict, recipient: str, extra: dict) -> dict:
-    """What a seller keeps for an open request: the quote it must be paid at, where to, and since when."""
-    rec = {"fet": q["fet"], "net": q["net"], "to": recipient, "at": time.time()}
+    """What a seller keeps for an open request: the amount it must be paid, where to, from when, until when."""
+    rec = {"fet": q["fet"], "atto": q.get("atto"), "net": q["net"], "to": recipient, "at": float(q.get("at") or time.time()), "exp": q.get("exp"), "reference": q.get("reference")}
     rec.update(extra)
     return rec
 
 
-def verify_for(rec: dict, tx_hash: str, reference: str, buyer_wallet: Optional[str]) -> tuple:
-    return verify_fet(tx_hash, rec["fet"], rec["to"], reference, float(rec.get("at") or 0), buyer_wallet, rec.get("net", "testnet"))
+def verify_for(rec: dict, tx_hash: str, reference: str) -> tuple:
+    return verify_fet(tx_hash, rec["fet"], rec["to"], reference, float(rec.get("at") or 0), rec.get("net", "testnet"), rec.get("exp"))
 
 
 # ---------- paying (testnet only: settlements between our own agents and the test client) ----------

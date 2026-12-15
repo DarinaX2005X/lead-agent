@@ -25,6 +25,7 @@ import os
 import re
 import time
 from typing import Optional
+from uuid import uuid4
 
 from uagents import Agent, Context, Model, Protocol
 from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, chat_protocol_spec
@@ -48,6 +49,7 @@ from common import (
     brain_async,
     card_message,
     chat_text,
+    inert,
     list_add,
     list_drop,
     load,
@@ -275,9 +277,12 @@ async def offer_pack(ctx: Context, sender: str) -> None:
 
 async def request_pack_payment(ctx: Context, sender: str) -> None:
     """RequestPayment with two rails: card through Stripe (test mode) and FET on the ledger."""
-    reference = jobbook.new_id("pack")
     funds = []
     q = pack_quote(ctx)
+    q = await asyncio.to_thread(payments.issue, "frontage", q, sender) if q else None
+    # the reference comes from the shared payment registry with the unique amount; a card-only request
+    # (no FET quote available) gets one of the same form from here
+    reference = q["reference"] if q else f"fr-{uuid4().hex[:24]}"
     to = payments.recipient_for(q, wallet()) if q else wallet()
     meta = {"service": "frontage_pitch_pack", "pitches": str(pack_pitches()), "provider_agent_wallet": to, "memo": reference}
     if q:
@@ -335,7 +340,7 @@ async def check_card_payment(ctx: Context, sender: str) -> None:
     paid_id = r.get("id") if r.get("paid") else None
     ref = next((c["reference"] for c in checks if c.get("id") == paid_id), None)
     pack = load(ctx, f"pack:{ref}") if ref else None
-    if not (paid_id and pack and pack.get("user") == sender and not pack.get("paid") and payments.claim_tx(ctx.storage, paid_id, ref)):
+    if not (paid_id and pack and pack.get("user") == sender and not pack.get("paid") and await asyncio.to_thread(payments.claim, "frontage", ref, paid_id)):
         await say(ctx, sender, "I don't see a completed payment yet. If you paid on the Stripe page, give it a few seconds and say **paid** again.")
         return
     pack["paid"] = paid_id
@@ -383,7 +388,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
         await say(
             ctx,
             sender,
-            f"{lead['name']}: {lead['reason']}. Shall I make the proof page?",
+            f"{inert(lead['name'])}: {lead['reason']}. Shall I make the proof page?",
             ("review", cards.confirm_pitch(lead["name"], lead.get("host") or "no website", lead.get("reason"), cost_line(a), f"lead-{lead['n']}")),
         )
         return True
@@ -503,7 +508,7 @@ async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
         lead = leads.get(str(x["lead"])) or {}
         name = lead.get("name") or x.get("host") or "This business"
         score = f"{x['score']}/100 ({x['grade']})" if x.get("score") is not None else "could not be checked"
-        lines.append(f"- **#{x['lead']} {name}**: {score}." + (f" {x['finding']}." if x.get("finding") else ""))
+        lines.append(f"- **#{x['lead']} {inert(name)}**: {score}." + (f" {x['finding']}." if x.get("finding") else ""))
         items.append({
             "id": f"lead-{x['lead']}",
             **({"image": lead["image"]} if lead.get("image") else {}),
@@ -585,7 +590,7 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
             # a page made earlier and already redesigned: the full pitch (link, findings, email) at once
             text = f"{with_news(job, u.text)}\n\nThe redesign is already on the page, next to the site as it is today."
         else:
-            text = f"**The redesign for {u.name or u.host or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
+            text = f"**The redesign for {inert(u.name or u.host) or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
         await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True)))
     elif u.stage == "failed":
         if not job.get("slug") and not u.slug:
@@ -599,7 +604,8 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
 async def on_invoice(ctx: Context, sender: str, req: RequestPayment):
     """The studio invoices each proof page it made for Frontage. Pay only the studio, only for a job we
     hired it for, only once, only up to MAX_INVOICE_FET, and only in FET on the configured network."""
-    job = load(ctx, f"job:{req.reference}") if req.reference else None
+    job_id = (req.metadata or {}).get("job_id") or ""
+    job = load(ctx, f"job:{job_id}") if job_id else None
     funds = next((f for f in req.accepted_funds if f.payment_method == "fet_direct" and f.currency == "FET"), None)
     wallet_to = (req.metadata or {}).get("provider_agent_wallet") or req.recipient
     problem = None
@@ -614,7 +620,7 @@ async def on_invoice(ctx: Context, sender: str, req: RequestPayment):
     elif (req.metadata or {}).get("fet_network") != "stable-testnet":
         problem = "settlements between our agents run on the testnet only"
     if problem:
-        ctx.logger.info(f"invoice {req.reference} refused: {problem}")
+        ctx.logger.info(f"invoice {req.reference} for {job_id} refused: {problem}")
         await ctx.send(sender, RejectPayment(reason=problem))
         return
     try:
@@ -624,8 +630,8 @@ async def on_invoice(ctx: Context, sender: str, req: RequestPayment):
         await ctx.send(sender, RejectPayment(reason="payment could not be sent; will retry on the next invoice"))
         return
     job["paid_tx"] = tx
-    save(ctx, f"job:{req.reference}", job)
-    ctx.logger.info(f"paid studio {funds.amount} FET for {req.reference} tx={tx}")
+    save(ctx, f"job:{job_id}", job)
+    ctx.logger.info(f"paid studio {funds.amount} test FET for {job_id} ({req.reference}) tx={tx}")
     await ctx.send(sender, payments.commit_for(req, tx, wallet()))
 
 
@@ -646,12 +652,9 @@ async def on_pack_commit(ctx: Context, sender: str, msg: CommitPayment):
     """The designer paid for a pitch pack: by card (the Stripe Checkout session must be paid, made for
     this pack request and this sender) or in FET (the transfer must carry this request's reference as
     memo, be newer than the request and reach our wallet). Each payment unlocks one pack, once."""
-    pack = load(ctx, f"pack:{msg.reference}") if msg.reference else None
+    pack = load(ctx, f"pack:{msg.reference}") if payments.owns("frontage", msg.reference) else None
     if not pack or pack.get("user") != sender or pack.get("paid"):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No pitch pack is waiting for this payment."))
-        return
-    if payments.tx_spent(ctx.storage, msg.transaction_id):
-        await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="This payment was already used."))
         return
     ok, how = False, ""
     if msg.funds.payment_method == "stripe":
@@ -661,13 +664,12 @@ async def on_pack_commit(ctx: Context, sender: str, msg: CommitPayment):
         except BrainError:
             ok, how = False, "Stripe could not be reached"
     elif msg.funds.payment_method == "fet_direct":
-        buyer_wallet = (msg.metadata or {}).get("buyer_fet_wallet") or (msg.metadata or {}).get("buyer_fet_address")
         if not pack.get("fet"):
             ok, how = False, "no FET price was quoted for this request"
         else:
-            ok, why = await asyncio.to_thread(payments.verify_for, pack, msg.transaction_id, msg.reference, str(buyer_wallet) if buyer_wallet else None)
+            ok, why = await asyncio.to_thread(payments.verify_for, pack, msg.transaction_id, msg.reference)
             how = "FET, checked on-chain" if ok else why
-    if ok and not payments.claim_tx(ctx.storage, msg.transaction_id, msg.reference):
+    if ok and not await asyncio.to_thread(payments.claim, "frontage", msg.reference, msg.transaction_id):
         ok, how = False, "this payment was already used"
     if not ok:
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified{': ' + how if how else ''}."))
@@ -836,17 +838,18 @@ async def proof_page_news(ctx: Context):
         if not addr:
             continue
         session = account(ctx, addr).get("last_session")
+        name = inert(e.get("name")) or "A business"
         if e["kind"] == "answer" and e.get("response") == "want" and not e.get("fromSender"):
-            text = f"**{e['name']} wants the new site.** The owner tapped \"I want this\" on your proof page." + (f" Contact: {e['contact']}." if e.get("contact") else "") + (f" They wrote: \"{e['comment']}\"" if e.get("comment") else "") + "\n\nNext step: write to them today with your price and two times you can talk; the proof page stays up for them."
+            text = f"**{name} wants the new site.** The owner tapped \"I want this\" on your proof page." + (f" Contact: {inert(e['contact'], links=True)}." if e.get("contact") else "") + (f" They wrote: \"{inert(e['comment'])}\"" if e.get("comment") else "") + (f" ({int(e['others'])} other answer{'s' if int(e['others']) != 1 else ''} on the page.)" if e.get("others") else "") + "\n\nNext step: write to them today with your price and two times you can talk; the proof page stays up for them."
             await send_in_session(ctx, addr, card_message(text, "custom", cards.owner_answer_card(e)), session)
         elif e["kind"] == "answer" and not e.get("fromSender"):
-            await send_in_session(ctx, addr, text_message(f"{e['name']} tapped \"Not interested\" on your proof page." + (f" They wrote: \"{e['comment']}\"" if e.get("comment") else "") + " Say **more** for the next businesses on your list."), session)
+            await send_in_session(ctx, addr, text_message(f"{name} tapped \"Not interested\" on your proof page." + (f" They wrote: \"{inert(e['comment'])}\"" if e.get("comment") else "") + " Say **more** for the next businesses on your list."), session)
         elif e["kind"] == "removed":
-            await send_in_session(ctx, addr, text_message(f"The owner of {e['name']} asked to take their proof page down, so it is removed."), session)
+            await send_in_session(ctx, addr, text_message(f"The owner of {name} asked to take their proof page down, so it is removed."), session)
         elif e["kind"] == "opened" and not load(ctx, f"opened:{e['slug']}"):
             save(ctx, f"opened:{e['slug']}", time.time())
             secs = int(e.get("seconds") or 0)
-            await send_in_session(ctx, addr, text_message(f"**{e['name']} opened your proof page**" + (f" and spent {secs} s on it" if secs >= 5 else "") + f". [See it]({e['link']}). I'll tell you if they answer."), session)
+            await send_in_session(ctx, addr, text_message(f"**{name} opened your proof page**" + (f" and spent {secs} s on it" if secs >= 5 else "") + f". [See it]({e['link']}). I'll tell you if they answer."), session)
 
 
 @agent.on_interval(period=600.0)

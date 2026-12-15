@@ -303,7 +303,7 @@ async def scenario_hire_auditor(ctx: Context, replay: bool = False):
         job = f"e2e-audit-{uuid4().hex[:8]}"
         t = time.perf_counter()
         await ctx.send(TARGETS["auditor"], AuditRequest(job_id=job, url=url))
-        got = await wait_for(lambda k, s, b: (k == "audit" and b.job_id == job and b.kind != "payment_required") or (k == "request" and b.reference == job), 40, f"audit {i + 1}")
+        got = await wait_for(lambda k, s, b: (k == "audit" and b.job_id == job and b.kind != "payment_required") or (k == "request" and (b.metadata or {}).get("job_id") == job), 40, f"audit {i + 1}")
         if not got:
             return
         if got[0] == "audit":
@@ -328,7 +328,7 @@ async def scenario_hire_studio(ctx: Context):
     url = args[1] if len(args) > 1 else "https://www.example.com"
     job = f"e2e-studio-{uuid4().hex[:8]}"
     await ctx.send(TARGETS["studio"], RedesignRequest(job_id=job, url=url))
-    req = await wait_for(lambda k, s, b: k == "request" and b.reference == job, 30, "the studio's RequestPayment")
+    req = await wait_for(lambda k, s, b: k == "request" and (b.metadata or {}).get("job_id") == job, 30, "the studio's RequestPayment")
     expect(req is not None, "studio asks to be paid first")
     if not req:
         return

@@ -10,7 +10,7 @@ import { pageUrl, senderUrl } from "@/lib/pitch/run";
 import { statusRows, takeUntold, type StatusRow } from "@/lib/pitch/store";
 
 export type NewsEvent =
-  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; link: string; pageUrl: string }
+  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string }
   | { senderId: string; kind: "removed"; slug: string; name: string }
   | { senderId: string; kind: "opened"; slug: string; name: string; opens: number; seconds: number; lastOpen: string | null; link: string };
 
@@ -39,7 +39,9 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
           fromSender: r.response_from_sender,
           // private to the designer: never shown anywhere public
           contact: r.response_contact?.trim().slice(0, 300) || null,
-          comment: r.response_comment?.trim().slice(0, 500) || null,
+          comment: r.response_comment?.trim().slice(0, 600) || null,
+          // other visitors' answers are only counted here, never shown
+          others: Number((r as { other_answers?: number }).other_answers ?? 0),
           link: senderUrl(r.slug),
           pageUrl: pageUrl(r.slug),
         });
