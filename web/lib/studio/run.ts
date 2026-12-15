@@ -214,6 +214,11 @@ async function read(c: Ctx): Promise<boolean> {
         return null;
       }
       c.seen = { site: g.screenshot ?? null, sheet: g.sheet?.base64 ?? null };
+      // the address they gave is a not-found or firewall page: its banner text is not theirs to quote
+      if (url && blockedHome(g)) {
+        c.run.state.siteBlocked = true;
+        c.input.siteText = null;
+      }
       // today's tablet and desktop views are kept only when they show the site, not a firewall's check page
       if (g.today && url && !blockedHome(g)) await saveViews(c.slug, g.today).catch((e) => console.error("views save failed", c.slug, (e as Error).message));
       const inv = stored ?? (url ? composeInventory(g) : null);
@@ -625,7 +630,9 @@ async function setup(args: { slug: string; base: string; budgetMs?: number }): P
     const own = new Map((inv?.images ?? []).map((i) => [i.id, i.src]));
     c.renderSlots = { ...c.slots, ...inventorySlots(inv, (id) => own.get(id) ?? "") };
     c.input = { ...c.input, name: c.slots.name ?? c.input.name, inventory: inv, slots: c.slots, photos: [1, 2, 3, 4, 5, 6].filter((n) => c.slots[`g${n}`]).length };
-    c.source = [inventorySource(inv), p.site_text, p.site_title, c.input.name, ...Object.entries(c.slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
+    const blocked = Boolean(c.run.state.siteBlocked);
+    if (blocked) c.input.siteText = null;
+    c.source = [inventorySource(inv), blocked ? null : p.site_text, blocked ? null : p.site_title, c.input.name, ...Object.entries(c.slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
   };
   return { c, refresh, fallbackInput, started };
 }

@@ -32,6 +32,7 @@ export type StudioState = {
   final?: { n: number; source: "model" | "fallback"; rendered: boolean; checks: number; at: string };
   shotDraft?: number; // the draft whose rendered first screen is in `shot`
   calls?: number; // requests the run has taken so far
+  siteBlocked?: boolean; // the address on file opened a not-found or firewall page: no text of it is used
 };
 
 export type StudioRun = { state: StudioState; startedAt: number; updatedAt: number };
