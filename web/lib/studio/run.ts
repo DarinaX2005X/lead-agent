@@ -21,7 +21,7 @@ import { fallbackCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec, CouldBeSpecInput } from "@/lib/couldbe/spec";
 import { pageDocument, toTemplate, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
 import { scrubPlaces } from "@/lib/couldbe/slots";
-import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, type PitchRow } from "@/lib/pitch/store";
+import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, updateDesign, type PitchRow } from "@/lib/pitch/store";
 import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
 import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
 import { gatherSite } from "@/lib/site/gather";
@@ -590,7 +590,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
 
 export type StudioOutcome = { spec: CouldBeSpec; source: "model" | "fallback" } | { paused: true };
 
-export async function runStudio(args: { slug: string; base: string; budgetMs?: number }): Promise<StudioOutcome> {
+async function setup(args: { slug: string; base: string; budgetMs?: number }): Promise<{ c: Ctx; refresh: () => Promise<void>; fallbackInput: CouldBeSpecInput; started: number }> {
   const started = Date.now();
   const p = await getPitch(args.slug);
   if (!p) throw new Error("no pitch");
@@ -627,6 +627,45 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
     c.input = { ...c.input, name: c.slots.name ?? c.input.name, inventory: inv, slots: c.slots, photos: [1, 2, 3, 4, 5, 6].filter((n) => c.slots[`g${n}`]).length };
     c.source = [inventorySource(inv), p.site_text, p.site_title, c.input.name, ...Object.entries(c.slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
   };
+  return { c, refresh, fallbackInput, started };
+}
+
+// A published page measured again with the current checks; when a fault that blocks publishing is found,
+// one repair pass fixes what was measured, and the repaired page replaces it only if it measures better.
+export async function repairPublished(args: { slug: string; base: string }): Promise<{ repaired: boolean; before: number; after: number | null }> {
+  const { c, refresh } = await setup({ ...args, budgetMs: 240_000 });
+  await refresh();
+  c.run = await openRun(args.slug);
+  const st = c.run.state;
+  const pick = st.final ? st.drafts.find((d) => d.n === st.final!.n) : null;
+  if (!pick?.spec.page) return { repaired: false, before: 0, after: null };
+  const current: Draft = { ...structuredClone(pick), rendered: false, critique: undefined, verdict: undefined };
+  if (!(await renderAndAudit(c, current))) return { repaired: false, before: 0, after: null };
+  const hardOf = (d: Draft) => (d.findings ?? []).filter((f) => f.level === "block" && HARD.test(f.id)).reduce((s, f) => s + f.weight, 0);
+  const before = hardOf(current);
+  if (!before) return { repaired: false, before, after: null };
+  const next = await revise(c, current, { verdict: "revise", problems: [] }, true);
+  if (!next) return { repaired: false, before, after: null };
+  next.n = Math.max(...st.drafts.map((d) => d.n)) + 1;
+  if (!(await renderAndAudit(c, next))) return { repaired: false, before, after: null };
+  const after = hardOf(next);
+  if (after >= before) return { repaired: false, before, after };
+  st.drafts.push(next);
+  st.final = { ...st.final!, n: next.n, checks: st.final!.checks + 1, at: new Date().toISOString() };
+  await save(c);
+  const spec = structuredClone(next.spec);
+  const n = next.numbers as { height?: number; heights?: Record<string, number> } | undefined;
+  if (spec.page) {
+    if (n?.height) spec.page.height = n.height;
+    if (n?.heights) spec.page.heights = n.heights;
+    if (c.source.length > 40) spec.page = stripOwnCopy(spec.page, c.source).tpl;
+  }
+  await updateDesign(args.slug, spec);
+  return { repaired: true, before, after };
+}
+
+export async function runStudio(args: { slug: string; base: string; budgetMs?: number }): Promise<StudioOutcome> {
+  const { c, refresh, fallbackInput, started } = await setup(args);
   try {
     await refresh();
     [c.run, c.looks] = await Promise.all([openRun(args.slug), recentLooks(args.slug).catch(() => [])]);

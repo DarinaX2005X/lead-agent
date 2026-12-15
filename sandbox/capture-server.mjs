@@ -522,11 +522,20 @@ function foldPass(width) {
   const overlaps = [];
   {
     const boxes = [];
+    // a bar fixed or stuck to the screen passes over the page on purpose (it is measured where it sits
+    // on the screen, not against the text it floats over)
+    const floating = (el) => {
+      for (let e = el; e && e !== document.body; e = e.parentElement) {
+        const pos = getComputedStyle(e).position;
+        if (pos === "fixed" || pos === "sticky") return true;
+      }
+      return false;
+    };
     const tw3 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = tw3.nextNode(); n && boxes.length < 400; n = tw3.nextNode()) {
       const t = n.textContent.trim();
       const el = n.parentElement;
-      if (t.length < 2 || !el || !visible(el)) continue;
+      if (t.length < 2 || !el || !visible(el) || floating(el)) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2) boxes.push({ el, t, r });

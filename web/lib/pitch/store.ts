@@ -208,6 +208,11 @@ export async function releaseDesign(slug: string): Promise<void> {
   await sql()`update pitches set couldbe_started_at = null where slug = ${slug} and couldbe_status = 'building'`;
 }
 
+// A published page replaced by a better measured version of itself (the studio's repair of a live page).
+export async function updateDesign(slug: string, spec: unknown): Promise<void> {
+  await sql()`update pitches set couldbe = ${JSON.stringify(spec)}::jsonb, updated_at = now() where slug = ${slug} and couldbe_status = 'ready' and removed_at is null`;
+}
+
 export async function saveDesign(slug: string, spec: unknown, source: "model" | "fallback"): Promise<void> {
   await sql()`
     update pitches set couldbe = ${JSON.stringify(spec)}::jsonb, couldbe_source = ${source}, couldbe_status = 'ready', updated_at = now()
