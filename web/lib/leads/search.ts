@@ -336,10 +336,12 @@ export async function runSearch(args: {
   city: string;
   count: number;
   deadline: number; // epoch ms by which we must have an answer
+  maxCalls?: number; // Maps pages at most (a refresh of a kept search uses one)
+  mainOnly?: boolean; // only the search as asked, without its "small …" phrasing
 }): Promise<SearchOutcome> {
   const queries = [`${args.niche} in ${args.city}`];
-  if (/^[\x20-\x7e]+$/.test(args.niche) && !/^(small|independent|local)\b/i.test(args.niche)) queries.push(`small ${args.niche} in ${args.city}`);
-  return runQueries({ ...args, queries, pages: 3, target: 999, maxCalls: 4, firstPagesTogether: true });
+  if (!args.mainOnly && /^[\x20-\x7e]+$/.test(args.niche) && !/^(small|independent|local)\b/i.test(args.niche)) queries.push(`small ${args.niche} in ${args.city}`);
+  return runQueries({ ...args, queries, pages: args.maxCalls === 1 ? 1 : 3, target: 999, maxCalls: args.maxCalls ?? 4, firstPagesTogether: true });
 }
 
 const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);

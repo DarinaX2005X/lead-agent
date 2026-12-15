@@ -79,6 +79,9 @@ export async function closestMemory(niche: string | null, city: string | null, o
   return rows[0] ?? null;
 }
 
+// Leads of a kept search that can be shown again (named, and found on the site itself)
+export const usable = (m: Memory | null) => (m ? m.leads.filter((l) => l.brand && !NOT_INSPECTED.test(l.reason.evidence)).length : 0);
+
 export function whenSaid(iso: string): string {
   const h = (Date.now() - new Date(iso).getTime()) / 3600_000;
   if (h < 1) return "a little earlier";

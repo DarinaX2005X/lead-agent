@@ -21,7 +21,7 @@ import { getPitch } from "@/lib/pitch/store";
 import { EXAMPLE, md } from "@/lib/agent/format";
 import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
-import { findMemory, whenSaid } from "@/lib/leads/memory";
+import { findMemory, usable, whenSaid } from "@/lib/leads/memory";
 import { budgetLeft } from "@/lib/places-budget";
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
@@ -178,7 +178,7 @@ async function upfront(j: Job): Promise<Job> {
   if (j.to !== "scout" || j.job.op !== "search") return j;
   const q = j.job;
   const kept = await findMemory(q.niche, q.city, q.offer).catch(() => null);
-  if (kept && kept.leads.length >= 3) return { ...j, say: `It ran this search ${whenSaid(kept.searched_at)}, so the list comes straight from that, with no new lookup.` };
+  if (kept && usable(kept) >= 3) return { ...j, say: `It ran this search ${whenSaid(kept.searched_at)}, so the list comes straight from that, with no new lookup.` };
   const left = await budgetLeft().catch(() => null);
   if (!left) return j;
   if (left.text_enterprise.today + left.text_pro.today === 0)

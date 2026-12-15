@@ -9,7 +9,7 @@ import { after } from "next/server";
 import type { AgentReply, Offer } from "@/lib/contracts";
 import { OFFERS } from "@/lib/contracts";
 import { moreFromLatest, latestSearch, runPlannedSearch, runSearch, type SearchOutcome } from "@/lib/leads/search";
-import { closestMemory, cityKey, findMemory, nicheKey, serveMemory, whenSaid } from "@/lib/leads/memory";
+import { closestMemory, cityKey, findMemory, nicheKey, serveMemory, usable, whenSaid } from "@/lib/leads/memory";
 import { planSearch, type SearchPlan } from "@/lib/leads/plan";
 import { parseRequest, defaultOfferText } from "@/lib/leads/parse";
 import { FILTER_WORDS, filteredLeads } from "@/lib/agent/filter";
@@ -168,7 +168,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
     const kept = await findMemory(s.niche, s.city, s.offer).catch(() => null);
     let o: SearchOutcome;
     let note = "";
-    if (kept && kept.leads.length >= 3) {
+    if (kept && usable(kept) >= 3) {
       o = await serveMemory(senderId, sessionId, kept, s.count ?? 5);
       note = `I ran this search ${whenSaid(kept.searched_at)}, so these come straight from it, without a new Google Maps lookup.\n\n`;
     } else {
@@ -204,7 +204,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
 // with what still works without a lookup. Null when nothing close is kept (or it is no better).
 async function fromClosest(senderId: string, sessionId: string | undefined, niche: string, city: string, offer: Offer, count: number, started: number, have = 0): Promise<ScoutResult | null> {
   const m = await closestMemory(niche, city, offer).catch(() => null);
-  if (!m || m.leads.length <= Math.max(2, have)) return null;
+  if (!m || usable(m) <= Math.max(2, have)) return null;
   const o = await serveMemory(senderId, sessionId, m, count);
   if (o.leads.length <= have) return null;
   const same = nicheKey(m.niche) === nicheKey(niche) && cityKey(m.city) === cityKey(city);
