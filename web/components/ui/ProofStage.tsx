@@ -92,6 +92,17 @@ function Designing({ name, studio }: { name: string; studio?: { endpoint: string
   );
 }
 
+// The shape of each screen, drawn at its own proportions, so the switch reads as a choice of screen.
+function DeviceGlyph({ device }: { device: Device }) {
+  const r = device === "phone" ? { x: 7, y: 2, w: 10, h: 20 } : device === "tablet" ? { x: 4, y: 2, w: 16, h: 20 } : { x: 2, y: 4, w: 20, h: 13 };
+  return (
+    <svg className="ft-devices__glyph" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={device === "desktop" ? 1.5 : 2.5} fill="none" stroke="currentColor" strokeWidth="1.8" />
+      {device === "desktop" ? <path d="M9 21h6M12 17v4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /> : <path d={`M${r.x + r.w / 2 - 1.5} ${r.y + r.h - 3}h3`} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />}
+    </svg>
+  );
+}
+
 export function ProofStage({
   capture,
   snags,
@@ -125,6 +136,16 @@ export function ProofStage({
 }) {
   const [show, setShow] = useState<0 | 1>(0);
   const [device, setDevice] = useState<Device>("phone");
+  // a big screen opens on the desktop comparison, a phone on the phone one; the switch changes it
+  const [chose, setChose] = useState(false);
+  useEffect(() => {
+    if (chose) return;
+    const big = window.matchMedia("(min-width: 1100px)");
+    const pick = () => setDevice(big.matches ? "desktop" : "phone");
+    pick();
+    big.addEventListener("change", pick);
+    return () => big.removeEventListener("change", pick);
+  }, [chose]);
   const [moved, setMoved] = useState(false);
   const building = couldBeSpec === "building";
   // When the design lands after "building", the shutter rolls up once (state derived during render).
@@ -150,7 +171,16 @@ export function ProofStage({
           <div className="ft-devices" role="group" aria-label="Which screen to compare on" data-value={order.indexOf(device)}>
             <span className="ft-devices__plate" aria-hidden="true" />
             {order.map((d) => (
-              <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
+              <button
+                key={d}
+                type="button"
+                aria-pressed={device === d}
+                onClick={() => {
+                  setChose(true);
+                  setDevice(d);
+                }}
+              >
+                <DeviceGlyph device={d} />
                 {DEVICES[d].label}
               </button>
             ))}

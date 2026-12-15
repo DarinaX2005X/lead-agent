@@ -532,11 +532,13 @@ a.ft-lead:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; 
 .ft-screen__bar i { width: 9px; height: 9px; border-radius: 50%; background: rgba(200, 215, 255, 0.28); }
 .ft-screen[data-light="dim"] .ft-screen__screen::after { content: ""; position: absolute; inset: 0; background: rgba(11, 28, 124, 0.08); pointer-events: none; }
 .ft-screen__today { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.ft-devices { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; border-radius: 999px; background: var(--surface-raised, rgba(248, 243, 230, 0.08)); }
-.ft-devices__plate { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 999px; background: var(--yellow); transition: transform var(--t-register) var(--ease-register); }
+.ft-devices { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px; border-radius: 14px; background: transparent; box-shadow: inset 0 0 0 1.5px rgba(185, 200, 234, 0.4); }
+.ft-devices__glyph { width: 20px; height: 20px; flex: none; }
+.ft-devices__plate { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 10px; background: var(--yellow); transition: transform var(--t-register) var(--ease-register); }
 .ft-devices[data-value="1"] .ft-devices__plate { transform: translateX(100%); }
 .ft-devices[data-value="2"] .ft-devices__plate { transform: translateX(200%); }
-.ft-devices button { position: relative; min-height: 44px; padding: 0 18px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; border-radius: 999px; }
+.ft-devices button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 16px; border: 0; background: none; color: var(--paper); font: inherit; font-weight: 600; cursor: pointer; border-radius: 10px; transition: color var(--t-hover, 180ms) ease; }
+.ft-devices button[aria-pressed="false"]:hover { color: var(--yellow); }
 .ft-devices button[aria-pressed="true"] { color: var(--ink); }
 .ft-devices button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .ft-stage__devices { grid-area: devices; justify-self: center; width: 100%; max-width: 420px; }
