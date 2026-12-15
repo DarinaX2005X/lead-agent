@@ -31,6 +31,7 @@ export type PitchRow = {
   booking_url: string | null;
   site_text: string | null;
   inventory: unknown;
+  display_name: string | null; // the name the business really goes by, when its listing name is stuffed
   couldbe: unknown;
   couldbe_source: "model" | "fallback" | null;
   couldbe_status: "building" | "ready";
@@ -194,6 +195,10 @@ export async function getView(slug: string, width: number): Promise<Buffer | nul
 export async function viewWidths(slug: string): Promise<number[]> {
   const rows = (await sql()`select width from site_views where slug = ${slug}`.catch(() => [])) as { width: number }[];
   return rows.map((r) => r.width);
+}
+
+export async function saveDisplayName(slug: string, name: string | null): Promise<void> {
+  await sql()`update pitches set display_name = ${name} where slug = ${slug}`;
 }
 
 // A design made again (a newer studio): the page goes back to building, its studio record starts over.

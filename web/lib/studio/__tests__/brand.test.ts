@@ -3,6 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { brandFaults, brandOnPage, tooClose, type Brand } from "../brand";
+import { shortName, stuffedName } from "../names";
 
 const aloha: Brand = { source: "site", light: 0.92, field: "#ffffff", colours: [{ c: "#eb552a", share: 0.06, from: "logo" }, { c: "#1988bb", share: 0.02, from: "header" }] };
 const teal: Brand = { source: "site", light: 0.9, field: "#ffffff", colours: [{ c: "#01a9c6", share: 0.1, from: "first screen" }] };
@@ -38,5 +39,16 @@ describe("brandOnPage", () => {
     const pal = { light: 0.2, field: "#1c1c1c", top: [{ c: "#1c1c1c", share: 0.8 }], saturated: [{ c: "#2e9e4a", share: 0.05 }] };
     assert.ok(brandOnPage(aloha, [pal]));
     assert.equal(brandOnPage(aloha, [{ ...pal, saturated: [{ c: "#e95a2c", share: 0.05 }] }]), null);
+  });
+});
+
+describe("names", () => {
+  it("recognises a listing name stuffed with search words, and shortens it", () => {
+    const stuffed = "Plumbers Near Me, Water Heater, and Plumbing Services of Phoenix";
+    assert.equal(stuffedName(stuffed), true);
+    assert.equal(shortName(stuffed), "Plumbers Near Me");
+    assert.equal(stuffedName("Brimhall Family Dentistry, PLLC"), true);
+    assert.equal(stuffedName("Prime Roofing"), false);
+    assert.equal(shortName("Williams Flower & Gift - Portland Florist"), "Williams Flower & Gift");
   });
 });

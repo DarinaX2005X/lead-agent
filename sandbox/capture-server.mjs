@@ -1084,6 +1084,8 @@ function inventoryPass(isHome) {
     const lazy = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") || img.getAttribute("data-original") || (img.getAttribute("data-srcset") || "").split(/\s+/)[0];
     const src = (img.currentSrc && !/^data:/.test(img.currentSrc) ? img.currentSrc : "") || (img.src && !/^data:/.test(img.src) ? img.src : "") || lazy;
     if (!src || /^data:/.test(src) || /\b(pixel|spacer|blank|tracking)\b/i.test(src)) continue;
+    // an image that finished loading with no pixels is broken on their own site: never a candidate
+    if (img.complete && !img.naturalWidth && !lazy) continue;
     const w = img.naturalWidth || Number(img.getAttribute("width")) || Math.round(img.getBoundingClientRect().width) || 0;
     const h = img.naturalHeight || Number(img.getAttribute("height")) || Math.round(img.getBoundingClientRect().height) || 0;
     addImg(src, img, w, h, img.alt || "");

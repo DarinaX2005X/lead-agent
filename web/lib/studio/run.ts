@@ -21,7 +21,7 @@ import { fallbackCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec, CouldBeSpecInput } from "@/lib/couldbe/spec";
 import { pageDocument, toTemplate, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
 import { scrubPlaces } from "@/lib/couldbe/slots";
-import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, updateDesign, type PitchRow } from "@/lib/pitch/store";
+import { getPitch, getShot, getSigner, getView, saveDisplayName, saveInventory, saveViews, updateDesign, type PitchRow } from "@/lib/pitch/store";
 import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
 import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
 import { gatherSite, measurePalettes } from "@/lib/site/gather";
@@ -31,6 +31,7 @@ import { brandFaults, brandFrom, brandOnPage, brandText, tooClose } from "./bran
 import { knowledgeFor, sheets } from "./library";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
+import { shortName, stuffedName } from "./names";
 import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, siteBlock, understandUser, type StudioInput } from "./prompts";
@@ -50,6 +51,7 @@ const MODEL = { think: "asi1", quick: "asi1-mini" };
 export type Plan = { understand?: Record<string, unknown>; moodboard?: Record<string, unknown>; concepts?: unknown[]; concept?: Record<string, unknown>; chosenWhy?: string; layout?: Record<string, unknown>; system?: Record<string, unknown> };
 
 type Ctx = {
+  refresh?: () => Promise<void>;
   slug: string;
   pitch: PitchRow;
   place: PlaceDetails | null;
@@ -199,6 +201,10 @@ function existing(c: Ctx, ids: unknown): string[] {
   return all.filter((id) => id in c.slots || `${id}.title` in c.slots || `${id}.text` in c.slots || `${id}.r1.c1` in c.slots || `${id}.r1.c2` in c.slots);
 }
 
+const refreshSlots = async (c: Ctx) => {
+  if (c.refresh) await c.refresh();
+};
+
 // ---------- 1. read their site ----------
 async function read(c: Ctx): Promise<boolean> {
   const listing = ([1, 2, 3, 4, 5, 6].map((n) => c.slots[`g${n}`]).filter(Boolean) as string[]).slice(0, 4);
@@ -300,12 +306,24 @@ async function understand(c: Ctx): Promise<void> {
 // only when every word of it is in their own words or their address.
 async function nameFrom(c: Ctx, name: unknown): Promise<void> {
   const inv = parseInventory(c.pitch.inventory);
-  if (c.place || !inv || typeof name !== "string") return;
-  const n = name.replace(/\s+/g, " ").trim();
-  if (n.length < 2 || n.length > 60 || n === inv.name) return;
-  const known = (c.source + " " + inv.host.replace(/[.-]/g, " ") + " " + inv.images.filter((i) => i.logo).map((i) => i.alt).join(" ")).toLowerCase();
-  const words = n.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  if (!words.length || words.some((w) => w.length > 2 && !known.includes(w))) return;
+  const n = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  const known = (c.source + " " + (inv?.host ?? "").replace(/[.-]/g, " ") + " " + (inv?.images ?? []).filter((i) => i.logo).map((i) => i.alt).join(" ") + " " + (c.place?.name ?? "")).toLowerCase();
+  const grounded = (x: string) => {
+    const words = x.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+    return words.length > 0 && words.every((w) => w.length <= 2 || known.includes(w));
+  };
+  // a business with a listing keeps its listing name, unless that name is stuffed with search words:
+  // then it goes by the name the model read from its signs, photos or reviews, or the listing's head
+  if (c.place) {
+    if (!stuffedName(c.place.name)) return;
+    const pick = n && n.length >= 3 && n.length <= 32 && !stuffedName(n) && grounded(n) ? n : shortName(c.place.name);
+    if (pick === c.place.name) return;
+    c.pitch.display_name = pick;
+    c.slots.name = c.renderSlots.name = c.input.name = pick;
+    await saveDisplayName(c.slug, pick).catch(() => {});
+    return;
+  }
+  if (!inv || n.length < 2 || n.length > 60 || n === inv.name || !grounded(n)) return;
   inv.name = n;
   c.pitch.inventory = inv;
   c.slots.name = c.renderSlots.name = c.input.name = n;
@@ -584,7 +602,19 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
         console.log("studio render failed", c.slug, draft.n, r.error, "detail" in r ? r.detail : "");
         return null;
       }
+      // an image of theirs that does not load is broken on their own site: it is marked in their inventory
+      // and its slot disappears, so neither this repair nor any later draft can use it again
+      const brokenSrc = new Set([r, ...Object.values(r.views ?? {})].flatMap((v) => v.images.broken));
+      const inv0 = parseInventory(c.pitch.inventory);
+      const gone = inv0 ? inv0.images.filter((i) => !i.broken && [...brokenSrc].some((b) => b && i.src.startsWith(b.replace(/\.\.\.$/, "").slice(0, 70)))) : [];
+      if (inv0 && gone.length) {
+        for (const i of gone) i.broken = true;
+        await saveInventory(c.slug, inv0).catch(() => {});
+        c.pitch.inventory = inv0;
+        await refreshSlots(c);
+      }
       const primary = existing(c, ((plan(c).understand?.primary ?? {}) as Record<string, unknown>).ids).slice(0, 40);
+      if (gone.length) for (const v of [r, ...Object.values(r.views ?? {})]) v.images.broken = [`${gone.map((i) => `{{${i.id}}}`).join(", ")} (broken on their own site, now removed: use another of their images or none)`];
       const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
       const lost = brandOnPage(c.run.state.brand ?? null, [r.palette, ...Object.values(r.views ?? {}).map((v) => v.palette)]);
       if (lost) findings.push({ id: "brand:lost", level: "block", weight: 8, text: "Their brand colours are gone", detail: `${lost}: carry at least one of their own colours (as the accent, a surface or the field), lifted, so the owner recognises their business` });
@@ -763,6 +793,7 @@ async function setup(args: { slug: string; base: string; budgetMs?: number }): P
     if (blocked) c.input.siteText = null;
     c.source = [inventorySource(inv), blocked ? null : p.site_text, blocked ? null : p.site_title, c.input.name, ...Object.entries(c.slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
   };
+  c.refresh = refresh;
   return { c, refresh, fallbackInput, started };
 }
 

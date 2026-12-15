@@ -86,7 +86,8 @@ alter table pitches add column if not exists showcase boolean not null default f
 alter table pitches add column if not exists removal_requested_at timestamptz;           -- a visitor asked to take a showcase page down
 alter table pitches add column if not exists response_contact text;                     -- how the owner asked to be reached ("I want this"): an email or phone they typed; shown only to the designer
 alter table pitches add column if not exists response_comment text;                     -- the owner's optional comment or reason; shown only to the designer
-alter table pitches add column if not exists response_visitor text;                     -- the browser whose answer is the page's answer (the first "want" is kept)
+alter table pitches add column if not exists response_visitor text;
+alter table pitches add column if not exists display_name text;                         -- the name the business really goes by, when its listing name is stuffed with keywords                     -- the browser whose answer is the page's answer (the first "want" is kept)
 alter table pitches add column if not exists inventory jsonb;                            -- the business's own site as the studio read it (lib/site/inventory.ts): its text, items, images, links
 alter table pitches alter column place_id drop not null;                                 -- a pitch made from a bare URL has no Google listing
 create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);

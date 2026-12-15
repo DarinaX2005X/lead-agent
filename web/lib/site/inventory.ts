@@ -12,7 +12,7 @@ export type Palette = { light: number; field: string | null; top: { c: string; s
 export type InvBlock = { id: string; page: number; kind: string; text: string };
 export type InvItem = { id: string; page: number; group: string; title: string; text: string; price: string | null; img: string | null; href: string | null };
 export type InvTable = { id: string; page: number; heading: string; rows: string[][] };
-export type InvImage = { id: string; src: string; alt: string; w: number; h: number; logo: boolean; page: number; context: string };
+export type InvImage = { id: string; src: string; alt: string; w: number; h: number; logo: boolean; page: number; context: string; broken?: boolean };
 export type InvLink = { id: string; label: string; href: string; kind: string };
 
 export type Inventory = {
@@ -146,6 +146,9 @@ export function composeInventory(g: GatherResult): Inventory | null {
     inv.images.push({ id, src: s, alt: str(alt, 140), w: 0, h: 0, logo: false, page, context: str(alt, 100) });
     return id;
   };
+  // images that did not load on the sheet (broken on their own site) are kept out of every page
+  const broken = new Set(g.sheet?.broken ?? []);
+  for (const i of inv.images) if (broken.has(i.id)) i.broken = true;
   // links: by href, the site's navigation first
   const linkId = new Map<string, string>();
   const linkFor = (href: string | null, label: string, kind: string): string | null => {
@@ -226,10 +229,11 @@ export function inventorySlots(inv: Inventory | null, imageUrl: (id: string) => 
   if (!inv) return s;
   for (const b of inv.blocks) s[b.id] = b.text;
   for (const i of inv.images) {
+    if (i.broken) continue;
     s[i.id] = imageUrl(i.id);
     if (i.alt) s[`${i.id}.alt`] = i.alt;
   }
-  const img = new Map(inv.images.map((i) => [i.id, i]));
+  const img = new Map(inv.images.filter((i) => !i.broken).map((i) => [i.id, i]));
   const link = new Map(inv.links.map((l) => [l.id, l]));
   for (const it of inv.items) {
     s[it.id] = "yes";
@@ -306,7 +310,7 @@ export function inventoryText(inv: Inventory, budget = 16000): string {
     return true;
   };
   // images (what the contact sheet shows, with what the site says about them)
-  const imgs = inv.images.slice(0, 40).map((i) => `${i.id}${i.logo ? " LOGO" : ""} ${i.w && i.h ? `${i.w}x${i.h}` : ""}${i.alt ? ` alt "${i.alt.slice(0, 70)}"` : ""}${i.context && i.context !== i.alt ? ` near "${i.context.slice(0, 50)}"` : ""}`);
+  const imgs = inv.images.filter((i) => !i.broken).slice(0, 40).map((i) => `${i.id}${i.logo ? " LOGO" : ""} ${i.w && i.h ? `${i.w}x${i.h}` : ""}${i.alt ? ` alt "${i.alt.slice(0, 70)}"` : ""}${i.context && i.context !== i.alt ? ` near "${i.context.slice(0, 50)}"` : ""}`);
   push(`\nIMAGES (slot {{m<n>}} is the src; m-ids match the image sheet):\n${imgs.join("\n")}`);
   // items, grouped
   if (inv.items.length) {
@@ -317,7 +321,8 @@ export function inventoryText(inv: Inventory, budget = 16000): string {
         group = it.group;
         lines.push(`  [group: ${group || "untitled"} on ${pageLabel(inv, it.page)}]`);
       }
-      lines.push(`  ${it.id}: ${it.title || "(no title)"}${it.price ? ` | price ${it.price}` : ""}${it.text ? ` | ${it.text.slice(0, 140)}` : ""}${it.img ? ` | img ${it.img}` : ""}${it.href ? " | link" : ""}`);
+      const itImg = it.img && !inv.images.find((x) => x.id === it.img)?.broken ? it.img : null;
+      lines.push(`  ${it.id}: ${it.title || "(no title)"}${it.price ? ` | price ${it.price}` : ""}${it.text ? ` | ${it.text.slice(0, 140)}` : ""}${itImg ? ` | img ${itImg}` : ""}${it.href ? " | link" : ""}`);
     }
     push(`\nREPEATED ITEMS (slots {{iN.title}} {{iN.text}} {{iN.price}} {{iN.img}} {{iN.href}}; block {{#iN.price}}...{{/iN.price}}):\n${lines.join("\n")}`);
   }
