@@ -176,7 +176,7 @@ else {
         const cs = await fetch(`${base}/p/${slug}/could-be/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
         cs.status === 200 && /image\/jpeg/.test(cs.headers.get("content-type") || "") ? pass("could-be as Luxor Chrome rendered it 200") : fail("could-be render shot", `status ${cs.status}`);
         const again = await fetch(`${base}/p/${slug}`).then((r) => r.text()).catch(() => "");
-        /rendered in Chrome (at phone size )?on a real computer/.test(again) ? pass("proof page says how the could-be was made") : fail("proof page could-be note", "line missing");
+        /Made for you from your own details and photos, then tried on a phone/.test(again) ? pass("proof page says how the could-be was made") : fail("proof page could-be note", "line missing");
       }
       const open = await fetch(`${base}/p/${slug}/could-be?d=1`).then((r) => r.text()).catch(() => "");
       !/class="ft-cb"/.test(open) ? pass("a could-be draft without a signed link is not shown") : fail("could-be draft link", "rendered without a signature");
