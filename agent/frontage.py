@@ -1059,6 +1059,13 @@ async def timer(ctx: Context):
     if now - float(load(ctx, "news_at", 0) or 0) >= 30:
         save(ctx, "news_at", now)
         await proof_page_news(ctx)
+    if now - float(load(ctx, "warm_at", 0) or 0) >= 6 * 3600:
+        # the suggested prompts' searches are kept ready, so a tap on one answers at once
+        save(ctx, "warm_at", now)
+        try:
+            await brain_async("/api/agent/warm", {}, timeout=8, retries=0)
+        except BrainError:
+            pass
     if now - float(load(ctx, "wallet_at", 0) or 0) >= 600:
         save(ctx, "wallet_at", now)
         await keep_wallet_funded(ctx)

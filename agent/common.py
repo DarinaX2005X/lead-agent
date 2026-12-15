@@ -246,7 +246,7 @@ def sender_id(sender: str) -> str:
     return "u_" + hmac.new(key.encode(), f"lead-agent:{sender}".encode(), "sha256").hexdigest()[:24]
 
 
-CHANNEL_LABELS = {"email": "Email", "form": "Contact form", "whatsapp": "WhatsApp", "instagram": "Instagram DM", "facebook": "Facebook message", "linkedin": "LinkedIn", "phone": "Phone"}
+CHANNEL_LABELS = {"email": "Email", "form": "Contact form", "whatsapp": "WhatsApp", "instagram": "Instagram DM", "facebook": "Facebook message", "linkedin": "LinkedIn", "phone": "Phone", "listing": "Phone on their Google Maps listing"}
 
 
 def channels_line(channels: list) -> str:
@@ -259,10 +259,10 @@ def channels_line(channels: list) -> str:
             continue
         label = CHANNEL_LABELS[kind]
         value = inert(" ".join(str(c.get("value") or "").split())[:120], links=True)
-        out.append(label if kind == "form" else f"{label}: {value}")
+        out.append(label if kind in ("form", "listing") else f"{label}: {value}")
     if not out:
         return ""
-    weak = "" if any((c or {}).get("kind") in CHANNEL_LABELS and c.get("kind") != "phone" for c in channels) else " (phone only)"
+    weak = "" if any((c or {}).get("kind") in CHANNEL_LABELS and c.get("kind") not in ("phone", "listing") for c in channels) else " (phone only)"
     return out[0] + (" · then " + " · ".join(out[1:]) if len(out) > 1 else "") + weak
 
 

@@ -33,7 +33,7 @@ async function timed(fn) {
   return [v, Math.round(performance.now() - t)];
 }
 
-const CHECK_SENDER = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const CHECK_SENDER = "u_7e57" + [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 async function agent(text, token = process.env.AGENT_API_TOKEN) {
   return fetch(`${base}/api/agent/message`, {
@@ -79,7 +79,7 @@ else {
   // The pitch (v2): a fresh sender searches, says "pitch 1", and gets a public proof page in < 20 s;
   // the page, its share image and today's phone screen open without sign-in; a wrong number asks back;
   // "how are my pitches?" lists the page with the open the check itself made.
-  const fresh = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const fresh = "u_7e57" + [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const say = (text) =>
     fetch(`${base}/api/agent/message`, {
       method: "POST",
@@ -92,7 +92,7 @@ else {
   // A partial first message is read for what it says: no canned help, one short question for what is
   // missing, then a bare city runs the search with what was said before (conversation state per sender).
   {
-    const conv = "u_" + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const conv = "u_7e57" + [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const talk = (text) =>
       fetch(`${base}/api/agent/message`, {
         method: "POST",

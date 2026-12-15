@@ -33,8 +33,42 @@ export function dayCap(sku: Sku, usedBeforeToday: number, dayOfMonth: number, da
   return Math.floor(left / Math.max(1, daysInMonth - dayOfMonth + 1));
 }
 
+// Our own tests (check scripts, the end-to-end client) never eat the designers' share: their senders
+// (ids starting u_7e57, or listed in TEST_SENDER_IDS) only get basic listings, from a small pool of their
+// own, and still count toward the month so the free allowance holds.
+export const TEST_DAY_CAP = 12;
+export function isTestSender(senderId: string | null | undefined): boolean {
+  if (!senderId) return false;
+  return senderId.startsWith("u_7e57") || (process.env.TEST_SENDER_IDS ?? "").split(",").map((x) => x.trim()).includes(senderId);
+}
+
+async function takeTest(sku: Sku): Promise<boolean> {
+  if (sku !== "text_pro") return false;
+  try {
+    const rows = (await db()`
+      with t as (select (now() at time zone 'America/Los_Angeles')::date as d),
+      m as (
+        insert into usage_counters (day, key, count) select date_trunc('month', d)::date, ${`gmaps-month:${sku}`}, 1 from t
+        on conflict (day, key) do update set count = usage_counters.count + 1 returning count),
+      dd as (
+        insert into usage_counters (day, key, count) select d, ${`gmaps-test-day:${sku}`}, 1 from t
+        on conflict (day, key) do update set count = usage_counters.count + 1 returning count)
+      select m.count::int as month, dd.count::int as day from m, dd`) as { month: number; day: number }[];
+    const ok = rows[0].month <= monthCap(sku) && rows[0].day <= TEST_DAY_CAP;
+    if (!ok)
+      await db()`
+        update usage_counters set count = greatest(count - 1, 0)
+        where (key = ${`gmaps-month:${sku}`} and day = date_trunc('month', (now() at time zone 'America/Los_Angeles')::date)::date)
+           or (key = ${`gmaps-test-day:${sku}`} and day = (now() at time zone 'America/Los_Angeles')::date)`.catch(() => {});
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 // Takes one call from the budget, or says no. A database failure says no (fail closed: these calls cost money).
-export async function takeBudget(sku: Sku): Promise<boolean> {
+export async function takeBudget(sku: Sku, senderId?: string | null): Promise<boolean> {
+  if (isTestSender(senderId)) return takeTest(sku);
   try {
     const rows = (await db()`
       with t as (select (now() at time zone 'America/Los_Angeles')::date as d),

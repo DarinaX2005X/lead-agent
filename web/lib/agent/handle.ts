@@ -21,6 +21,8 @@ import { getPitch } from "@/lib/pitch/store";
 import { EXAMPLE } from "@/lib/agent/format";
 import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
+import { findMemory, whenSaid } from "@/lib/leads/memory";
+import { budgetLeft } from "@/lib/places-budget";
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
 // A pitch reply waits for the browser at most this long, then goes out with the link (the page fills in).
@@ -159,7 +161,7 @@ async function planSearchForm(msg: AgentMessage, sel: Selection, started: number
     return handOn(p.job, msg, started);
   }
   await saveKnown(msg.senderId, next);
-  return handOn(searchJob({ offer, offerText, niche, city, count: 5, filter: null, assumedOffer: false }), msg, started);
+  return handOn(await upfront(searchJob({ offer, offerText, niche, city, count: 5, filter: null, assumedOffer: false })), msg, started);
 }
 
 function searchJob(a: { offer: Offer | null; offerText: string | null; niche: string; city: string; count: number; filter: Filter | null; assumedOffer: boolean }): Job {
@@ -168,6 +170,22 @@ function searchJob(a: { offer: Offer | null; offerText: string | null; niche: st
     job: { op: "search", offer: a.offer ?? "website", offerText: a.offerText ?? defaultOfferText(a.offer ?? "website"), niche: a.niche, city: a.city, count: a.count, filter: a.filter, assumedOffer: a.assumedOffer },
     say: `It is looking for ${a.niche} in ${a.city}: the Google Maps listings first, then each business's own website. That takes about ten seconds.`,
   };
+}
+
+// Said before the search runs, not after: a search kept from earlier comes at once, and on a day whose
+// lookups are spent the designer knows what they will get (the closest earlier search) before they wait.
+async function upfront(j: Job): Promise<Job> {
+  if (j.to !== "scout" || j.job.op !== "search") return j;
+  const q = j.job;
+  const kept = await findMemory(q.niche, q.city, q.offer).catch(() => null);
+  if (kept && kept.leads.length >= 3) return { ...j, say: `It ran this search ${whenSaid(kept.searched_at)}, so the list comes straight from that, with no new lookup.` };
+  const left = await budgetLeft().catch(() => null);
+  if (!left) return j;
+  if (left.text_enterprise.today + left.text_pro.today === 0)
+    return { ...j, say: `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so it will show the closest search it ran earlier instead. Scoring a website or making its proof page needs no lookup, so you can still paste any address.` };
+  if (left.text_enterprise.today === 0)
+    return { ...j, say: `${j.say} Today's detailed Google lookups are used up, so it reads the basic listings and finds each business's own site by its name, which can turn up fewer businesses than usual.` };
+  return j;
 }
 
 const listWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
@@ -327,7 +345,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
       return exec(p.job, msg, started);
     }
     await saveKnown(msg.senderId, { ...next, offer: offer ?? "website", offerText: next.offerText ?? "websites", proposedNiche: null });
-    return exec(searchJob({ offer, offerText: next.offerText, niche: next.niche!, city: next.city!, count: u.count ?? 5, filter: u.filter, assumedOffer: !offer }), msg, started);
+    return exec(await upfront(searchJob({ offer, offerText: next.offerText, niche: next.niche!, city: next.city!, count: u.count ?? 5, filter: u.filter, assumedOffer: !offer })), msg, started);
   } catch (e) {
     if (e instanceof PlacesError && e.code === "quota")
       return reply("error", QUOTA_TEXT);

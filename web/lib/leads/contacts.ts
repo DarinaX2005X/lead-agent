@@ -5,13 +5,14 @@
 // Pure parts (contactsFromPage, rankChannels, describe) have no I/O and are unit-tested.
 import { fetchPage, type PageFetch } from "@/lib/safe-fetch";
 
-export type ChannelKind = "email" | "form" | "whatsapp" | "instagram" | "facebook" | "linkedin" | "phone";
+// listing: only the business's Google Maps listing (its phone is shown there), for a search kept from earlier
+export type ChannelKind = "email" | "form" | "whatsapp" | "instagram" | "facebook" | "linkedin" | "phone" | "listing";
 export type Channel = { kind: ChannelKind; value: string; url: string | null };
 // Stored with a lead and a pitch: what the site published (the phone is added live, see withPhone)
 // later: the site's contact page, not read yet (the list went out first); finishContacts reads it.
 export type Contacts = { channels: Channel[]; checked: string[]; later?: string | null };
 
-const ORDER: ChannelKind[] = ["email", "form", "whatsapp", "instagram", "facebook", "linkedin", "phone"];
+const ORDER: ChannelKind[] = ["email", "form", "whatsapp", "instagram", "facebook", "linkedin", "phone", "listing"];
 export const DIRECT: ReadonlySet<ChannelKind> = new Set(["email", "form", "whatsapp", "instagram", "facebook", "linkedin"]);
 
 // addresses that belong to the site's builder, a plugin or an example, not to the business
@@ -198,11 +199,12 @@ const LABEL: Record<ChannelKind, string> = {
   facebook: "Facebook message",
   linkedin: "LinkedIn",
   phone: "Phone",
+  listing: "Phone on their Google Maps listing",
 };
 
 // "Email: joe@acme.com" / "Contact form" / "Instagram DM: @acme"
 export function channelLabel(c: Channel): string {
-  return c.kind === "form" ? LABEL.form : `${LABEL[c.kind]}: ${c.value}`;
+  return c.kind === "form" || c.kind === "listing" ? LABEL[c.kind] : `${LABEL[c.kind]}: ${c.value}`;
 }
 
 // Markdown can't be smuggled in through a value: every metacharacter is escaped.

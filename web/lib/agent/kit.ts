@@ -146,7 +146,7 @@ export function buildKit(i: KitInput): Kit {
     else if (c.kind === "instagram" || c.kind === "facebook" || c.kind === "linkedin" || c.kind === "whatsapp")
       messages.push({ channel: c.kind, label: `${{ instagram: "Instagram DM", facebook: "Facebook message", linkedin: "LinkedIn message", whatsapp: "WhatsApp message" }[c.kind]} to ${c.value}`, to: c.value, url: c.url, text: dmFor(i) });
   }
-  const phone = i.channels.find((c) => c.kind === "phone") ?? null;
+  const phone = i.channels.find((c) => c.kind === "phone" || c.kind === "listing") ?? null;
   return {
     slug: i.slug,
     name: i.name,
@@ -170,7 +170,7 @@ export type FollowUp = { channel: string; to: string | null; subject?: string; t
 // day 3: a second thing customers lose, or what the sample is built from; day 7: a short, last note;
 // remind: the owner asked to hear back about it today.
 export function followUpFor(i: KitInput, when: 3 | 7 | "remind"): FollowUp | null {
-  const best = i.channels.find((c) => c.kind !== "phone") ?? null;
+  const best = i.channels.find((c) => c.kind !== "phone" && c.kind !== "listing") ?? null;
   const hi = i.firstName ? `Hi ${i.firstName},` : `Hi ${i.name.replace(/^the\s+/i, "")} team,`;
   const link = pageUrl(i.slug);
   const ordered = byStory(i.readings, (r) => r.weight);
@@ -185,7 +185,7 @@ export function followUpFor(i: KitInput, when: 3 | 7 | "remind"): FollowUp | nul
     body = `${hi} last note from me about ${possessive(i.name)} sample site: ${link}. If now isn't the right time, that's fine. There's a "Remind me in a month" button on the page, and I won't write again otherwise.`;
   else body = `${hi} you asked me to check back about the new site for ${i.name}, so here it is again: ${link}. ${offerLine(i.profile) ?? "I'm happy to answer any questions."}`;
   const text = who ? `${body}\n\n${who}` : body;
-  if (!best) return i.channels.some((c) => c.kind === "phone") ? { channel: "Phone", to: null, text: callScriptFor(i) } : null;
+  if (!best) return i.channels.some((c) => c.kind === "phone" || c.kind === "listing") ? { channel: "Phone", to: null, text: callScriptFor(i) } : null;
   if (best.kind === "email") return { channel: `Email to ${best.value}`, to: best.value, subject: `Re: A free ${i.noSite ? "sample website" : "redesign"} for ${i.name}`, text };
   return { channel: best.kind === "form" ? "Contact form on their site" : `${best.kind === "instagram" ? "Instagram DM" : best.kind === "facebook" ? "Facebook message" : best.kind === "linkedin" ? "LinkedIn message" : "WhatsApp message"} to ${best.value}`, to: best.value, text: body };
 }

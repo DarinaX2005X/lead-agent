@@ -18,6 +18,7 @@ import type { SearchPlan } from "@/lib/leads/plan";
 import { placeDetails } from "@/lib/pitch/place";
 import { leadName, ownerFirstName } from "@/lib/leads/brand";
 import { byStory } from "@/lib/leads/story";
+import { keepSearch } from "@/lib/leads/memory";
 
 // brand: the name the business goes by (lib/leads/brand.ts); owner: the owner's first name when its own site says it
 export type StoredLead = Omit<Lead, "name" | "address" | "phone" | "website" | "rating" | "reviewCount" | "mapsUrl" | "primaryType"> & { brand?: string; owner?: string | null };
@@ -281,6 +282,8 @@ async function runQueries(args: {
     await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
   }
   laterContacts(searchId, stored);
+  // a search with a proper list is kept, so asking again (or a designer out of lookups) gets it at once
+  if (stored.length >= 3) await keepSearch({ niche: args.niche, city: args.city, offer: args.offer, offerText: args.offerText, leads: stored });
 
   return {
     searchId,

@@ -9,6 +9,7 @@ import { after } from "next/server";
 import type { AgentReply, Offer } from "@/lib/contracts";
 import { OFFERS } from "@/lib/contracts";
 import { moreFromLatest, latestSearch, runPlannedSearch, runSearch, type SearchOutcome } from "@/lib/leads/search";
+import { closestMemory, cityKey, findMemory, nicheKey, serveMemory, whenSaid } from "@/lib/leads/memory";
 import { planSearch, type SearchPlan } from "@/lib/leads/plan";
 import { parseRequest, defaultOfferText } from "@/lib/leads/parse";
 import { FILTER_WORDS, filteredLeads } from "@/lib/agent/filter";
@@ -163,20 +164,59 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
       search = { op: "search", offer: r.offer, offerText: defaultOfferText(r.offer), niche: r.niche, city: r.city, count: r.count, filter: null };
     }
     const s = search as Extract<ScoutJob, { op: "search" }>;
-    const o = await runSearch({ senderId, sessionId, offer: s.offer, offerText: s.offerText, niche: s.niche, city: s.city, count: s.count ?? 5, deadline });
-    if (s.filter && o.leads.length) return filtered(senderId, s.filter, started);
+    // asked before (a suggested prompt, or the same search within a few days): from memory, no lookup
+    const kept = await findMemory(s.niche, s.city, s.offer).catch(() => null);
+    let o: SearchOutcome;
+    let note = "";
+    if (kept && kept.leads.length >= 3) {
+      o = await serveMemory(senderId, sessionId, kept, s.count ?? 5);
+      note = `I ran this search ${whenSaid(kept.searched_at)}, so these come straight from it, without a new Google Maps lookup.\n\n`;
+    } else {
+      try {
+        o = await runSearch({ senderId, sessionId, offer: s.offer, offerText: s.offerText, niche: s.niche, city: s.city, count: s.count ?? 5, deadline });
+      } catch (e) {
+        if (!(e instanceof PlacesError && e.code === "quota")) throw e;
+        const near = await fromClosest(senderId, sessionId, s.niche, s.city, s.offer, s.count ?? 5, started);
+        if (near) return near;
+        throw e;
+      }
+      // a thin list on a day with few lookups left: the closest earlier search may serve better
+      if (o.leads.length < 3) {
+        const near = await fromClosest(senderId, sessionId, s.niche, s.city, s.offer, s.count ?? 5, started, o.leads.length);
+        if (near) return near;
+      }
+    }
+    if (s.filter && o.leads.length) return filtered(senderId, s.filter, started, note);
     const assumed = s.assumedOffer && o.leads.length ? `\n\nI looked for ones that need a better website. If you sell something else, like SEO or online booking, tell me and I'll rank them for that.` : "";
-    return fromOutcome(o, false, started, assumed);
+    return { ...fromOutcome(o, false, started, assumed), text: note + formatLeads(o, false) + assumed };
   } catch (e) {
-    if (e instanceof PlacesError && e.code === "quota") return none("error", QUOTA_TEXT, started);
+    if (e instanceof PlacesError && e.code === "quota") {
+      const near = "niche" in job && "city" in job ? await fromClosest(senderId, sessionId, String(job.niche), String(job.city), "offer" in job ? job.offer : "website", 5, started).catch(() => null) : null;
+      return near ?? none("error", QUOTA_TEXT, started);
+    }
     if (e instanceof PlacesError && e.code === "timeout") return none("error", "Google Maps answered too slowly just now. Please send the same request again.", started);
     console.error("scout job failed", (e as Error)?.message);
     return none("error", "Something went wrong on my side while searching. Please send the request again in a moment.", started);
   }
 }
 
+// Today's lookups are spent (or the fresh list is thin): the closest search kept from earlier, said plainly,
+// with what still works without a lookup. Null when nothing close is kept (or it is no better).
+async function fromClosest(senderId: string, sessionId: string | undefined, niche: string, city: string, offer: Offer, count: number, started: number, have = 0): Promise<ScoutResult | null> {
+  const m = await closestMemory(niche, city, offer).catch(() => null);
+  if (!m || m.leads.length <= Math.max(2, have)) return null;
+  const o = await serveMemory(senderId, sessionId, m, count);
+  if (o.leads.length <= have) return null;
+  const same = nicheKey(m.niche) === nicheKey(niche) && cityKey(m.city) === cityKey(city);
+  const head = have
+    ? `A fresh search found only ${have} today (Frontage stays inside Google's free allowance, and today's detailed lookups are spent), so here is ${same ? "the same search" : "the closest one"} from ${whenSaid(m.searched_at)}: ${m.niche} in ${m.city}.`
+    : `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so here is ${same ? "this search as I ran it" : "the closest search I ran"} ${whenSaid(m.searched_at)}: ${m.niche} in ${m.city}. New searches open again tomorrow.`;
+  const tail = `\n\nScoring a website and making its proof page need no lookup, so you can still paste any address, like "redesign joesplumbing.com".`;
+  return { ...fromOutcome(o, false, started), text: `${head}\n\n${formatLeads(o, false)}${tail}` };
+}
+
 // The leads of the latest search narrowed to one finding ("only the ones without a website").
-async function filtered(senderId: string, filter: Filter, started: number): Promise<ScoutResult> {
+async function filtered(senderId: string, filter: Filter, started: number, note = ""): Promise<ScoutResult> {
   const s = await latestSearch(senderId);
   if (!s) return none("clarify", `Which businesses and which city should I look at first? Then I can narrow them down to the ones ${FILTER_WORDS[filter]}.`, started);
   const { leads, total } = await filteredLeads(s, filter);
@@ -185,7 +225,7 @@ async function filtered(senderId: string, filter: Filter, started: number): Prom
     return { ...none("leads", `This search found no ${s.niche} in ${s.city} ${FILTER_WORDS[filter]}. A smaller town nearby or another kind of business may have some.`, started), ...base };
   const head = `**${s.niche.charAt(0).toUpperCase() + s.niche.slice(1)} in ${s.city} ${FILTER_WORDS[filter]}** (${leads.length}${total > leads.length ? ` of ${total}` : ""}, with their numbers from the list)`;
   const text = [head, ...leads.map(leadBlock), `Say **"pitch #${leads[0].n}"** for a proof page and the email. _Business data: Google Maps._`].join("\n\n");
-  return { kind: "leads", text, leads: leads.map(leadOut), ...base, elapsedMs: Date.now() - started };
+  return { kind: "leads", text: note + text, leads: leads.map(leadOut), ...base, elapsedMs: Date.now() - started };
 }
 
 // ---------- auditor ----------

@@ -262,7 +262,7 @@ export async function findByName(name: string, city: string | null, senderId: st
   const q = (city ? `${name} in ${city}` : name).trim().toLowerCase().slice(0, 200);
   const kept = await cached<{ placeId: string; name: string }>(`fn:${q}`, 14 * DAY_MS);
   if (kept) return kept;
-  if (!(await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) || !(await takeBudget("text_pro"))) return null;
+  if (!(await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) || !(await takeBudget("text_pro", senderId))) return null;
   const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     signal: AbortSignal.timeout(3000),

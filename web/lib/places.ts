@@ -95,10 +95,10 @@ export async function searchPlaces(
   // a later page needs Google's token for this run; a cached first page has an old one, so it is asked fresh
   if (await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) {
     // the few full calls go to the main query of a search; its extra phrasings take the basic listing
-    if (opts.spendFull !== false && (await takeBudget("text_enterprise"))) return { ...(await ask(query, FIELDS, opts, key("e"), true)), tier: "full", fromCache: false };
+    if (opts.spendFull !== false && (await takeBudget("text_enterprise", senderId))) return { ...(await ask(query, FIELDS, opts, key("e"), true)), tier: "full", fromCache: false };
     const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
     if (basic) return { ...basic, tier: "basic", fromCache: true };
-    if (await takeBudget("text_pro")) return { ...(await ask(query, PRO_FIELDS, opts, key("p"), false)), tier: "basic", fromCache: false };
+    if (await takeBudget("text_pro", senderId)) return { ...(await ask(query, PRO_FIELDS, opts, key("p"), false)), tier: "basic", fromCache: false };
   } else {
     const basic = await cached<Found>(key("p"), SEARCH_TTL_MS);
     if (basic) return { ...basic, tier: "basic", fromCache: true };

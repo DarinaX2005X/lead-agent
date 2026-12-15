@@ -46,6 +46,21 @@ await pool.query(`
     updated_at timestamptz not null default now()
   )`);
 
+// Searches kept for later (lib/leads/memory.ts): the suggested prompts answer at once, and a designer whose
+// day of Google lookups is spent gets the closest earlier search instead of a wall.
+await pool.query(`
+  create table if not exists search_memory (
+    key text primary key,
+    niche text not null,
+    city text not null,
+    offer text not null,
+    offer_text text not null,
+    leads jsonb not null,
+    prepared_at timestamptz not null default now(),
+    searched_at timestamptz not null default now()
+  )`);
+await pool.query(`alter table search_memory add column if not exists searched_at timestamptz not null default now()`);
+
 // Google Places results kept so a repeated search or page costs no call (lib/places-budget.ts).
 await pool.query(`
   create table if not exists places_cache (

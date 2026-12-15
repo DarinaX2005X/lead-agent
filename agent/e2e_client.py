@@ -237,9 +237,10 @@ async def scenario_designer(ctx: Context):
         return
     items = card_of(leads)["payload"]["items"]
     expect(all(it.get("secondary_text") for it in items), "every lead has its checkable reason")
-    if "scoring" in leads[2]["text"]:  # the auditor scores the listed sites in parallel
-        scores = await wait_for(lambda k, s, b: (card_of((k, s, b), "carousel") or {}).get("payload", {}).get("title") == "Site scores", 45, "the parallel site scores")
-        expect(scores is not None, f"site scores from the auditor, in parallel ({time.perf_counter() - t:.1f} s after the form)")
+    expect(not re.search(r"Plumbers? in [A-Z]|Near Me", leads[2]["text"]), "no unnamed listings among the leads")
+    if "scoring" in leads[2]["text"]:  # the auditor scores the listed sites in parallel, into the same list
+        scores = await wait_for(lambda k, s, b: k == "chat" and "· site score" in b["text"], 45, "the site scores in the list")
+        expect(scores is not None and card_of(scores, "carousel") is not None, f"one list: scores filled in next to the leads ({time.perf_counter() - t:.1f} s after the form)")
     # 3. tap the first lead that has a website, then confirm
     pick = next((it for it in items if "no website" not in it.get("subtitle", "")), items[0])
     t = await send_text(ctx, "frontage", json.dumps(pick["primary_cta"]["selection"]))
@@ -248,8 +249,12 @@ async def scenario_designer(ctx: Context):
     if not review:
         return
     t = await send_text(ctx, "frontage", json.dumps(card_of(review)["payload"]["approve_cta"]["selection"]))
+    recheck = await wait_for(lambda k, s, b: k == "chat" and "checking" in b["text"] and "again" in b["text"], 20, "the auditor's recheck")
+    expect(recheck is not None, "Site Auditor rechecks the finding before the page")
     page = await wait_for(lambda k, s, b: k == "chat" and re.search(r"\]\(https?://[^)]+/p/[A-Za-z0-9_-]+", b["text"]), 60, "the proof page link")
     expect(page is not None, f"proof page from the studio ({time.perf_counter() - t:.1f} s after confirming)")
+    if page and card_of(page, "custom") and "Your details" in json.dumps(card_of(page)["payload"]):
+        print("   (the profile form came with the first page)")
     def is_ready(k, s, b):
         c = card_of((k, s, b), "custom")
         # in this chat's own session: a redesign from an earlier run lands in its own, older chat
@@ -257,6 +262,38 @@ async def scenario_designer(ctx: Context):
 
     ready = await wait_for(is_ready, float(os.getenv("E2E_READY_WAIT", "420")), "the redesign")
     expect(ready is not None, f"redesign ready, with the before/after card ({time.perf_counter() - t:.0f} s after confirming)")
+    if ready:
+        expect("You send these yourself" in ready[2]["text"], "the send kit comes with the ready redesign")
+
+
+async def scenario_designer_tools(ctx: Context):
+    """The profile, the pipeline by stage, the send kit and "I sent it", on this client's own pages."""
+    t = await send_text(ctx, "frontage", "set my price to $1,200 and my timeline is 2 weeks")
+    r = await wait_for(lambda k, s, b: k == "chat", 20, "the profile answer")
+    expect(r is not None and "$1,200" in r[2]["text"] and time.perf_counter() - t < 20, "profile saved from a sentence")
+    t = await send_text(ctx, "frontage", "How are my pitches?")
+    r = await wait_for(lambda k, s, b: k == "chat", 20, "the pipeline")
+    card = card_of(r, "custom")
+    expect(r is not None and "by stage" in r[2]["text"] and card is not None, "pipeline by stage with its card")
+    expect(r is not None and "/api/agent/export?t=" in r[2]["text"], "CSV export link in the pipeline")
+    sels = [b["action"]["selection"] for b in _buttons(card["payload"]["root"]) if "selection" in b.get("action", {})] if card else []
+    kit = next((x for x in sels if x.get("action") == "kit"), None)
+    if kit:
+        await send_text(ctx, "frontage", json.dumps(kit))
+        r = await wait_for(lambda k, s, b: k == "chat", 20, "the send kit")
+        expect(r is not None and "You send these yourself" in r[2]["text"], "send kit for a page")
+    sent = next((x for x in sels if x.get("action") == "sent"), None)
+    if sent:
+        await send_text(ctx, "frontage", json.dumps(sent))
+        r = await wait_for(lambda k, s, b: k == "chat", 20, "the sent answer")
+        expect(r is not None and "Noted" in r[2]["text"], "I sent it is recorded")
+
+
+def _buttons(node):
+    out = [node] if node.get("type") == "button" else []
+    for k in node.get("children") or []:
+        out += _buttons(k)
+    return out
 
 
 async def scenario_audit_site(ctx: Context):
@@ -353,6 +390,7 @@ SCENARIOS = {
     "listen": scenario_listen,
     "chat": scenario_chat,
     "designer": scenario_designer,
+    "tools": scenario_designer_tools,
     "audit-site": scenario_audit_site,
     "pack": scenario_pack,
     "hire-auditor": scenario_hire_auditor,
