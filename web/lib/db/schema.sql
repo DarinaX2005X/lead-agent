@@ -151,3 +151,41 @@ create table if not exists studio_runs (
   started_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- FET payments for all agents (lib/agent/payment-ledger.ts, /api/agent/payment). One registry because on
+-- mainnet every agent receives to the same wallet. A quote holds its amount (price + random tag) while it
+-- can be paid and for a day after it expires, so a transfer of that exact amount belongs to one quote only.
+create table if not exists payment_quotes (
+  reference text primary key,            -- agent prefix (fr, au, st) + 24 random hex, drawn by the registry
+  agent text not null,                   -- frontage | auditor | studio
+  requester text not null,               -- the agent address that asked for the quote
+  net text not null,                     -- mainnet | testnet
+  amount_atto numeric(40,0) not null,    -- the exact amount to pay, in afet / atestfet
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  paid_tx text,                          -- the claimed transaction, once paid
+  open boolean not null default true,    -- kept for older rows; holds are decided by held
+  held boolean not null default true     -- reserves amount_atto until expires_at + 24 h
+);
+create unique index if not exists payment_quotes_held_amount on payment_quotes (net, amount_atto) where held;
+
+-- A transaction hash is claimed once across all agents (single INSERT, primary key).
+create table if not exists payment_claims (
+  tx_hash text primary key,
+  agent text not null,
+  reference text not null,
+  status text not null default 'paid',
+  claimed_at timestamptz not null default now()
+);
+
+-- Transfers that reached the wallet but could belong to more than one quote (a wallet that rounded the
+-- amount, or a payment after its quote expired): written down for a manual check, claimed by nobody.
+create table if not exists payment_reviews (
+  tx_hash text primary key,
+  net text not null,
+  paid_atto numeric(40,0) not null,
+  candidates text[] not null,            -- quote references the amount could be for
+  reported_by text not null,             -- agent:reference that saw it
+  seen_at timestamptz not null default now(),
+  resolved_reference text
+);

@@ -153,37 +153,63 @@ AGENT_PREFIX = {"frontage": "fr", "auditor": "au", "studio": "st"}
 
 
 def issue(agent: str, q: dict, requester: str, ttl: float = QUOTE_TTL_S) -> Optional[dict]:
-    """Reserve this request's reference and unique amount. None if the registry is unavailable."""
+    """Reserve this request's reference and unique amount. {"error": "busy" | "rate_limited"} when the
+    registry declines, None when it cannot be reached."""
     from common import BrainError, brain
 
     try:
         r = brain("/api/agent/payment", {"op": "issue", "agent": agent, "requester": requester[:120], "net": q["net"], "baseFet": q["fet"], "ttlS": int(ttl)}, timeout=8, retries=1)
     except BrainError:
         return None
+    if r.get("error"):
+        return {"error": str(r["error"])}
     if not r.get("reference"):
         return None
     return {**q, "fet": r["fet"], "base": r.get("baseFet") or q["fet"], "atto": r["amountAtto"], "reference": r["reference"], "at": float(r["createdAt"]), "exp": float(r["expiresAt"])}
 
 
-def claim(agent: str, reference: str, tx_hash: str, status: str = "paid") -> bool:
-    """Record a transaction as spent, once across all agents ("paid", or "review" to hold it). False if it
-    was already used (or the registry cannot confirm it, in which case nothing is granted)."""
+def quote_problem(q: Optional[dict]) -> Optional[str]:
+    """Why no payment request can be made right now, in words for the buyer; None if q is usable."""
+    if q and not q.get("error"):
+        return None
+    if q and q["error"] == "rate_limited":
+        return "You've asked for many payment quotes today. Please use the one you already have, or try again tomorrow."
+    if q and q["error"] == "busy":
+        return "Too many payment requests are open right now. Please try again in a few minutes."
+    return "The FET price or my payment registry is not available right now, so I can't quote a payment. Please try again in a few minutes."
+
+
+def claim(agent: str, reference: str, tx_hash: str) -> bool:
+    """Record a verified transaction as spent, once across all agents. False if it was already used
+    (or the registry cannot confirm it, in which case nothing is granted)."""
     from common import BrainError, brain
 
     try:
-        return bool(brain("/api/agent/payment", {"op": "claim", "agent": agent, "reference": reference, "txHash": tx_hash.strip(), "status": status}, timeout=8, retries=1).get("ok"))
+        return bool(brain("/api/agent/payment", {"op": "claim", "agent": agent, "reference": reference, "txHash": tx_hash.strip()}, timeout=8, retries=1).get("ok"))
     except BrainError:
         return False
 
 
-def near_quotes(agent: str, reference: str, net: str, paid_atto: int, decimals: int) -> Optional[list]:
-    """References of the open quotes (any agent) a paid amount could be for at that many decimals."""
+def near_quotes(agent: str, reference: str, net: str, paid_atto: int, decimals: int) -> Optional[dict]:
+    """{exact: [...], references: [...]}: the unpaid quotes (any agent, open or within the grace period) a
+    paid amount is exactly, or else equals at that many decimals. None if the registry cannot be reached."""
     from common import BrainError, brain
 
     try:
-        return list(brain("/api/agent/payment", {"op": "near", "agent": agent, "reference": reference, "net": net, "paidAtto": str(paid_atto), "decimals": decimals}, timeout=8, retries=1).get("references") or [])
+        r = brain("/api/agent/payment", {"op": "near", "agent": agent, "reference": reference, "net": net, "paidAtto": str(paid_atto), "decimals": decimals}, timeout=8, retries=1)
+        return {"exact": list(r.get("exact") or []), "references": list(r.get("references") or [])}
     except BrainError:
         return None
+
+
+def record_review(agent: str, reference: str, tx_hash: str, net: str, paid_atto: int, candidates: list) -> bool:
+    """Write a transfer down for a manual check. Claims nothing: the payment stays free for its owner."""
+    from common import BrainError, brain
+
+    try:
+        return bool(brain("/api/agent/payment", {"op": "review", "agent": agent, "reference": reference, "txHash": tx_hash.strip(), "net": net, "paidAtto": str(paid_atto), "candidates": candidates}, timeout=8, retries=1).get("ok"))
+    except BrainError:
+        return False
 
 
 def owns(agent: str, reference: Optional[str]) -> bool:
@@ -331,12 +357,13 @@ EXACT_MISS = "a transfer without the reference as memo must pay exactly the quot
 
 
 def near_miss(tx: Optional[dict], rec: dict) -> Optional[tuple]:
-    """(paid atto, decimals) when a memo-less transfer is valid in every way but the last digits of its
-    amount: it reached the right address, in time, in the right denomination, covers the price before the
-    tag, and equals the quote when both are rounded to 4 (or else 2) decimals. None otherwise."""
+    """(paid atto, decimals) when a memo-less transfer reached the right address after the quote, in the
+    right denomination, covers the price before the tag, and equals the quote once both are rounded to 4
+    decimals (or, if not, to 2): a wallet that rounded the amount. None otherwise. Expiry is not checked
+    here: a late payment is held for review, not refused."""
     if not tx or tx["code"] != 0 or (tx.get("memo") or "").strip():
         return None
-    if tx.get("time", 0) + 5 < float(rec.get("at") or 0) or (rec.get("exp") and tx.get("time", 0) > float(rec["exp"]) + 5):
+    if tx.get("time", 0) + 5 < float(rec.get("at") or 0):
         return None
     d = denom(rec.get("net"))
     paid = sum(coins.get(d, 0) for (_frm, to, coins) in tx["sends"] if to == rec["to"])
@@ -350,26 +377,45 @@ def near_miss(tx: Optional[dict], rec: dict) -> Optional[tuple]:
     return None
 
 
+def paid_to(tx: Optional[dict], rec: dict) -> int:
+    d = denom(rec.get("net"))
+    return sum(coins.get(d, 0) for (_frm, to, coins) in (tx or {}).get("sends", []) if to == rec["to"])
+
+
 def settle(agent: str, rec: dict, tx_hash: str, reference: str) -> tuple:
-    """("ok" | "review" | "no", why). The whole check for one CommitPayment: the transfer on the ledger,
-    then the claim in the shared registry. A memo-less transfer that only differs from its quote by
-    rounding is credited when its amount can belong to this quote alone; if other open quotes could match
-    too, it is claimed for review (held, never silently refused, never usable twice)."""
+    """("ok" | "review" | "no", why) for one CommitPayment: the transfer on the ledger, then the shared
+    registry. The wallet address in the commit is not used: the official protocol only carries it as a
+    self-declared field at commit time, never at quote time.
+      - exact (or with the reference as memo) and in time: claimed once across all agents, then credited;
+      - memo-less, off only by rounding, and its amount can be this quote's alone: credited the same way;
+      - an amount that is exactly another quote's: refused, it is that quote's payment;
+      - several quotes could match, or it came after this quote expired: written down for review, nothing
+        claimed, so the real owner's exact claim still wins."""
     if not tx_hash or not isinstance(tx_hash, str) or not re.fullmatch(r"[0-9A-Fa-f]{64}", tx_hash.strip()):
         return "no", "missing or malformed transaction hash"
     net = rec.get("net", "testnet")
     tx = fetch_tx(tx_hash.strip().upper(), net)
     ok, why = check_transfer(tx, rec["fet"], rec["to"], reference, float(rec.get("at") or 0), net, rec.get("exp"))
-    if not ok and why == EXACT_MISS:
+    late = not ok and "expired" in why
+    if not ok and (why == EXACT_MISS or late):
         near = near_miss(tx, rec)
-        if near:
-            refs = near_quotes(agent, reference, net, near[0], near[1])
-            if refs == [reference]:
-                ok, why = True, f"verified (amount rounded to {near[1]} decimals)"
-            elif refs is not None:
-                if claim(agent, reference, tx_hash, "review"):
-                    return "review", "the amount matches more than one open payment request, so it is held for a manual check"
-                return "no", "this transaction was already used"
+        exact_here = late and paid_to(tx, rec) == to_atto(rec["fet"])
+        if not near and not exact_here:
+            return "no", why
+        paid, decimals = (paid_to(tx, rec), 4) if exact_here else near
+        found = near_quotes(agent, reference, net, paid, decimals)
+        if found is None:
+            return "no", "the payment registry is not reachable right now; please send the confirmation again in a minute"
+        if found["exact"] and reference not in found["exact"]:
+            return "no", "this amount belongs to another payment request"
+        candidates = found["exact"] or found["references"]
+        if not late and candidates == [reference]:
+            ok, why = True, f"verified (amount rounded to {decimals} decimals)"
+        elif reference in candidates:
+            record_review(agent, reference, tx_hash, net, paid, candidates)
+            return "review", "the payment arrived but could not be matched to this request alone" + (" (it came after the request expired)" if late else "")
+        else:
+            return "no", why
     if not ok:
         return "no", why
     if not claim(agent, reference, tx_hash):

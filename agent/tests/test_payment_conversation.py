@@ -82,29 +82,47 @@ class Ctx:
 
 
 class Registry:
-    """In-memory twin of /api/agent/payment: unique amounts across agents, one claim per transaction."""
+    """In-memory twin of /api/agent/payment: amounts unique among held quotes (any agent), one claim per
+    transaction, exact/near lookups, reviews that claim nothing."""
 
     def __init__(self):
-        self.quotes, self.amounts, self.claims = {}, set(), {}
+        self.quotes, self.claims, self.reviews = {}, {}, []
+        self.tag = None  # tests may force the next tag
 
     def issue(self, agent, q, requester, ttl=payments.QUOTE_TTL_S):
-        base = payments.to_atto(q["fet"]) // 10**14 * 10**14
+        step = 10**17
+        base = (payments.to_atto(q["fet"]) + step - 1) // step * step
+        held = {v["amount"] for v in self.quotes.values() if v["net"] == q["net"]}
         while True:
-            amount = base + (rnd.randbelow(9999) + 1) * 10**12
-            if (q["net"], amount) not in self.amounts:
+            tag = self.tag if self.tag is not None else rnd.randbelow(999_999) + 1
+            self.tag = None
+            amount = base + tag * 10**11
+            if amount not in held:
                 break
-        self.amounts.add((q["net"], amount))
         ref = f"{payments.AGENT_PREFIX[agent]}-{rnd.token_hex(12)}"
         now = time.time()
-        self.quotes[ref] = {"agent": agent, "requester": requester}
-        whole, frac = divmod(amount, payments.ATTO)
-        return {**q, "fet": f"{whole}.{frac:018d}".rstrip("0").rstrip("."), "atto": str(amount), "reference": ref, "at": now, "exp": now + ttl}
+        self.quotes[ref] = {"agent": agent, "requester": requester, "net": q["net"], "amount": amount, "paid": None}
+        fmt = lambda a: f"{a // payments.ATTO}.{a % payments.ATTO:018d}".rstrip("0").rstrip(".")
+        return {**q, "fet": fmt(amount), "base": fmt(base), "atto": str(amount), "reference": ref, "at": now, "exp": now + ttl}
 
     def claim(self, agent, reference, tx_hash):
         h = tx_hash.strip().upper()
         if h in self.claims:
             return False
         self.claims[h] = (agent, reference)
+        if reference in self.quotes:
+            self.quotes[reference]["paid"] = h
+        return True
+
+    def near(self, agent, reference, net, paid, decimals):
+        unpaid = {r: v for r, v in self.quotes.items() if v["net"] == net and not v["paid"]}
+        exact = [r for r, v in unpaid.items() if v["amount"] == paid]
+        unit = 10 ** (18 - decimals)
+        refs = [] if exact else [r for r, v in unpaid.items() if round(v["amount"] / unit) == round(paid / unit)]
+        return {"exact": exact, "references": refs}
+
+    def review(self, agent, reference, tx_hash, net, paid, candidates):
+        self.reviews.append((tx_hash, reference, list(candidates)))
         return True
 
 
@@ -155,6 +173,8 @@ class PackConversation(unittest.TestCase):
         self.patches = [
             (payments, "issue", self.reg.issue),
             (payments, "claim", self.reg.claim),
+            (payments, "near_quotes", self.reg.near),
+            (payments, "record_review", self.reg.review),
             (payments, "fetch_tx", self.chain.fetch),
             (payments, "_fetch_rate", lambda: self.rate),
             (frontage, "brain_async", self.fake_brain),
@@ -206,6 +226,7 @@ class PackConversation(unittest.TestCase):
         self.assertEqual(req.metadata["fet_network"], "mainnet")
         self.assertTrue(payments.owns("frontage", req.reference))
         self.assertGreater(payments.to_atto(req.accepted_funds[0].amount), payments.to_atto("237.5"))  # 19 / 0.08 plus its tag
+        self.assertLess(payments.to_atto(req.accepted_funds[0].amount), payments.to_atto("237.6"))
 
     def test_price_feed_down_means_no_charge(self):
         self.rate = None
@@ -235,8 +256,11 @@ class PackConversation(unittest.TestCase):
         amount = payments.to_atto(req.accepted_funds[0].amount)
         old = self.chain.transfer(RECEIVE, amount, memo=req.reference, when=time.time() - 3600)
         self.assertTrue(of(self.pay(U, req, old), CancelPayment))
-        late = self.chain.transfer(RECEIVE, amount, memo=req.reference, when=time.time() + payments.QUOTE_TTL_S + 600)
-        self.assertTrue(of(self.pay(U, req, late), CancelPayment))
+        late = self.chain.transfer(RECEIVE, amount, when=time.time() + payments.QUOTE_TTL_S + 600)
+        c = self.pay(U, req, late)  # paid after the quote expired: held for review, never silently refused
+        self.assertFalse(of(c, CancelPayment) or of(c, CompletePayment))
+        self.assertIn("held for a manual check", texts(c))
+        self.assertNotIn(late, self.reg.claims)
         ok = self.chain.transfer(RECEIVE, amount, memo=req.reference)
         self.assertTrue(of(self.pay(U, req, ok), CompletePayment))
 
@@ -263,6 +287,57 @@ class PackConversation(unittest.TestCase):
             self.assertTrue(of(ac2, CancelPayment))
         finally:
             auditor.audit = saved
+
+
+class RoundingWallets(PackConversation):
+    """Wallets that round the amount, and attempts to use someone else's transfer."""
+
+    def rounded(self, amount_fet, decimals=4):
+        unit = 10 ** (18 - decimals)
+        return round(payments.to_atto(amount_fet) / unit) * unit
+
+    def test_rounded_payment_matching_one_quote_is_credited(self):
+        _o, _c, req = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, self.rounded(req.accepted_funds[0].amount))
+        c = self.pay(U, req, tx)
+        self.assertTrue(of(c, CompletePayment))
+        self.assertEqual(self.store.get(f"u:{U}")["credits"], 9)
+
+    def test_ambiguous_rounded_payment_is_held_not_claimed(self):
+        self.reg.tag = 1
+        _o, _c, req_u = self.buy(U)
+        self.reg.tag = 2  # V's quote differs only in the 7th decimal: the same at 4 decimals
+        _o, _c, req_v = self.buy(V)
+        tx = self.chain.transfer(RECEIVE, self.rounded(req_u.accepted_funds[0].amount))
+        c = self.pay(U, req_u, tx)
+        self.assertFalse(of(c, CompletePayment) or of(c, CancelPayment))
+        self.assertIn("held for a manual check", texts(c))
+        self.assertEqual(self.reg.reviews[0][2].__len__(), 2)
+        self.assertNotIn(tx, self.reg.claims)  # nobody owns it
+        self.assertIsNone(self.store.get(f"u:{U}").get("credits"))
+
+    def test_someone_elses_rounded_payment_cannot_be_hijacked(self):
+        _o, _c, req_v = self.buy(V)
+        _o, _c, req_u = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, self.rounded(req_v.accepted_funds[0].amount))  # V pays, rounded
+        hijack = self.pay(U, req_u, tx)  # U submits V's transfer first, on U's own request
+        self.assertTrue(of(hijack, CancelPayment))
+        self.assertNotIn(tx, self.reg.claims)
+        self.assertTrue(of(self.pay(V, req_v, tx), CompletePayment))  # V still gets it
+
+    def test_exact_amount_of_another_quote_is_refused(self):
+        _o, _c, req_v = self.buy(V)
+        _o, _c, req_u = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, payments.to_atto(req_v.accepted_funds[0].amount))
+        self.assertTrue(of(self.pay(U, req_u, tx), CancelPayment))
+        self.assertTrue(of(self.pay(V, req_v, tx), CompletePayment))
+
+    def test_registry_busy_is_said_plainly(self):
+        self.reg.issue = lambda *a, **k: {"error": "busy"}
+        payments.issue = self.reg.issue
+        _o, c2, req = self.buy(U)
+        self.assertIsNone(req)
+        self.assertIn("Too many payment requests are open", texts(c2))
 
 
 if __name__ == "__main__":

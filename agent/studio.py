@@ -123,7 +123,7 @@ async def start_job(ctx: Context, job_id: str, job: dict) -> None:
     # partners are invoiced per job once it has started (a reused page is not charged again)
     if u.slug and not u.reused and job.get("invoice"):
         q = await asyncio.to_thread(payments.issue, "studio", partner_quote(), job["requester"])
-        if not q:
+        if payments.quote_problem(q):
             ctx.logger.warning(f"job {job_id}: invoice not issued (payment registry unavailable)")
             return
         job["invoice_rec"] = payments.pending_record(q, wallet(), {})
@@ -148,8 +148,9 @@ async def on_request(ctx: Context, sender: str, req: RedesignRequest):
         return
     q = quote(ctx)
     q = await asyncio.to_thread(payments.issue, "studio", q, sender) if q else None
-    if not q:
-        await ctx.send(sender, RedesignUpdate(job_id=req.job_id, ok=False, stage="failed", text="The FET price is not available right now, so I can't quote a proof page. Please try again in a few minutes."))
+    problem = payments.quote_problem(q)
+    if problem:
+        await ctx.send(sender, RedesignUpdate(job_id=req.job_id, ok=False, stage="failed", text=problem))
         return
     to = payments.recipient_for(q, wallet())
     job.update(payments.pending_record(q, to, {"job_id": req.job_id}))
@@ -170,12 +171,20 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No job is waiting for this payment."))
         return
     rec = invoice.get("invoice_rec") if invoice else job
+    status = "no"
     if msg.funds.payment_method != "fet_direct" or not rec or not rec.get("fet"):
         ok, why = False, "only fet_direct is accepted"
     else:
-        ok, why = await asyncio.to_thread(payments.verify_for, rec, msg.transaction_id, ref)
-    if ok and not await asyncio.to_thread(payments.claim, "studio", ref, msg.transaction_id):
-        ok, why = False, "this transaction was already used"
+        status, why = await asyncio.to_thread(payments.settle, "studio", rec, msg.transaction_id, ref)
+        ok = status == "ok"
+    if not ok and status == "review":
+        ctx.logger.warning(f"payment for {ref} held for review: {why}")
+        text = f"Your payment arrived, but {why}. It is held for a manual check and nothing is lost; the proof page starts once it is confirmed."
+        if job.get("mode") == "chat":
+            await ctx.send(sender, text_message(text))
+        else:
+            await ctx.send(sender, RedesignUpdate(job_id=job.get("job_id") or ref, ok=False, stage="payment_review", text=text))
+        return
     if not ok:
         ctx.logger.info(f"payment for {ref} not verified: {why}")
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified: {why}."))
@@ -319,8 +328,9 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         return
     q = quote(ctx)
     q = await asyncio.to_thread(payments.issue, "studio", q, sender) if q else None
-    if not q:
-        await ctx.send(sender, text_message("Your free proof pages for today are used, and the FET price is not available right now to quote another. Please try again in a few minutes."))
+    problem = payments.quote_problem(q)
+    if problem:
+        await ctx.send(sender, text_message(f"Your free proof pages for today are used. {problem}"))
         return
     to = payments.recipient_for(q, wallet())
     job.update(payments.pending_record(q, to, {"job_id": job_id}))

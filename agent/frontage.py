@@ -280,6 +280,9 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
     funds = []
     q = pack_quote(ctx)
     q = await asyncio.to_thread(payments.issue, "frontage", q, sender) if q else None
+    problem = payments.quote_problem(q)
+    if problem:
+        q = None
     # the reference comes from the shared payment registry with the unique amount; a card-only request
     # (no FET quote available) gets one of the same form from here
     reference = q["reference"] if q else f"fr-{uuid4().hex[:24]}"
@@ -304,7 +307,7 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
     if q:
         funds.append(payments.fet_funds(q["fet"]))
     if not funds:
-        await say(ctx, sender, "The FET price is not available right now, so I can't quote the pack in FET. Please try again in a few minutes; your free features keep working meanwhile.")
+        await say(ctx, sender, f"{problem or 'I cannot quote the pack right now.'} Your free features keep working meanwhile.")
         return
     save(ctx, f"pack:{reference}", payments.pending_record(q, to, {"user": sender}) if q else {"user": sender, "at": time.time()})
     # the payment request goes first so ASI:One shows its payment card straight away
@@ -667,9 +670,14 @@ async def on_pack_commit(ctx: Context, sender: str, msg: CommitPayment):
         if not pack.get("fet"):
             ok, how = False, "no FET price was quoted for this request"
         else:
-            ok, why = await asyncio.to_thread(payments.verify_for, pack, msg.transaction_id, msg.reference)
+            status, why = await asyncio.to_thread(payments.settle, "frontage", pack, msg.transaction_id, msg.reference)
+            if status == "review":
+                ctx.logger.warning(f"pack payment {msg.reference} held for review: {why}")
+                await say(ctx, sender, f"Your payment arrived, but {why}. It is held for a manual check and nothing is lost: the pitch pack is added as soon as it is confirmed. Your free features keep working meanwhile.")
+                return
+            ok = status == "ok"
             how = "FET, checked on-chain" if ok else why
-    if ok and not await asyncio.to_thread(payments.claim, "frontage", msg.reference, msg.transaction_id):
+    if ok and msg.funds.payment_method == "stripe" and not await asyncio.to_thread(payments.claim, "frontage", msg.reference, msg.transaction_id):
         ok, how = False, "this payment was already used"
     if not ok:
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified{': ' + how if how else ''}."))

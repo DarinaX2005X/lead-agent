@@ -1,108 +1,121 @@
 // The shared payment registry against the real database (DATABASE_URL from .env.local): unique amounts
-// and namespaced references for quotes issued at the same time, and a transaction claimed once across
-// all agents. Rows are written on the testnet network with requester "test:ledger".
+// and namespaced references, a transaction claimed once across all agents, reviews that claim nothing,
+// amounts held for a day after expiry, and the limits that keep amounts free. Rows are written on the
+// testnet network with requesters "test:ledger:<run>:…" and prices no real quote uses.
 // Run from app/web: `npx tsx --conditions=react-server --env-file=.env.local --test lib/agent/__tests__/payment-ledger.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
-import { claimTx, getQuote, issueQuote, nearQuotes, toAtto, type Issued } from "../payment-ledger";
+import { claimTx, exactQuotes, getQuote, isClaimed, issueQuote, nearQuotes, recordReview, toAtto, type Issued } from "../payment-ledger";
 
 const hash = () => randomBytes(32).toString("hex").toUpperCase();
 const run = randomBytes(4).toString("hex");
 const who = (n: number | string) => `test:ledger:${run}:${n}`;
-const issue = async (agent: "frontage" | "auditor" | "studio", requester: string, baseFet: string, tagSpace?: number) =>
-  (await issueQuote({ agent, requester, net: "testnet", baseFet, ttlS: 120, tagSpace })) as Issued;
+const price = () => `${5000 + Math.floor(Math.random() * 90000)}`; // a price of its own for each test
+type Opts = { tagSpace?: number; poolCap?: number; ttlS?: number };
+const issue = async (agent: "frontage" | "auditor" | "studio", requester: string, baseFet: string, o: Opts = {}) =>
+  issueQuote({ agent, requester, net: "testnet", baseFet, ttlS: o.ttlS ?? 1800, tagSpace: o.tagSpace, poolCap: o.poolCap });
+const ok = (q: Issued | { error: string }): Issued => {
+  assert.ok(!("error" in q), JSON.stringify(q));
+  return q as Issued;
+};
 
 describe("payment registry", () => {
   it("gives quotes issued at the same time different amounts and their own references", async () => {
-    const qs = await Promise.all(
-      Array.from({ length: 12 }, (_, i) => issueQuote({ agent: i % 2 ? "auditor" : "frontage", requester: `test:ledger:${run}:${i}`, net: "testnet", baseFet: "5", ttlS: 120 })),
-    ) as Issued[];
-    const amounts = qs.map((q) => q!.amountAtto);
-    assert.equal(new Set(amounts).size, amounts.length);
+    const base = price();
+    const qs = (await Promise.all(Array.from({ length: 12 }, (_, i) => issue(i % 2 ? "auditor" : "frontage", who(`p${i}`), base)))).map(ok);
+    assert.equal(new Set(qs.map((q) => q.amountAtto)).size, qs.length);
     for (const [i, q] of qs.entries()) {
-      assert.match(q!.reference, i % 2 ? /^au-[0-9a-f]{24}$/ : /^fr-[0-9a-f]{24}$/);
-      const extra = BigInt(q!.amountAtto) - toAtto("5");
-      // a tag of 0.0001 to 0.0099 FET on top of the price: four decimals
-      assert.ok(extra >= BigInt(10) ** BigInt(14) && extra < BigInt(10) ** BigInt(17), q!.fet);
-      assert.match(q!.fet, /^5\.\d{1,4}$/);
-      assert.ok(q!.expiresAt > q!.createdAt);
+      assert.match(q.reference, i % 2 ? /^au-[0-9a-f]{24}$/ : /^fr-[0-9a-f]{24}$/);
+      const extra = BigInt(q.amountAtto) - toAtto(base);
+      assert.ok(extra >= BigInt(10) ** BigInt(11) && extra < BigInt(10) ** BigInt(17), q.fet); // 0.0000001 to 0.0999999 FET
     }
   });
 
   it("keeps each quote to the agent that issued it", async () => {
-    const q = await issue("studio", who("own"), "0.5");
-    assert.ok(await getQuote("studio", q!.reference));
-    assert.equal(await getQuote("frontage", q!.reference), null);
+    const q = ok(await issue("studio", who("own"), price()));
+    assert.ok(await getQuote("studio", q.reference));
+    assert.equal(await getQuote("frontage", q.reference), null);
   });
 
   it("accepts a transaction once, across all agents", async () => {
-    const a = await issue("auditor", who("a"), "0.05");
-    const b = await issue("frontage", who("b"), "5");
+    const a = ok(await issue("auditor", who("a"), price()));
+    const b = ok(await issue("frontage", who("b"), price()));
     const tx = hash();
-    assert.equal(await claimTx({ agent: "auditor", reference: a!.reference, txHash: tx }), true);
-    assert.equal(await claimTx({ agent: "auditor", reference: a!.reference, txHash: tx }), false); // replay
-    assert.equal(await claimTx({ agent: "frontage", reference: b!.reference, txHash: tx.toLowerCase() }), false); // same tx at another agent
-    assert.equal((await getQuote("auditor", a!.reference))!.paid_tx, tx);
-    assert.equal((await getQuote("frontage", b!.reference))!.paid_tx, null);
+    assert.equal(await claimTx({ agent: "auditor", reference: a.reference, txHash: tx }), true);
+    assert.equal(await claimTx({ agent: "auditor", reference: a.reference, txHash: tx }), false); // replay
+    assert.equal(await claimTx({ agent: "frontage", reference: b.reference, txHash: tx.toLowerCase() }), false); // the same tx at another agent
+    assert.equal((await getQuote("auditor", a.reference))!.paid_tx, tx);
+    assert.equal((await getQuote("frontage", b.reference))!.paid_tx, null);
   });
 
-  it("finds which open quotes a rounded amount could be for", async () => {
-    const base = `${700 + (Date.now() % 200)}`; // a price no other test uses right now
-    const a = await issue("studio", who("near1"), base);
-    const b = await issue("studio", who("near2"), base);
-    assert.deepEqual(await nearQuotes("testnet", a!.amountAtto, 4), [a!.reference]); // four decimals: only its own quote
-    const both = await nearQuotes("testnet", a!.amountAtto, 2); // two decimals: both quotes of that price
-    assert.ok(both.includes(a!.reference) && both.includes(b!.reference));
-    // once paid, a quote is no longer a candidate
-    assert.equal(await claimTx({ agent: "studio", reference: b!.reference, txHash: hash() }), true);
-    assert.ok(!(await nearQuotes("testnet", b!.amountAtto, 4)).includes(b!.reference));
+  it("tells exact amounts from rounded ones", async () => {
+    const base = price();
+    // tags 1 and 2 (0.0000001 and 0.0000002 FET): different exactly, the same at four decimals
+    const a = ok(await issue("studio", who("n1"), base, { tagSpace: 2 }));
+    const b = ok(await issue("studio", who("n2"), base, { tagSpace: 2 }));
+    assert.deepEqual(await exactQuotes("testnet", a.amountAtto), [a.reference]);
+    const four = await nearQuotes("testnet", a.amountAtto, 4);
+    assert.ok(four.includes(a.reference) && four.includes(b.reference));
+    assert.equal(await claimTx({ agent: "studio", reference: b.reference, txHash: hash() }), true); // once paid, no longer a candidate
+    assert.deepEqual(await nearQuotes("testnet", a.amountAtto, 4), [a.reference]);
   });
 
-  it("holds a transfer for review without releasing its quote", async () => {
-    const q = await issue("frontage", who("review"), "5");
+  it("writes an ambiguous transfer down for review without claiming it for anyone", async () => {
+    const q = ok(await issue("frontage", who("review"), price()));
     const tx = hash();
-    assert.equal(await claimTx({ agent: "frontage", reference: q!.reference, txHash: tx, status: "review" }), true);
-    assert.equal((await getQuote("frontage", q!.reference))!.paid_tx, null);
-    assert.equal(await claimTx({ agent: "auditor", reference: q!.reference, txHash: tx }), false); // and it cannot be used elsewhere
+    await recordReview({ txHash: tx, net: "testnet", paidAtto: q.amountAtto, candidates: [q.reference], reportedBy: `frontage:${q.reference}` });
+    assert.equal(await isClaimed(tx), false); // the hold owns nothing
+    assert.equal(await claimTx({ agent: "frontage", reference: q.reference, txHash: tx }), true); // the true owner's exact claim wins
   });
 
-  it("reuses a requester's open quote, and says busy when a price has no free amount", async () => {
-    const base = `${1000 + (Date.now() % 500)}`;
-    const first = await issue("auditor", who("x1"), base, 3);
-    assert.equal((await issue("auditor", who("x1"), base, 3)).reference, first.reference); // asking again: the same quote
-    assert.equal((await issue("auditor", who("x1"), base, 3)).reused, true);
-    await issue("auditor", who("x2"), base, 3);
-    await issue("auditor", who("x3"), base, 3);
-    assert.deepEqual(await issueQuote({ agent: "auditor", requester: who("x4"), net: "testnet", baseFet: base, ttlS: 120, tagSpace: 3 }), { error: "busy" });
-    // a paid quote frees its amount
-    assert.equal(await claimTx({ agent: "auditor", reference: first.reference, txHash: hash() }), true);
-    assert.ok((await issue("auditor", who("x4"), base, 3)).reference);
+  it("reuses a requester's open quote and refuses new ones when a price's pool is full", async () => {
+    const base = price();
+    const first = ok(await issue("auditor", who("x1"), base, { poolCap: 3 }));
+    const again = ok(await issue("auditor", who("x1"), base, { poolCap: 3 }));
+    assert.equal(again.reference, first.reference);
+    assert.equal(again.reused, true);
+    ok(await issue("auditor", who("x2"), base, { poolCap: 3 }));
+    ok(await issue("auditor", who("x3"), base, { poolCap: 3 }));
+    assert.deepEqual(await issue("auditor", who("x4"), base, { poolCap: 3 }), { error: "busy" }); // whoever asks
   });
 
-  it("frees an expired quote's amount", async () => {
-    const base = `${2000 + (Date.now() % 500)}`;
-    await issueQuote({ agent: "studio", requester: who("e1"), net: "testnet", baseFet: base, ttlS: 60, tagSpace: 1 });
-    assert.deepEqual(await issueQuote({ agent: "studio", requester: who("e2"), net: "testnet", baseFet: base, ttlS: 60, tagSpace: 1 }), { error: "busy" });
-    await db()`update payment_quotes set expires_at = now() - interval '1 second' where requester = ${who("e1")}`;
-    assert.ok(((await issueQuote({ agent: "studio", requester: who("e2"), net: "testnet", baseFet: base, ttlS: 60, tagSpace: 1 })) as Issued).reference);
+  it("shortens new quotes when the pool is under pressure", async () => {
+    const base = price();
+    ok(await issue("studio", who("s1"), base, { poolCap: 4 }));
+    ok(await issue("studio", who("s2"), base, { poolCap: 4 }));
+    const q = ok(await issue("studio", who("s3"), base, { poolCap: 4 })); // half full: ten minutes
+    assert.ok(q.expiresAt - q.createdAt <= 601, String(q.expiresAt - q.createdAt));
   });
 
-  it("limits how many quotes one requester can ask for", async () => {
+  it("holds an expired quote's amount for a day, then reissues it", async () => {
+    const base = price();
+    const one = (r: string) => issue("studio", who(r), base, { tagSpace: 1 });
+    const a = ok(await one("e1"));
+    await db()`update payment_quotes set expires_at = now() - interval '1 hour' where reference = ${a.reference}`;
+    assert.deepEqual(await one("e2"), { error: "busy" }); // expired an hour ago: still held
+    assert.deepEqual(await exactQuotes("testnet", a.amountAtto), [a.reference]); // a late payment still finds it
+    await db()`update payment_quotes set expires_at = now() - interval '25 hours' where reference = ${a.reference}`;
+    const b = ok(await one("e2")); // past the grace period: the amount can be reissued
+    assert.equal(b.amountAtto, a.amountAtto);
+    assert.deepEqual(await exactQuotes("testnet", a.amountAtto), [b.reference]);
+  });
+
+  it("limits how many new quotes one requester can ask for", async () => {
     const r = who("limit");
     let limited = false;
-    for (let i = 0; i < 45 && !limited; i++) {
-      const q = await issueQuote({ agent: "studio", requester: r, net: "testnet", baseFet: `${3000 + i}`, ttlS: 60 });
+    for (let i = 0; i < 20 && !limited; i++) {
+      const q = await issue("studio", r, price(), { ttlS: 60 });
       limited = "error" in q && q.error === "rate_limited";
     }
     assert.ok(limited);
   });
 
-  it("lets two claims race for one transaction and only one wins", async () => {
-    const qs = await Promise.all([1, 2, 3].map((n) => issue("studio", who(`race${n}`), "0.5")));
+  it("lets claims race for one transaction and only one wins", async () => {
+    const qs = (await Promise.all([1, 2, 3].map((n) => issue("studio", who(`race${n}`), price())))).map(ok);
     const tx = hash();
-    const wins = await Promise.all(qs.map((q) => claimTx({ agent: "studio", reference: q!.reference, txHash: tx })));
+    const wins = await Promise.all(qs.map((q) => claimTx({ agent: "studio", reference: q.reference, txHash: tx })));
     assert.equal(wins.filter(Boolean).length, 1);
   });
 });

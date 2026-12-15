@@ -86,8 +86,9 @@ async def on_request(ctx: Context, sender: str, req: AuditRequest):
     # past the free audits: pay first, then the audit runs
     q = quote(ctx)
     q = await asyncio.to_thread(payments.issue, "auditor", q, sender) if q else None
-    if not q:
-        await ctx.send(sender, AuditResult(job_id=req.job_id, ok=False, kind="error", text="The FET price is not available right now, so I can't quote a paid audit. Please try again in a few minutes.", url=req.url))
+    problem = payments.quote_problem(q)
+    if problem:
+        await ctx.send(sender, AuditResult(job_id=req.job_id, ok=False, kind="error", text=problem, url=req.url))
         return
     to = payments.recipient_for(q, wallet())
     ref = q["reference"]  # drawn by the shared registry, never the client's job id
@@ -104,12 +105,14 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No audit is waiting for this payment."))
         return
     if msg.funds.payment_method != "fet_direct":
-        ok, why = False, "only fet_direct is accepted"
+        status, why = "no", "only fet_direct is accepted"
     else:
-        ok, why = await asyncio.to_thread(payments.verify_for, pending, msg.transaction_id, ref)
-    if ok and not await asyncio.to_thread(payments.claim, "auditor", ref, msg.transaction_id):
-        ok, why = False, "this transaction was already used"
-    if not ok:
+        status, why = await asyncio.to_thread(payments.settle, "auditor", pending, msg.transaction_id, ref)
+    if status == "review":
+        ctx.logger.warning(f"payment for {ref} held for review: {why}")
+        await ctx.send(sender, AuditResult(job_id=pending.get("job_id") or ref, ok=False, kind="payment_review", text=f"Your payment arrived, but {why}. It is held for a manual check and nothing is lost; the audit runs once it is confirmed.", url=pending.get("url")))
+        return
+    if status != "ok":
         ctx.logger.info(f"payment for {ref} not verified: {why}")
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified: {why}."))
         return

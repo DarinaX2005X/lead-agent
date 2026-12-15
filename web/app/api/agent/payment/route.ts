@@ -1,10 +1,11 @@
 // The shared payment registry for the agents (see lib/agent/payment-ledger.ts).
 // Body: { op: "issue", agent, requester, net, baseFet, ttlS } -> { reference, fet, amountAtto, createdAt, expiresAt }
 //       { op: "get", agent, reference }                      -> { quote }
-//       { op: "claim", agent, reference, txHash, status? }   -> { ok }  (false: this transaction was already used)
-//       { op: "near", agent, reference, net, paidAtto, decimals } -> { references } (open quotes that amount could be for)
+//       { op: "claim", agent, reference, txHash }            -> { ok }  (false: this transaction was already used)
+//       { op: "review", agent, reference, txHash, net, paidAtto, candidates } -> { ok } (written down, nothing claimed)
+//       { op: "near", agent, reference, net, paidAtto, decimals } -> { exact, references } (quotes that amount is, or could be, for)
 import { agentBody } from "@/lib/agent/auth";
-import { AGENTS, claimTx, getQuote, issueQuote, nearQuotes, type PayingAgent } from "@/lib/agent/payment-ledger";
+import { AGENTS, claimTx, exactQuotes, getQuote, issueQuote, nearQuotes, recordReview, type PayingAgent } from "@/lib/agent/payment-ledger";
 
 export const maxDuration = 15;
 export const preferredRegion = "iad1";
@@ -32,12 +33,24 @@ export async function POST(request: Request) {
     if (b.op === "claim") {
       const txHash = String(b.txHash ?? "");
       if (!/^[0-9A-Fa-f]{64}$/.test(txHash) && !/^cs_test_[A-Za-z0-9]+$/.test(txHash)) return Response.json({ error: "invalid_tx" }, { status: 400 });
-      return Response.json({ ok: await claimTx({ agent, reference, txHash, status: b.status === "review" ? "review" : "paid" }) });
+      return Response.json({ ok: await claimTx({ agent, reference, txHash }) });
+    }
+    if (b.op === "review") {
+      const txHash = String(b.txHash ?? "");
+      const paidAtto = String(b.paidAtto ?? "");
+      const candidates = (Array.isArray(b.candidates) ? b.candidates : []).map(String).filter((c) => /^(fr|au|st)-[0-9a-f]{24}$/.test(c)).slice(0, 50);
+      if (!/^[0-9A-Fa-f]{64}$/.test(txHash) || !/^\d{1,40}$/.test(paidAtto)) return Response.json({ error: "invalid_review" }, { status: 400 });
+      await recordReview({ txHash, net: b.net === "mainnet" ? "mainnet" : "testnet", paidAtto, candidates, reportedBy: `${agent}:${reference}` });
+      console.warn("payment held for review", txHash.slice(0, 12), candidates.length, "candidates");
+      return Response.json({ ok: true });
     }
     if (b.op === "near") {
       const paidAtto = String(b.paidAtto ?? "");
       if (!/^\d{1,40}$/.test(paidAtto)) return Response.json({ error: "invalid_amount" }, { status: 400 });
-      return Response.json({ references: await nearQuotes(b.net === "mainnet" ? "mainnet" : "testnet", paidAtto, b.decimals === 2 ? 2 : 4) });
+      const net = b.net === "mainnet" ? "mainnet" : "testnet";
+      // an amount that is exactly some quote's is that quote's: never a near miss for anyone else
+      const exact = await exactQuotes(net, paidAtto);
+      return Response.json({ exact, references: exact.length ? [] : await nearQuotes(net, paidAtto, b.decimals === 2 ? 2 : 4) });
     }
     return Response.json({ error: "invalid_op" }, { status: 400 });
   } catch (e) {
