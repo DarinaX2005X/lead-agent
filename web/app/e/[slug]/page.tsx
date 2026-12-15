@@ -34,6 +34,10 @@ interface Props {
   searchParams: Promise<{ k?: string }>;
 }
 
+// A private tool with no useful static shell: the route renders per request and may block, so the checks
+// below run before anything streams.
+export const instant = false;
+
 // The token and the pitch are checked before any Suspense boundary, so a wrong key or a page that is not
 // editable answers a real 404 instead of a streamed not-found page; the rest loads inside Suspense.
 export default async function EditorPage(props: Props) {
