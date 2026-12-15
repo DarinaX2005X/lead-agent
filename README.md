@@ -2,6 +2,14 @@
 
 Frontage helps freelance web designers find a business they can reach, verify a specific problem on its website and send a working redesign to its owner. [Open the landing page](https://lead-agent-mu.vercel.app/) or [see a finished example](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU).
 
+## Demo
+
+[**▶ Watch the 48-second demo**](https://darinax2005x.github.io/lead-agent/) · [Download MP4](https://darinax2005x.github.io/lead-agent/Frontage.mp4)
+
+[![Watch Frontage in action. Two phone screens show a dental practice’s current website and the redesign a designer can share with its owner.](media/frontage-demo.jpg)](https://darinax2005x.github.io/lead-agent/)
+
+A designer finds a Tucson dental practice with a phone number visitors can’t tap. Watch how Frontage turns that finding into a working call button and a single link for the owner. The chat is condensed and animated. The website captures are from the [live example](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU).
+
 ## Try the search without a Google key
 
 From the repository root, use Node 22 and npm. Install the web dependencies once with `npm ci` in `web`. The following commands fetch real public homepages. They need an internet connection and use a pinned version of tsx through npx. They do not read Next's environment files, call Google Places, use an LLM, save a lead list, create a proof page or send outreach.
