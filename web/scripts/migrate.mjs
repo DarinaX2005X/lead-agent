@@ -60,6 +60,14 @@ await pool.query(`
     searched_at timestamptz not null default now()
   )`);
 await pool.query(`alter table search_memory add column if not exists searched_at timestamptz not null default now()`);
+// rows kept before the shared memory held only canonical words: rewritten from their key, or removed
+await pool.query(`
+  update search_memory set niche = split_part(key, '|', 2), city = initcap(split_part(key, '|', 3)),
+    offer_text = case offer when 'booking' then 'online booking' when 'seo' then 'SEO' when 'reviews' then 'review management' when 'other' then 'your service' else 'websites' end`);
+await pool.query(`
+  delete from search_memory
+  where niche !~ '^[[:alnum:]][[:alnum:] &''-]{1,59}$' or city !~ '^[[:alnum:]][[:alnum:] &''-]{1,59}$'
+     or niche ~* '(\\.[a-z]{2,}|www)' or city ~* '(\\.[a-z]{2,}|www)'`);
 
 // Google Places results kept so a repeated search or page costs no call (lib/places-budget.ts).
 await pool.query(`

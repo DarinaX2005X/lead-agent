@@ -16,6 +16,9 @@ describe("markdown safety", () => {
     assert.equal(canonicalCity("phoenix\n**x**"), null);
     assert.equal(canonicalNiche("Small Plumbers"), "plumbers");
     assert.equal(canonicalCity("mesa, az"), "Mesa");
+    assert.equal(canonicalNiche("evil.com"), null); // a chat client would make it a link
+    assert.equal(canonicalCity("www.x.io"), null);
+    assert.equal(canonicalNiche("wwwplumbers"), null);
   });
   it("escapes every formatting character and flattens line breaks", () => {
     const out = md(HOSTILE_NICHE + "\n# heading");

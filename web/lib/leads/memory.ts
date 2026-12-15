@@ -31,14 +31,16 @@ export const memoryKey = (niche: string, city: string, offer: Offer) => `${offer
 
 // The memory is shared by every designer, so it holds only canonical words, never what one person typed:
 // the kind of business in lower case and the city in title case, letters, digits and a few marks only.
-const SAFE = /^[\p{L}\p{N}][\p{L}\p{N} &'.-]{1,59}$/u;
+// no dots: "evil.com" or "www.x.io" would be turned into links by a chat client
+const SAFE = /^[\p{L}\p{N}][\p{L}\p{N} &'-]{1,59}$/u;
+const LINKISH = /\.[a-z]{2,}|www/i;
 export function canonicalNiche(n: string): string | null {
   const k = nicheKey(n);
-  return SAFE.test(k) ? k : null;
+  return SAFE.test(k) && !LINKISH.test(k) ? k : null;
 }
 export function canonicalCity(c: string): string | null {
   const k = cityKey(c);
-  if (!SAFE.test(k)) return null;
+  if (!SAFE.test(k) || LINKISH.test(k)) return null;
   return k.replace(/(^|[\s-])(\p{L})/gu, (_m, a: string, b: string) => a + b.toUpperCase());
 }
 
@@ -51,7 +53,7 @@ export async function keepSearch(a: { niche: string; city: string; offer: Offer;
   await db()`
     insert into search_memory (key, niche, city, offer, offer_text, leads, searched_at)
     values (${memoryKey(niche, city, a.offer)}, ${niche}, ${city}, ${a.offer}, ${defaultOfferText(a.offer)}, ${JSON.stringify(a.leads)}::jsonb, ${at})
-    on conflict (key) do update set leads = excluded.leads, prepared_at = now(), searched_at = excluded.searched_at
+    on conflict (key) do update set niche = excluded.niche, city = excluded.city, offer_text = excluded.offer_text, leads = excluded.leads, prepared_at = now(), searched_at = excluded.searched_at
       where jsonb_array_length(excluded.leads) >= least(jsonb_array_length(search_memory.leads), 5)`.catch((e) => console.error("search not kept", (e as Error).message));
 }
 
@@ -85,7 +87,11 @@ export function whenSaid(iso: string): string {
 }
 
 // The kept leads as this designer's own search, shown now; no Places call (the cache holds the details).
-export async function serveMemory(senderId: string, sessionId: string | undefined, m: Memory, count: number): Promise<SearchOutcome> {
+export async function serveMemory(senderId: string, sessionId: string | undefined, kept: Memory, count: number): Promise<SearchOutcome> {
+  // what reaches the designer is canonical again, whatever a row holds
+  const niche = canonicalNiche(kept.niche) ?? canonicalNiche(kept.key.split("|")[1] ?? "") ?? "businesses";
+  const city = canonicalCity(kept.city) ?? canonicalCity(kept.key.split("|")[2] ?? "") ?? "your area";
+  const m: Memory = { ...kept, niche, city, offerText: defaultOfferText(kept.offer) };
   const places = await Promise.all(m.leads.map((l) => knownPlace(l.placeId)));
   const usable = m.leads.flatMap((l, i) => (places[i] && l.brand ? [{ l, p: places[i]! }] : []));
   const stored: StoredLead[] = usable.map(({ l }, i) => ({ ...l, n: i + 1 }));
