@@ -13,9 +13,11 @@ export type IconName =
   | "alert"
   | "retry"
   | "letter"
-  | "door";
+  | "door"
+  | "expand";
 
 const paths: Record<IconName, React.ReactNode> = {
+  expand: <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />,
   phone: (
     <path d="M6.6 3.8h2.6l1.4 4-2 1.4a11 11 0 0 0 6.2 6.2l1.4-2 4 1.4v2.6a2 2 0 0 1-2.2 2A16.4 16.4 0 0 1 4.6 6a2 2 0 0 1 2-2.2Z" />
   ),

@@ -352,3 +352,22 @@ export async function setSigner(senderId: string, name: string | null, contact: 
     insert into senders (sender_id, name, contact) values (${senderId}, ${name}, ${contact})
     on conflict (sender_id) do update set name = coalesce(excluded.name, senders.name), contact = coalesce(excluded.contact, senders.contact), updated_at = now()`;
 }
+
+// "Remind me in a month": the date is kept per page; a later ask moves it and the designer is told again.
+export async function setReminder(slug: string, days = 30): Promise<string> {
+  const rows = (await sql()`
+    insert into owner_reminders (slug, due_at) values (${slug}, now() + make_interval(days => ${days}))
+    on conflict (slug) do update set due_at = excluded.due_at, asked_at = now(), told_at = null
+    returning due_at`) as { due_at: string }[];
+  return new Date(rows[0].due_at).toISOString();
+}
+
+// Reminders whose date has come, for one designer's pages: taken once (marked told), for the agent's news.
+export async function takeDueReminders(senderId: string): Promise<{ slug: string; askedAt: string; dueAt: string }[]> {
+  const rows = (await sql()`
+    update owner_reminders r set told_at = now()
+    from pitches p
+    where p.slug = r.slug and p.sender_id = ${senderId} and p.removed_at is null and r.told_at is null and r.due_at <= now()
+    returning r.slug, r.asked_at, r.due_at`) as { slug: string; asked_at: string; due_at: string }[];
+  return rows.map((r) => ({ slug: r.slug, askedAt: new Date(r.asked_at).toISOString(), dueAt: new Date(r.due_at).toISOString() }));
+}

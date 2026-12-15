@@ -2,7 +2,7 @@
 // The proof page's stage: today's site and the could-be page standing side by side on the street,
 // the faults on today's side, the owner's reply on the could-be side.
 // Below 1024 px it recomposes for the owner's phone: a switch, one window at a time, the reply under it.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Phone, Fascia, Screen, DEVICES, type Device } from "./Phone";
 import { CaptureScreen, SnagList, type CaptureState, type Snag } from "./Capture";
 import { CouldBe, responsive, type CouldBeData } from "./CouldBe";
@@ -116,6 +116,12 @@ export function ProofStage({
   studio,
   couldBeNote,
   todayViews,
+  initialDevice,
+  posters,
+  fullScreen,
+  price,
+  shareTitle,
+  from,
 }: {
   capture: CaptureState;
   snags: Snag[];
@@ -133,9 +139,18 @@ export function ProofStage({
   demo?: boolean;
   // today's site at the wider widths (their first screen), when it was captured there
   todayViews?: { tablet?: string | null; desktop?: string | null };
+  // the screen the server guessed from the browser, so a computer starts on the desktop comparison
+  // without first drawing (and loading) the phone one
+  initialDevice?: Device;
+  // the published page's first screen at each width, shown at once while the live page loads
+  posters?: Partial<Record<"390" | "768" | "1440", string>>;
+  fullScreen?: string | null; // the redesign on its own, to scroll like a real site
+  price?: string | null;
+  shareTitle?: string;
+  from?: ReactNode; // who sent the page, beside the answer
 }) {
   const [show, setShow] = useState<0 | 1>(0);
-  const [device, setDevice] = useState<Device>("phone");
+  const [device, setDevice] = useState<Device>(initialDevice ?? "phone");
   // a big screen opens on the desktop comparison, a phone on the phone one; the switch changes it
   const [chose, setChose] = useState(false);
   useEffect(() => {
@@ -161,7 +176,7 @@ export function ProofStage({
   const wide = device !== "phone" && devices ? device : null;
   const todayWide = (d: "tablet" | "desktop") => {
     const src = todayViews?.[d];
-    if (src && capture.kind === "ready") return <img className="ft-screen__today" src={src} alt={`${couldBe.name} website today, on a ${d}`} />;
+    if (src && capture.kind === "ready") return <img className="ft-screen__today" src={src} alt={`${couldBe.name} website today, on a ${d}`} fetchPriority="high" decoding="async" />;
     return <CaptureScreen state={capture} snags={[]} />;
   };
   return (
@@ -220,13 +235,19 @@ export function ProofStage({
         <Fascia lit={!building}>Could be</Fascia>
         {wide ? (
           <Screen device={wide} light="lit" scroll label={`${couldBe.name} rebuilt, on a ${wide}`}>
-            <CouldBe data={couldBe} spec={couldBeSpec as Exclude<typeof couldBeSpec, "building">} width={DEVICES[wide].w} />
+            <CouldBe data={couldBe} spec={couldBeSpec as Exclude<typeof couldBeSpec, "building">} width={DEVICES[wide].w} poster={posters?.[String(DEVICES[wide].w) as "768" | "1440"]} />
           </Screen>
         ) : (
           <Phone light={building ? "dim" : "lit"} scale={0.66} scroll={!building} label={`${couldBe.name} rebuilt as a mobile page`}>
-            {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
+            {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} poster={posters?.["390"]} />}
           </Phone>
         )}
+        {!building && fullScreen ? (
+          <a className="ft-stage__full ft-label" href={fullScreen} target="_blank" rel="noopener">
+            <Icon name="expand" />
+            Open it full screen
+          </a>
+        ) : null}
         {!building && couldBeNote ? (
           <p className="ft-small ft-quiet" style={{ maxWidth: "calc(var(--s-10) * 2)", marginTop: "var(--s-5)", textAlign: "center", textWrap: "balance" }}>
             {couldBeNote}
@@ -235,7 +256,8 @@ export function ProofStage({
       </div>
 
       <div className="ft-stage__reply">
-        <Reply sender={sender} contact={contact} endpoint={replyEndpoint} initial={replyInitial} demo={demo} />
+        <Reply sender={sender} contact={contact} endpoint={replyEndpoint} initial={replyInitial} demo={demo} price={price} shareTitle={shareTitle} />
+        {from}
       </div>
     </div>
   );

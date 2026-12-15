@@ -4,7 +4,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { takeQuota } from "@/lib/db";
-import { getPitch, recordOpen, recordTime, removePitch, setResponse } from "@/lib/pitch/store";
+import { getPitch, recordOpen, recordTime, removePitch, setReminder, setResponse } from "@/lib/pitch/store";
 import { previewToken } from "@/lib/pitch/run";
 import { VISITOR_COOKIE, signVisitor, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
 import { COMMENT_MAX, cleanText as clean, validContact } from "@/lib/pitch/reply";
@@ -12,7 +12,7 @@ import { COMMENT_MAX, cleanText as clean, validContact } from "@/lib/pitch/reply
 export const preferredRegion = "iad1";
 
 const Body = z.object({
-  type: z.enum(["open", "time_on_page", "want", "not_interested", "remove"]),
+  type: z.enum(["open", "time_on_page", "want", "not_interested", "remove", "remind"]),
   valueMs: z.number().int().min(0).max(30 * 60_000).optional(),
   preview: z.string().max(64).optional(),
   contact: z.string().max(200).optional(), // "I want this": an email or a phone, required
@@ -75,6 +75,13 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
     }
     // Removing is idempotent and always allowed. An answer is limited per network address (as the
     // platform saw it), then by a small per-page ceiling; past either it is accepted but not recorded.
+    // "Remind me in a month": a date for the designer, limited like an answer; the page says it once stored
+    if (body.type === "remind") {
+      const allowed = (await takeQuota(`ans:${slug}:${ipKey}`, 20)) && (await takeQuota(`ans:${slug}`, 200));
+      if (!allowed) return withCookie(Response.json({ error: "too_many" }, { status: 429 }));
+      const dueAt = await setReminder(slug, 30);
+      return withCookie(Response.json({ ok: true, stored: true, dueAt }));
+    }
     if (body.type === "remove") {
       // The freelancer's own browser never removes the page (it is theirs to send, not to take down).
       if (p.sender_visitor && p.sender_visitor === visitor) return withCookie(Response.json({ error: "sender" }, { status: 403 }));

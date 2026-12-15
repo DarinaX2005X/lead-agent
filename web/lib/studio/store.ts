@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
 import type { AuditNumbers, Finding } from "./audit";
 import { studioView, type StudioStep, type StudioView } from "./progress";
+import { madeNote } from "@/lib/pitch/plain";
 
 // What one page looked like, kept so the next pages do not resemble it (our own words only).
 export type Look = { kind: string | null; field: string; accent: string; display: string; object: string };
@@ -178,9 +179,7 @@ export async function studioProgress(slug: string): Promise<StudioProgress | nul
 
 export function studioNote(f: NonNullable<StudioState["final"]>, wide = false): string | null {
   if (!f.rendered) return null;
-  const times = f.checks === 1 ? "once" : f.checks === 2 ? "twice" : `${f.checks} times`;
-  if (wide) return `Designed and built for you from your own details, then rendered in Chrome on a real computer at phone, tablet and desktop sizes and checked ${times} for contrast, layout and button sizes before it was shown here.`;
-  return `Designed and built for you from your own details, then rendered in Chrome at phone size on a real computer and checked ${times} for contrast, layout and button sizes before it was shown here.`;
+  return madeNote(wide);
 }
 
 // A page a designer has published from the editor holds their words and choices: the studio's checks

@@ -4,6 +4,7 @@
 // a missing fact leaves its block out, never a placeholder.
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "./Icon";
+import { GenFrame } from "./GenFrame";
 import { PALETTES, TYPES, type CouldBeSpec, type CouldBeSpecInput, type LeadId, type SectionId, type Trade } from "@/lib/couldbe/spec";
 import { fallbackCouldBeSpec, fitToData } from "@/lib/couldbe/validate";
 import { readable } from "@/lib/couldbe/color";
@@ -127,13 +128,20 @@ function nameLength(name: string): "s" | "m" | "l" {
 // no same-origin access, a CSP of its own (their images and Google Fonts only), so nothing it holds can
 // reach the page around it. The frame is as tall as the page measured in Chrome, so the page scrolls with
 // the phone's own screen instead of inside a frame of its own.
-function Generated({ data, page, width = 390 }: { data: CouldBeData; page: PageTemplate; width?: number }) {
+function Generated({ data, page, width = 390, poster }: { data: CouldBeData; page: PageTemplate; width?: number; poster?: string }) {
   const slots = data.slots ?? slotsOf({ ...data, photo: data.photo ?? data.photos?.[0] ?? null });
   const measured = page.heights?.[String(width)] ?? (width === 390 ? page.height : undefined);
   const height = measured && measured >= 600 ? Math.min(measured, 20000) : 844;
+  const doc = pageDocument(page, slots, measured ? { screenH: SCREEN_H[width] ?? 844 } : {});
+  if (poster)
+    return (
+      <article className="ft-cb" data-gen="true" style={{ width }}>
+        <GenFrame title={`${data.name}, rebuilt`} srcDoc={doc} sandbox={PAGE_SANDBOX} width={width} height={height} scrolling={measured ? "no" : undefined} poster={poster} />
+      </article>
+    );
   return (
     <article className="ft-cb" data-gen="true" style={{ width }}>
-      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots, measured ? { screenH: SCREEN_H[width] ?? 844 } : {})} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" style={{ height, width }} scrolling={measured ? "no" : undefined} />
+      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={doc} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" style={{ height, width }} scrolling={measured ? "no" : undefined} />
     </article>
   );
 }
@@ -143,8 +151,8 @@ const SCREEN_H: Record<number, number> = { 390: 844, 768: 1024, 1440: 900 };
 // A could-be page that was designed for tablets and desktops too.
 export const responsive = (spec: CouldBeSpec | null | undefined): boolean => Boolean(spec?.page?.heights?.["1440"] && spec.page.heights["768"]);
 
-export function CouldBe({ data, spec, force, width }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover"; width?: number }) {
-  if (spec?.page) return <Generated data={data} page={spec.page} width={width} />;
+export function CouldBe({ data, spec, force, width, poster }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover"; width?: number; poster?: string }) {
+  if (spec?.page) return <Generated data={data} page={spec.page} width={width} poster={poster} />;
   const input = specInputFromData(data);
   // Fit again at render: Places data can change after the spec was made (a photo removed, hours missing).
   const s = fitToData(structuredClone(spec ?? fallbackCouldBeSpec(input)), input);

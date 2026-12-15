@@ -405,6 +405,15 @@
 .ft-reply__done > .ft-icon { width: 44px; height: 44px; padding: 9px; border-radius: 50%; background: var(--yellow); color: var(--ink); stroke-width: 2.4; animation: ft-land var(--t-register) var(--ease-register) both; }
 .ft-reply[data-state="declined"] .ft-reply__done > .ft-icon { background: var(--surface-raised); color: var(--text); }
 .ft-reply__done .ft-title { font: var(--sign-m); font-variation-settings: "opsz" 72, "wdth" 86; letter-spacing: -0.015em; }
+/* what happens after "I want this", and the two answers for an owner who is not ready yet */
+.ft-reply__next { text-wrap: pretty; }
+.ft-reply__later { display: grid; gap: var(--s-2); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.ft-reply__later-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+.ft-reply__later-done { display: grid; grid-template-columns: 20px 1fr; gap: var(--s-2); align-items: start; }
+.ft-reply__later-done .ft-icon { width: 18px; height: 18px; margin-top: 1px; }
+/* the redesign on its own, to scroll like a real site */
+.ft-stage__full { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: 0 var(--s-3); color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.ft-stage__full .ft-icon { width: 18px; height: 18px; }
 @keyframes ft-land { from { transform: scale(0.4); } }
 
 /* ---------- proof stage ---------- */

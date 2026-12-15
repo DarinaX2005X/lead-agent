@@ -18,6 +18,8 @@ export function Reply({
   endpoint,
   demo,
   force,
+  price,
+  shareTitle,
 }: {
   // The freelancer's real name, "Dana Reyes" or "Dana". null when the agent does not know it yet:
   // the panel then speaks of "the designer". Never pass a role phrase here.
@@ -27,8 +29,13 @@ export function Reply({
   endpoint?: string; // POST { type: "want" | "not_interested" } here; any non-2xx shows the failed state
   demo?: boolean; // kit only: answers succeed locally without a request
   force?: "hover" | "active" | "focus";
+  price?: string | null; // the designer's own "From $1,500", when their profile gives it
+  shareTitle?: string; // what "Send to my partner" shares, with this page's address
 }) {
   const [state, setState] = useState<ReplyState>(initial);
+  const [later, setLater] = useState<"idle" | "sending" | "set" | "failed">("idle");
+  const [laterDate, setLaterDate] = useState<string | null>(null);
+  const [shared, setShared] = useState<"idle" | "copied" | "failed">("idle");
   const [contactIn, setContactIn] = useState("");
   const [comment, setComment] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -46,6 +53,39 @@ export function Reply({
     didNotReach: first ? `Your answer did not reach ${first}.` : "Your answer did not reach the designer.",
     sees: name ? `${name} sees when this page is opened and what you answer.` : "The designer who sent this page sees when it is opened and what you answer.",
   };
+
+  async function remind() {
+    setLater("sending");
+    try {
+      let due = new Date(Date.now() + 30 * 86_400_000).toISOString();
+      if (!demo) {
+        if (!endpoint) throw new Error("no endpoint");
+        const res = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "remind" }) });
+        const j = (await res.json().catch(() => null)) as { stored?: boolean; dueAt?: string } | null;
+        if (!res.ok || !j?.stored) throw new Error(String(res.status));
+        due = j.dueAt ?? due;
+      }
+      setLaterDate(new Date(due).toLocaleDateString("en-US", { month: "long", day: "numeric" }));
+      setLater("set");
+    } catch {
+      setLater("failed");
+    }
+  }
+
+  async function share() {
+    // this page's own address, without the designer's preview key
+    const url = window.location.origin + window.location.pathname;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: shareTitle ?? document.title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShared("copied");
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") setShared("failed");
+    }
+  }
 
   async function answer(a: "want" | "not_interested") {
     if (a === "want" && !validContact(contactIn)) {
@@ -155,9 +195,14 @@ export function Reply({
       </section>
     );
   }
+  const who = first ?? "the designer";
+  const Who = first ?? "The designer";
   return (
     <section className="ft-reply" data-state={state} aria-live="polite">
       <h2 className="ft-title">Would you like a site like this?</h2>
+      <p className="ft-body ft-quiet ft-reply__next">
+        {`If you tap “I want this”, you leave an email or a phone number and ${who} gets it straight away, then writes to you to agree on what the site needs and the price${price ? ` (${price.charAt(0).toLowerCase() + price.slice(1)})` : ""}. Nothing is charged here, and nothing changes on your current site until you say yes.`}
+      </p>
       <div className="ft-reply__actions">
         <Button
           variant="paint"
@@ -170,6 +215,30 @@ export function Reply({
         <Button variant="plain" wide onClick={() => setState("ask-no")}>
           Not interested
         </Button>
+      </div>
+      <div className="ft-reply__later">
+        <p className="ft-small ft-quiet">Not ready yet?</p>
+        <div className="ft-reply__later-actions">
+          {later === "set" ? (
+            <p className="ft-small ft-reply__later-done" role="status">
+              <Icon name="check" />
+              {`${Who} will be reminded on ${laterDate} to check in with you.`}
+            </p>
+          ) : (
+            <Button variant="quiet" size="s" pending={later === "sending"} onClick={() => void remind()}>
+              {later === "failed" ? "Try the reminder again" : "Remind me in a month"}
+            </Button>
+          )}
+          <Button variant="quiet" size="s" onClick={() => void share()}>
+            {shared === "copied" ? "Link copied" : "Send to my partner"}
+          </Button>
+        </div>
+        {later === "failed" || shared === "failed" ? (
+          <p className="ft-small ft-reply__error" role="alert">
+            <Icon name="alert" />
+            {later === "failed" ? "The reminder was not saved. Check the connection and try again." : "The link could not be copied. You can copy it from the address bar."}
+          </p>
+        ) : null}
       </div>
       <p className="ft-small ft-quiet ft-reply__note">
         <Icon name="eye" />

@@ -1,4 +1,4 @@
-// Today's capture: the business's real site on a 390 px phone screen, exactly as the browser saw it.
+// Today's capture: the business's real site on a phone screen, exactly as the browser saw it.
 // It is never retouched. Faults are marked the way a proofreader marks a proof: a red ring at the place,
 // with its number, and the same number in the margin list beside it in plain words.
 import { Icon } from "./Icon";
@@ -17,7 +17,7 @@ export type CaptureState =
   // The business has no website: an empty window. Not a failure; says what a customer finds instead.
   | { kind: "none"; title: string; reason: string };
 
-const STEPS = (host: string) => [`Opening ${host} in Chrome`, "Looking at it on a phone screen", "Checking text, buttons and speed"];
+const STEPS = (host: string) => [`Opening ${host}`, "Looking at it on a phone screen", "Checking text, buttons and speed"];
 
 export function CaptureScreen({ state, snags = [] }: { state: CaptureState; snags?: Snag[] }) {
   if (state.kind === "capturing") {
@@ -70,7 +70,7 @@ export function CaptureScreen({ state, snags = [] }: { state: CaptureState; snag
   return (
     <div className="ft-capture" data-kind="ready">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {src ? <img src={src} alt={state.alt} /> : null}
+      {src ? <img src={src} alt={state.alt} fetchPriority="high" decoding="async" /> : null}
       {snags
         .filter((s) => s.at)
         .map((s) => (

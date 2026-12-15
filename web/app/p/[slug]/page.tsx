@@ -3,7 +3,7 @@
 // Places content (name, rating, reviews, hours, photo) is fetched live here and never stored.
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { Suspense } from "react";
 import { archivo } from "@/styles/fonts";
 import "@/styles/frontage.css";
@@ -23,6 +23,8 @@ import { parseCouldBeSpec } from "@/lib/couldbe";
 import { studioProgress } from "@/lib/studio/store";
 import { businessName, pageDataFor } from "@/lib/studio/data";
 import { parseInventory } from "@/lib/site/inventory";
+import { getDesigner, priceLine } from "@/lib/pitch/designer";
+import { plainReading, vagueLegacy } from "@/lib/pitch/plain";
 import { ProofClient, RemoveControl } from "./ProofClient";
 
 type Props = PageProps<"/p/[slug]">;
@@ -78,7 +80,7 @@ function captureState(p: PitchRow, name: string, host: string): CaptureState {
   if (p.status === "capturing") return { kind: "capturing", host, step: p.step >= 2 ? 2 : 0 };
   if (p.status === "failed") return { kind: "failed", host, reason: p.error?.split("|")[1] ?? "The browser could not open the site this time." };
   const when = new Date(p.updated_at).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-  return { kind: "ready", src: `/p/${p.slug}/shot.jpg`, alt: `${host} on a 390 px phone screen, as Chrome showed it on ${when}` };
+  return { kind: "ready", src: `/p/${p.slug}/shot.jpg`, alt: `${host} on a phone, as it looked on ${when}` };
 }
 
 async function Proof({ params, searchParams }: { params: Props["params"]; searchParams: Props["searchParams"] }) {
@@ -107,20 +109,28 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
     );
   }
 
-  const [place, signer, studio] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id), studioProgress(p.slug).catch(() => null)]);
+  const [place, signer, studio, designer, h] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id), studioProgress(p.slug).catch(() => null), getDesigner(p.sender_id), headers()]);
   const name = businessName(p, place);
+  const from = designer?.name ?? signer.name;
+  // a phone or a computer, from what the browser says about itself (the stage corrects it on a narrow window)
+  const ua = h.get("user-agent") ?? "";
+  const mobile = h.get("sec-ch-ua-mobile") === "?1" || /Mobi|Android|iPhone|iPad|iPod/i.test(ua);
   const host = hostOf(p.site_url);
   const role = ROLE[p.offer] ?? null;
 
   const snags: Snag[] =
     p.status === "capturing"
       ? []
-      : (p.readings ?? []).map((r, i) => ({
-          n: i + 1,
-          title: r.title,
-          detail: [r.fact, r.meaning].filter(Boolean).join(" "),
-          at: p.kind === "site" && p.status === "ready" ? r.at : null,
-        }));
+      : (p.readings ?? [])
+          // a finding that does not say what was found is not shown until it is measured again
+          .filter((r) => !vagueLegacy(r))
+          .map((r) => ({ ...r, ...plainReading(r) }))
+          .map((r, i) => ({
+            n: i + 1,
+            title: r.title,
+            detail: [r.fact, r.meaning].filter(Boolean).join(" "),
+            at: p.kind === "site" && p.status === "ready" ? r.at : null,
+          }));
 
   const [couldBe, widths] = await Promise.all([pageDataFor(p, place, signer.name, baseUrl()), viewWidths(p.slug)]);
   const todayViews = { tablet: widths.includes(768) ? `/p/${p.slug}/shot.jpg?w=768` : null, desktop: widths.includes(1440) ? `/p/${p.slug}/shot.jpg?w=1440` : null };
@@ -143,17 +153,51 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
   const stored = p.couldbe_status === "ready" ? parseCouldBeSpec(p.couldbe) : null;
   const designing = p.couldbe_status === "building";
   const couldBeSpec = designing ? ("building" as const) : (stored ?? undefined);
+  // the published page's first screens as the studio photographed them, shown while the live page loads
+  const v = Date.parse(p.updated_at) || 0;
+  const posters = stored?.page && studio?.note ? { "390": `/p/${p.slug}/could-be/shot.jpg?v=${v}`, "768": `/p/${p.slug}/could-be/shot.jpg?w=768&v=${v}`, "1440": `/p/${p.slug}/could-be/shot.jpg?w=1440&v=${v}` } : undefined;
+  const price = designer?.priceFromUsd ? priceLine(designer.priceFromUsd) : null;
+  const firstOf = from?.trim().split(/\s+/)[0] ?? null;
+  const fromBlock = (
+    <aside className="pf-from" aria-label="Who made this page">
+      <p className="ft-label ft-quiet">Who made this page</p>
+      <p className="pf-from__name">
+        {from ?? (role ? `A ${role}` : "A web designer")}
+        {from && role ? <span className="ft-quiet">, {role}</span> : null}
+      </p>
+      <ul className="pf-from__facts">
+        {designer?.portfolioUrl ? (
+          <li>
+            <TextLink href={designer.portfolioUrl} rel="noopener noreferrer nofollow" target="_blank">
+              {firstOf ? `See ${firstOf}'s other work` : "See their other work"}
+            </TextLink>
+          </li>
+        ) : null}
+        {price ? <li>{`${price} for a site like this`}</li> : null}
+        {designer?.timeline ? <li>{`Usually ready in ${designer.timeline.replace(/^usually\s+(ready\s+in\s+)?/i, "")}`}</li> : null}
+        <li>You keep your domain and your Google listing.</li>
+      </ul>
+    </aside>
+  );
+  const brand = designer?.logoUrl ? (
+    <span className="pf-bar__brand">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/p/${p.slug}/logo`} alt={from ?? "The designer"} height={32} />
+    </span>
+  ) : (
+    <Logo size={28} />
+  );
 
   return (
     <>
       <Street pavement={140} seed={11} className="pf-street">
         <div className="pf-wrap">
           <header className="pf-bar">
-            <Logo size={28} />
+            {brand}
             <p className="ft-label ft-quiet pf-bar__from">
               <span>
-                Prepared by {signer.name ?? (role ? `a ${role}` : "a designer")}
-                {signer.name && role ? `, ${role}` : ""}
+                From {from ?? (role ? `a ${role}` : "a web designer")}
+                {from && role ? `, ${role}` : ""}
               </span>
               {contactHref ? (
                 <TextLink href={contactHref} rel="noopener noreferrer nofollow">
@@ -178,6 +222,12 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
             studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null, details: studio?.details ?? null, draftUrl: studio?.draftUrl ?? null }}
             couldBeNote={stored ? (studio?.note ?? null) : null}
             todayViews={todayViews}
+            initialDevice={mobile ? "phone" : "desktop"}
+            posters={posters}
+            fullScreen={stored?.page ? `/p/${p.slug}/site` : null}
+            price={price}
+            shareTitle={`${name}: their site today, and what it could be`}
+            from={fromBlock}
           />
         </div>
       </Street>
@@ -186,9 +236,8 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
           <div className="pf-foot__print">
             {p.status === "ready" && p.kind === "site" ? (
               <p className="ft-small ft-quiet">
-                Today: {host} opened in Chrome on a 390 px phone screen on{" "}
-                {new Date(p.updated_at).toLocaleString("en-US", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hour12: false })} UTC. The
-                screen is shown exactly as the browser saw it.
+                Today: {host} as it looked on {new Date(p.updated_at).toLocaleDateString("en-US", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}, shown
+                exactly as it appeared, without any changes.
               </p>
             ) : null}
             <p className="ft-small ft-quiet">
@@ -201,8 +250,8 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
           </div>
           <div className="pf-foot__end">
             <RemoveControl slug={p.slug} mode={removeMode} />
-            <span className="pf-foot__sign">
-              <Mark size={22} />
+            <span className="pf-foot__sign" data-small={designer?.logoUrl ? "" : undefined}>
+              {designer?.logoUrl ? null : <Mark size={22} />}
               <TextLink href="/" className="ft-small">
                 Made with Frontage
               </TextLink>

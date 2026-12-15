@@ -116,6 +116,16 @@ create table if not exists studio_library (
 
 -- Every visitor's own answer on a proof page, one per browser: a later visitor can never overwrite the
 -- answer and contact the page already holds; the designer sees the others apart. Shown only to the designer.
+-- "Remind me in a month" from the owner of a proof page: one date per page, set again by a later ask.
+-- The agent tells the designer once the date has come (told_at), never before.
+create table if not exists owner_reminders (
+  slug text primary key references pitches(slug) on delete cascade,
+  due_at timestamptz not null,
+  asked_at timestamptz not null default now(),
+  told_at timestamptz
+);
+create index if not exists owner_reminders_due on owner_reminders (due_at) where told_at is null;
+
 create table if not exists owner_answers (
   slug text not null references pitches(slug) on delete cascade,
   visitor text not null,

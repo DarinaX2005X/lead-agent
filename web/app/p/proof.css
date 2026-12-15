@@ -28,6 +28,13 @@ body:has(.pf-root) { background: var(--field); }
 .pf-foot__end { display: grid; justify-items: end; gap: var(--s-3); }
 .pf-foot__sign { display: inline-flex; align-items: center; gap: var(--s-2); }
 .pf-foot__sign .ft-link { color: var(--text-quiet); }
+.pf-foot__sign[data-small] .ft-link { font-size: 12px; }
+/* the designer's own brand in the bar, when their profile has a logo */
+.pf-bar__brand img { display: block; height: 32px; width: auto; max-width: 180px; object-fit: contain; }
+/* who made the page, beside the answer */
+.pf-from { display: grid; gap: var(--s-2); margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--line); }
+.pf-from__name { font-weight: 650; }
+.pf-from__facts { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
 
 .pf-remove { display: grid; gap: var(--s-2); justify-items: end; max-width: 300px; text-align: right; }
 .pf-remove__actions { display: flex; gap: var(--s-2); }
