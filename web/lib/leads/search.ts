@@ -155,24 +155,42 @@ async function runQueries(args: {
   minQueries?: number; // run at least this many before stopping early (one per city)
   maxCalls: number;
   deadline: number;
+  firstPagesTogether?: boolean; // ask every query's first page at once (a short answer window)
 }): Promise<SearchOutcome> {
   const msLeft = () => args.deadline - Date.now();
   const checker = makeChecker(args.offer, msLeft);
   let calls = 0;
   let firstError: unknown = null;
   let nextPageToken: string | null = null;
+  type Found = Awaited<ReturnType<typeof searchPlaces>> | null;
+  const ask = (qi: number, query: string, token: string | null): Promise<Found> => {
+    calls++;
+    return searchPlaces(query, args.senderId, token ? { pageToken: token, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
+      if (qi === 0 && !token) firstError = e;
+      return null;
+    });
+  };
+  // first pages asked together are checked as each arrives; a slow extra one is not waited for past the
+  // time its sites still need to be checked in
+  const late = () => msLeft() < 4_500;
+  const firsts = args.firstPagesTogether
+    ? args.queries.slice(0, args.maxCalls).map((q, qi) =>
+        ask(qi, q, null).then((r) => {
+          if (r && (qi === 0 || !late())) r.places.forEach(checker.add);
+          return r;
+        }),
+      )
+    : [];
+  const atMost = (p: Promise<Found>) => Promise.race([p, new Promise<Found>((r) => setTimeout(() => r(null), Math.max(0, msLeft() - 4_500)))]);
   for (const [qi, query] of args.queries.entries()) {
-    if (calls >= args.maxCalls || msLeft() < 6_500) break;
+    const prefetched = qi < firsts.length;
+    if (!prefetched && (calls >= args.maxCalls || msLeft() < 6_500)) break;
     let token: string | null = null;
-    for (let page = 1; page <= args.pages && calls < args.maxCalls && msLeft() > 6_500; page++) {
+    for (let page = 1; page <= args.pages && (page === 1 && prefetched ? true : calls < args.maxCalls && msLeft() > (page > 1 ? 5_000 : 6_500)); page++) {
       if (page > 1 && !token) break;
-      calls++;
-      const r: Awaited<ReturnType<typeof searchPlaces>> | null = await searchPlaces(query, args.senderId, page > 1 ? { pageToken: token!, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
-        if (qi === 0 && page === 1) firstError = e;
-        return null;
-      });
+      const r: Found = page === 1 && prefetched ? await (qi === 0 ? firsts[qi] : atMost(firsts[qi])) : await ask(qi, query, page > 1 ? token : null);
       if (!r) break;
-      r.places.forEach(checker.add);
+      if (!(page === 1 && prefetched)) r.places.forEach(checker.add);
       token = r.nextPageToken;
     }
     if (qi === 0) nextPageToken = token;
@@ -180,10 +198,12 @@ async function runQueries(args: {
     // stop widening once there is a decent list
     if (args.queries.length > 1 && qi + 1 >= (args.minQueries ?? 1) && qualifiedOf(await Promise.all(checker.checks)).length >= args.target) break;
   }
+  // a listing with no website that is really an office of a large company is not a lead; the listings are
+  // known now, so that model call runs while the sites are still being checked
+  const noSite = [...checker.seen.values()].filter((p) => !p.website || directoryOf(p.website)).map((p) => p.name);
+  const brandsCall = knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2000)));
   const scored = await Promise.all(checker.checks);
-  // a listing with no website that is really an office of a large company is not a lead
-  const noSite = qualifiedOf(scored).filter((x) => x.reason?.id === "no_website").map((x) => x.place.name);
-  const brands = await knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2500)));
+  const brands = await brandsCall;
   const qualified = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
@@ -232,8 +252,9 @@ async function runQueries(args: {
   };
 }
 
-// One kind of business in one city: Google orders by prominence and the first 20 are the most established
-// businesses, which rarely need help, so up to 3 pages (60 places) reach the smaller ones.
+// One kind of business in one city. Google orders by prominence and its first 20 are the most established
+// businesses, which rarely need help, so up to 3 pages are read, and alongside them "small …", which brings
+// up the independent businesses whose sites most often need the work.
 export async function runSearch(args: {
   senderId: string;
   sessionId?: string;
@@ -244,7 +265,9 @@ export async function runSearch(args: {
   count: number;
   deadline: number; // epoch ms by which we must have an answer
 }): Promise<SearchOutcome> {
-  return runQueries({ ...args, queries: [`${args.niche} in ${args.city}`], pages: 3, target: 999, maxCalls: 3 });
+  const queries = [`${args.niche} in ${args.city}`];
+  if (/^[\x20-\x7e]+$/.test(args.niche) && !/^(small|independent|local)\b/i.test(args.niche)) queries.push(`small ${args.niche} in ${args.city}`);
+  return runQueries({ ...args, queries, pages: 3, target: 999, maxCalls: 4, firstPagesTogether: true });
 }
 
 const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
