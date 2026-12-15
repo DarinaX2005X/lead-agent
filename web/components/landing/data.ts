@@ -14,6 +14,7 @@ import { tradeOf, type CouldBeData } from "@/components/ui/CouldBe";
 import type { Snag } from "@/components/ui/Capture";
 import type { LeadRowData } from "@/components/ui/Lead";
 import { listingName } from "@/lib/studio/names";
+import { businessName } from "@/lib/studio/data";
 import { HERO_SLUG, PROOF_SLUGS } from "./config";
 
 export type LandingProof = {
@@ -47,8 +48,9 @@ function cleanTitle(t: string | null): string | null {
   return first.length > 2 && !/^(home|welcome|index)$/i.test(first) ? first : null;
 }
 
+// the name the proof page and /work show (a listing name stuffed with search words is shortened there)
 function nameOf(p: PitchRow, place: PlaceDetails | null): string {
-  return place?.name ?? cleanTitle(p.site_title) ?? (hostOf(p.site_url) || "A local business");
+  return place || p.display_name ? businessName(p, place) : (cleanTitle(p.site_title) ?? (hostOf(p.site_url) || "A local business"));
 }
 
 function proofOf(p: PitchRow, place: PlaceDetails | null): LandingProof {
@@ -68,7 +70,8 @@ function proofOf(p: PitchRow, place: PlaceDetails | null): LandingProof {
     name,
     host: hostOf(p.site_url),
     shot: ready ? `/p/${p.slug}/shot.jpg` : null,
-    couldShot: p.couldbe_status === "ready" ? `/p/${p.slug}/could-be/shot.jpg` : null,
+    // the address changes whenever the published page does, so no browser or CDN keeps an older picture
+    couldShot: p.couldbe_status === "ready" ? `/p/${p.slug}/could-be/shot.jpg?v=${Date.parse(p.updated_at) || 0}` : null,
     snags,
     finding: top ? { title: top.title, fact: top.fact, meaning: top.meaning } : null,
     couldBe: {
