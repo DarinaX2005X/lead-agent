@@ -24,7 +24,7 @@ from uagents_core.contrib.protocols.payment import CancelPayment, CommitPayment,
 
 import cards
 import payments
-from common import BrainError, ack, addresses, brain_async, card_message, chat_text, drop, load, parse_selection, save, secret, text_message, track_shipmas_user
+from common import BrainError, ack, addresses, brain_async, card_message, chat_send, chat_text, drop, is_owner, new_turn, load, parse_selection, save, secret, text_message, track_shipmas_user
 from models import AuditRequest, AuditResult, audit_protocol_name, protocol
 from wire import audit_from
 
@@ -76,8 +76,8 @@ def use_free(ctx: Context, sender: str) -> None:
 
 @jobs.on_message(AuditRequest, replies={AuditResult})
 async def on_request(ctx: Context, sender: str, req: AuditRequest):
-    if sender in addresses("PARTNER_AGENTS") or used_today(ctx, sender) < free_per_day():
-        if sender not in addresses("PARTNER_AGENTS"):
+    if sender in addresses("PARTNER_AGENTS") or is_owner(sender) or used_today(ctx, sender) < free_per_day():
+        if sender not in addresses("PARTNER_AGENTS") and not is_owner(sender):
             use_free(ctx, sender)
         result = await audit(req.url, req.job_id)
         ctx.logger.info(f"audit {req.job_id} {result.host} score={result.score}")
@@ -134,24 +134,25 @@ async def on_reject(ctx: Context, sender: str, msg: RejectPayment):
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
+    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
     text = chat_text(msg)
     if not text:
         return
     track_shipmas_user(ctx, sender)
     sel = parse_selection(text)
     if sel and sel.get("action") == "redesign":
-        await ctx.send(sender, text_message(f"The redesign is made by my partner agent, Frontage Studio: send it \"redesign {sel.get('url') or 'the address'}\" at https://asi1.ai/ai/{secret('STUDIO_HANDLE', 'frontage-studio')}, or talk to Frontage (https://asi1.ai/ai/frontage), which finds clients, scores their sites and makes the proof pages in one chat."))
+        await chat_send(ctx, sender, text_message(f"The redesign is made by my partner agent, Frontage Studio: send it \"redesign {sel.get('url') or 'the address'}\" at https://asi1.ai/ai/{secret('STUDIO_HANDLE', 'frontage-studio')}, or talk to Frontage (https://asi1.ai/ai/frontage), which finds clients, scores their sites and makes the proof pages in one chat."))
         return
     m = URL_RE.search(text) if not sel else None
     url = (sel or {}).get("url") or (m.group(1) if m else None)
     if not url or "@" in url:
-        await ctx.send(sender, text_message("Send me a website address, like \"audit joesplumbing.com\", and I'll score it from 0 to 100 with the evidence for every point."))
+        await chat_send(ctx, sender, text_message("Send me a website address, like \"audit joesplumbing.com\", and I'll score it from 0 to 100 with the evidence for every point."))
         return
     result = await audit(url.rstrip(".,;:!?)"), "chat")
     if result.kind != "audit":
-        await ctx.send(sender, text_message(result.text))
+        await chat_send(ctx, sender, text_message(result.text))
         return
-    await ctx.send(sender, card_message(result.text, "detail", cards.audit_detail(result, can_redesign=True, intake=False)))
+    await chat_send(ctx, sender, card_message(result.text, "detail", cards.audit_detail(result, can_redesign=True, intake=False)))
 
 
 @chat.on_message(ChatAcknowledgement)

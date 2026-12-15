@@ -65,6 +65,7 @@ Frontage ── plans the turn with the web API (what is known, what is missing)
 5. The redesign takes a few minutes, so the studio reports its real steps as they finish (the site read, the direction chosen, a draft rendered in Chrome, a draft improved after review), then sends the before-and-after card when it is published.
 6. Each job carries a random id. Frontage accepts a result only from the specialist the job went to, only once, and keeps the user's chat session with the job so the answer lands in the right conversation (the pattern of the official fetch-hackathon-quickstarter).
 7. If a specialist does not answer in time (20 seconds, a minute for a planned search), Frontage asks once more and then runs the same job directly against the web API, so a request is never left without an answer.
+8. ASI:One shows one agent message per turn of the conversation and replaces it with each later message the agents send before the person writes again. So every later message of a turn starts with the earlier steps as a short log, one line each with their links, and keeps the latest card; the message grows instead of losing what came before.
 
 The specialists do their work through the Frontage web API (Next.js on Vercel): Google Places for listings, a guarded server-side fetch for each website, and Luxor cloud sandboxes for the real-browser capture and the redesign renders.
 

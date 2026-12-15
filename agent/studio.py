@@ -48,6 +48,9 @@ from common import (
     session_of,
     text_message,
     track_shipmas_user,
+    is_owner,
+    chat_send,
+    new_turn,
 )
 from models import RedesignRequest, RedesignUpdate, protocol, studio_protocol_name
 from wire import update_from
@@ -181,7 +184,7 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         ctx.logger.warning(f"payment for {ref} held for review: {why}")
         text = f"Your payment arrived, but {why}. It is held for a manual check and nothing is lost; the proof page starts once it is confirmed."
         if job.get("mode") == "chat":
-            await ctx.send(sender, text_message(text))
+            await chat_send(ctx, sender, text_message(text))
         else:
             await ctx.send(sender, RedesignUpdate(job_id=job.get("job_id") or ref, ok=False, stage="payment_review", text=text))
         return
@@ -198,7 +201,7 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
         return
     drop(ctx, f"pending:{ref}")
     if job.get("mode") == "chat":
-        await ctx.send(sender, text_message("Payment received and checked on-chain. Starting the proof page now."))
+        await chat_send(ctx, sender, text_message("Payment received and checked on-chain. Starting the proof page now."))
     await start_job(ctx, job_id, job)
 
 
@@ -307,43 +310,44 @@ async def on_start_work(ctx: Context, sender: str, w: StartWork):
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
+    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
     text = chat_text(msg)
     if not text:
         return
     track_shipmas_user(ctx, sender)
     sel = parse_selection(text) or {}
     if sel.get("action") == "status" or re.search(r"\b(how are my pitches|status)\b", text, re.I):
-        await ctx.send(sender, text_message("I'll message you here when your redesign is ready. To see who opened your proof pages and who answered, ask Frontage: https://asi1.ai/ai/frontage"))
+        await chat_send(ctx, sender, text_message("I'll message you here when your redesign is ready. To see who opened your proof pages and who answered, ask Frontage: https://asi1.ai/ai/frontage"))
         return
     m = URL_RE.search(text)
     url = sel.get("url") or (m.group(1).rstrip(".,;:!?)") if m else None)
     if not url or "@" in url:
-        await ctx.send(sender, text_message("Send me a business website, like \"redesign joesplumbing.com\". I'll open it on a phone in a real browser, show what a visitor meets, and rebuild it as a live page you can send to the owner."))
+        await chat_send(ctx, sender, text_message("Send me a business website, like \"redesign joesplumbing.com\". I'll open it on a phone in a real browser, show what a visitor meets, and rebuild it as a live page you can send to the owner."))
         return
     job_id = new_job_id("chat")
     job = {"requester": sender, "user": sender_id(sender), "url": url, "mode": "chat", "session": session_of(ctx), "invoice": False, "at": time.time()}
     day = time.strftime("%Y-%m-%d", time.gmtime())
     rec = load(ctx, f"free:{sender}", {})
     used = int(rec.get("n", 0)) if rec.get("day") == day else 0
-    if used < free_per_day() or sender in addresses("PARTNER_AGENTS"):
+    if used < free_per_day() or sender in addresses("PARTNER_AGENTS") or is_owner(sender):
         save(ctx, f"free:{sender}", {"day": day, "n": used + 1})
         save(ctx, f"queued:{job_id}", job)
         # say what is happening now; the capture runs in the next handler (messages leave when a handler ends)
-        await ctx.send(sender, text_message(f"Opening {url} on a phone in a real Chrome browser now. The proof page link comes in about ten seconds; the redesign takes a few minutes and I'll send it here when it's ready."))
+        await chat_send(ctx, sender, text_message(f"Opening {url} on a phone in a real Chrome browser now. The proof page link comes in about ten seconds; the redesign takes a few minutes and I'll send it here when it's ready."))
         await ctx.send(str(ctx.agent.address), StartWork(job_id=job_id))
         return
     q = quote(ctx)
     q = await asyncio.to_thread(payments.issue, "studio", q, sender) if q else None
     problem = payments.quote_problem(q)
     if problem:
-        await ctx.send(sender, text_message(f"Your free proof pages for today are used. {problem}"))
+        await chat_send(ctx, sender, text_message(f"Your free proof pages for today are used. {problem}"))
         return
     to = payments.recipient_for(q, wallet())
     job.update(payments.pending_record(q, to, {"job_id": job_id}))
     save(ctx, f"pending:{q['reference']}", job)
     # the payment request goes first so ASI:One can show its payment card at once
     await ctx.send(sender, payments.fet_request(to, q, q["reference"], f"Proof page with redesign for {url[:80]}", "redesign"))
-    await ctx.send(sender, text_message(f"Your free proof pages for today are used. One more is {payments.quote_label(q)}; approve the payment and I'll start right away."))
+    await chat_send(ctx, sender, text_message(f"Your free proof pages for today are used. One more is {payments.quote_label(q)}; approve the payment and I'll start right away."))
 
 
 @chat.on_message(ChatAcknowledgement)

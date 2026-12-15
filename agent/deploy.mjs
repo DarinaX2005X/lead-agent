@@ -118,6 +118,8 @@ function secretsFor(key) {
     // customer payments: mainnet only with FET_NETWORK=mainnet and a public FET_RECEIVE_ADDRESS (the owner's wallet)
     FET_NETWORK: process.env.FET_NETWORK || "testnet",
     FET_RECEIVE_ADDRESS: process.env.FET_RECEIVE_ADDRESS,
+    // the owner's own ASI:One address(es): everything free, never counted as users
+    OWNER_SENDERS: process.env.OWNER_SENDERS,
   };
   if (key === "frontage")
     return {

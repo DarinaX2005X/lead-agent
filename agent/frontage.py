@@ -62,6 +62,10 @@ from common import (
     session_of,
     text_message,
     track_shipmas_user,
+    is_owner,
+    chat_send,
+    new_turn,
+    turn_card,
 )
 from models import (
     AuditRequest,
@@ -124,7 +128,9 @@ def specialist(kind: str) -> str:
 # ---------- the designer's account ----------
 
 def account(ctx: Context, user: str) -> dict:
-    return load(ctx, f"u:{user}", {}) or {}
+    a = load(ctx, f"u:{user}", {}) or {}
+    a["owner"] = is_owner(user)  # the owner's own tests are always free
+    return a
 
 
 def save_account(ctx: Context, user: str, a: dict) -> None:
@@ -136,6 +142,8 @@ def pitches_left(a: dict) -> tuple:
 
 
 def cost_line(a: dict, q: Optional[dict] = None) -> str:
+    if a.get("owner"):
+        return "Free (owner account)"
     free, paid = pitches_left(a)
     if free > 0:
         return f"Free ({free} of {free_pitches()} free proof pages left)"
@@ -188,9 +196,9 @@ def prose_selection(text: str) -> Optional[dict]:
 
 async def say(ctx: Context, sender: str, text: str, card: Optional[tuple] = None) -> None:
     if card:
-        await ctx.send(sender, card_message(text, card[0], card[1]))
+        await chat_send(ctx, sender, card_message(text, card[0], card[1]))
     else:
-        await ctx.send(sender, text_message(text))
+        await chat_send(ctx, sender, text_message(text))
 
 
 async def plan(ctx: Context, sender: str, text: str, selection: Optional[dict] = None) -> None:
@@ -249,7 +257,7 @@ async def dispatch(ctx: Context, sender: str, d: dict, news: Optional[str] = Non
 async def start_pitch(ctx: Context, sender: str, p: dict, news: Optional[str] = None) -> None:
     """A proof page costs one free page or one pack credit; with neither, the pack is offered first."""
     a = account(ctx, sender)
-    how = jobbook.take_pitch(a, free_pitches())
+    how = "owner" if a.get("owner") else jobbook.take_pitch(a, free_pitches())
     if not how:
         a["pending"] = p
         save_account(ctx, sender, a)
@@ -430,6 +438,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
+    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
     text = chat_text(msg)
     if not text:
         return
@@ -471,7 +480,8 @@ async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
     ctx.logger.info(f"scout result {r.job_id} kind={r.kind} leads={len(r.leads)} ms={r.elapsed_ms}")
     if r.leads:
         remember_leads(ctx, job["user"], r.leads)
-        free, _ = pitches_left(account(ctx, job["user"]))
+        acc = account(ctx, job["user"])
+        free = None if acc.get("owner") else pitches_left(acc)[0]
         # the swarm: the auditor scores the leads' own sites at the same time, while the designer reads the list
         sites = [l for l in r.leads if l.website and l.host and not DIRECTORY_HOSTS.search(l.host)][:AUDIT_BATCH]
         text = with_news(job, r.text)
@@ -525,7 +535,16 @@ async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
             "primary_cta": {"label": "Make proof page", "selection": {"action": "pick_lead", "lead": f"lead-{x['lead']}"}},
         })
     text = f"**Site scores** from {agent_links('auditor')}, checked at the same time (lowest first):\n" + "\n".join(lines)
-    await send_in_session(ctx, batch["user"], card_message(text, "carousel", {"title": "Site scores", "subtitle": "Checked by Frontage Site Auditor, the way a visitor's browser loads each site", "items": items}), batch.get("session"))
+    card = {"title": "Site scores", "subtitle": "Checked by Frontage Site Auditor, the way a visitor's browser loads each site", "items": items}
+    # the leads carousel is still this turn's card (ASI:One replaces the bubble): the scores go onto it
+    cur = turn_card(ctx, batch["user"], batch.get("session"))
+    if cur and cur["kind"] == "carousel" and (cur["payload"].get("items") or []) and all(str(i.get("id", "")).startswith("lead-") for i in cur["payload"]["items"]) and cur["payload"].get("title") != "Site scores":
+        scored = {i["id"]: i["badges"][0] for i in items}
+        for it in cur["payload"]["items"]:
+            if it["id"] in scored:
+                it["badges"] = [scored[it["id"]]] + [b for b in it.get("badges") or [] if b.get("label") != scored[it["id"]]["label"]][:1]
+        card = cur["payload"]
+    await send_in_session(ctx, batch["user"], card_message(text, "carousel", card), batch.get("session"))
 
 
 @audit_jobs.on_message(AuditResult)
