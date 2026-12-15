@@ -1,5 +1,5 @@
 // Profile pictures for the specialist agents on Agentverse: the Frontage mark with a badge for the job
-// (scout: a magnifier, auditor: a gauge, studio: a pen). Frontage itself uses /brand/avatar-512.png.
+// (scout: a magnifier, auditor: a gauge, studio: a pen, closer: a check). Frontage itself uses /brand/avatar-512.png.
 import { ImageResponse } from "next/og";
 import { BRAND_HEX as C, MARK_PATHS } from "@/components/ui/Mark";
 
@@ -30,6 +30,11 @@ const BADGES: Record<string, { bg: string; glyph: React.ReactNode }> = {
         <path d="M18 9L23 14" stroke={C.ink} strokeWidth="2.8" />
       </>
     ),
+  },
+  // Frontage Closer: the proposal the owner accepted, a check
+  closer: {
+    bg: C.quiet,
+    glyph: <path d="M7 16.5L13.5 23L25 9.5" fill="none" stroke={C.ink} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />,
   },
 };
 
