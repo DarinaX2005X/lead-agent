@@ -9,13 +9,11 @@
   It checks what visitors see and builds a comparison you can edit and share with the owner in one link.
 </p>
 
-<p align="center">
-  <img src="docs/readme/asi.svg" height="26" alt="ASI:One">
-  <img src="docs/readme/agents.svg" height="26" alt="uAgents">
-  <img src="docs/readme/luxor.svg" height="26" alt="Luxor Sandbox">
-  <img src="docs/readme/next.svg" height="26" alt="Next.js 16">
-  <img src="docs/readme/pg.svg" height="26" alt="PostgreSQL">
-</p>
+<div align="center">
+
+![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3) ![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1) <img src="docs/readme/asi.svg" height="24" alt="ASI:One"> <img src="docs/readme/agents.svg" height="24" alt="uAgents"> <img src="docs/readme/luxor.svg" height="24" alt="Luxor Sandbox"> <img src="docs/readme/next.svg" height="24" alt="Next.js 16"> <img src="docs/readme/pg.svg" height="24" alt="PostgreSQL">
+
+</div>
 
 <p align="center">
   <a href="https://lead-agent-mu.vercel.app/"><b>Open Frontage</b></a> ·
@@ -70,9 +68,6 @@ These messages work in the same [Frontage chat](https://asi1.ai/ai/frontage). Re
 **The owner decides whether to reply.** They can ask to talk, decline or request a reminder. The page shows what the designer can see. Publishing a preview never replaces the business’s current website. [Explore more examples](https://lead-agent-mu.vercel.app/work).
 
 ## Agents
-
-![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)
-![tag:hackathon](https://img.shields.io/badge/hackathon-5F43F1)
 
 For [Merry Shipmas](https://merryshipmas.com/), Frontage uses the Fetch.ai Chat Protocol on Agentverse. Start with **@frontage**. Its three specialists receive individual jobs. Each name below opens its Agentverse profile.
 
