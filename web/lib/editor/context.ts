@@ -15,6 +15,7 @@
 
 import "server-only";
 import { getPitch, getSigner } from "@/lib/pitch/store";
+import { makeContextLoader } from "./context-cache";
 import { placeDetails } from "@/lib/pitch/place";
 import { baseUrl } from "@/lib/pitch/run";
 import { parseCouldBeSpec } from "@/lib/couldbe";
@@ -109,9 +110,10 @@ function conceptOf(raw: unknown, i: number): Concept | null {
   return { label: idea ? idea.split(/[.:;]/)[0].slice(0, 60) : `Direction ${i + 1}`, gamut: gamut as Concept["gamut"], type: { display: str(t.display), body: str(t.body) } };
 }
 
-async function readContext(slug: string): Promise<EditorContext | null> {
-  const p = await getPitch(slug).catch(() => null);
-  if (!p || p.removed_at || p.couldbe_status !== "ready") return null;
+type Pitch = NonNullable<Awaited<ReturnType<typeof getPitch>>>;
+const editable = (p: Pitch) => !p.removed_at && p.couldbe_status === "ready";
+
+async function buildContext(slug: string, p: Pitch): Promise<EditorContext | null> {
   const published = parseCouldBeSpec(p.couldbe);
   if (!published?.page) return null;
   const [place, signer, run] = await Promise.all([placeDetails(p.place_id, 4000).catch(() => null), getSigner(p.sender_id).catch(() => null), getRun(slug).catch(() => null)]);
@@ -137,24 +139,20 @@ async function readContext(slug: string): Promise<EditorContext | null> {
   return { slug, name, title: name, description: description.slice(0, 160), published, slots, images, concepts, chosen, source, imageSources };
 }
 
-// One read per editing session: opening the editor reads the pitch, its Google listing and the studio's
-// directions fresh; every save, undo and redo after that reuses it for ten minutes on this server instance
-// instead of calling Google again (a save used to take about three seconds). Publish forgets it.
-const TTL_MS = 10 * 60_000;
-const memo = new Map<string, { at: number; ctx: Promise<EditorContext | null> }>();
+// Access is decided on every request from a fresh read of the pitch row; only the expensive parts (the
+// Google listing, the studio run, the slot data) are reused for ten minutes while the row is unchanged
+// (lib/editor/context-cache.ts). Publish forgets the entry.
+const loader = makeContextLoader<Pitch, EditorContext>({
+  read: (slug) => getPitch(slug),
+  open: editable,
+  version: (p) => String(p.updated_at),
+  build: buildContext,
+});
 
 export function loadContext(slug: string, opts: { fresh?: boolean } = {}): Promise<EditorContext | null> {
-  const hit = memo.get(slug);
-  if (!opts.fresh && hit && Date.now() - hit.at < TTL_MS) return hit.ctx;
-  const ctx = readContext(slug).catch(() => null);
-  memo.set(slug, { at: Date.now(), ctx });
-  ctx.then((c) => {
-    if (!c) memo.delete(slug);
-  });
-  if (memo.size > 200) memo.delete(memo.keys().next().value as string);
-  return ctx;
+  return loader.load(slug, opts);
 }
 
 export function forgetContext(slug: string): void {
-  memo.delete(slug);
+  loader.forget(slug);
 }

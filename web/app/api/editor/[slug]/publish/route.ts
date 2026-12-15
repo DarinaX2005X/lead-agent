@@ -50,7 +50,7 @@ export async function POST(
 
   if (!checkEditToken(slug, k)) return notFound();
 
-  const ctx = await loadContext(slug);
+  const ctx = await loadContext(slug, { fresh: true });
   if (!ctx) return notFound("Design not found for this slug.");
 
   let rawBody: unknown = {};
