@@ -5,6 +5,7 @@
 import type { PageTemplate, SlotData } from "@/lib/couldbe/html";
 import type { Finding } from "./audit";
 import type { Inventory } from "@/lib/site/inventory";
+import { placesIn } from "./places";
 
 const BANNED_FACES = /\b(bricolage|inter|roboto|open sans|lato|montserrat|poppins|arial|helvetica|playfair|instrument serif|space grotesk|dancing script|pacifico|great vibes|lobster)\b/i;
 const HYPE = /\b(best|#1|number one|leading|premier|world[- ]class|unmatched|unbeatable|top[- ]rated|trusted|guarantee[ds]?|revolutionary|seamless|effortless|magic(al)?|cutting[- ]edge|state[- ]of[- ]the[- ]art|one[- ]stop|elevate|unlock|journey|look no further|second to none|experts?)\b/i;
@@ -35,7 +36,10 @@ function ownSentenceTest(source: string): (t: string) => boolean {
 // The last guard before a page is published: any text the model wrote that is not their wording and
 // longer than a label is taken out (the slots in the same text stay), so no invented sentence is shown.
 export function stripOwnCopy(tpl: PageTemplate, source: string): { tpl: PageTemplate; removed: string[] } {
-  const notTheirs = ownSentenceTest(source);
+  const sentence = ownSentenceTest(source);
+  const lower = source.toLowerCase();
+  // also a short text of its own that names a place they do not
+  const notTheirs = (t: string) => sentence(t) || placesIn(t).some((pl) => !lower.includes(pl.toLowerCase()));
   const removed: string[] = [];
   const parts = tpl.body.split(/(<svg[\s\S]*?<\/svg>)/i);
   const body = parts
@@ -110,6 +114,10 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
   const notTheirs = ownSentenceTest(source);
   const long = texts.filter(notTheirs);
   if (long.length) add("lint:copy", "block", 8, "Sentences on the page that are not their own words", `sentences written for the page instead of taken from their site (replace each with one of their text blocks {{tN}}, or cut it to a label of at most 5 words): ${long.slice(0, 8).map((t) => `"${t.slice(0, 100)}"`).join("; ")}`);
+  // a place the page names in words of its own must be one their own text or listing names
+  const srcLower = source.toLowerCase();
+  const foreign = [...new Set(texts.flatMap((t) => placesIn(t)).filter((pl) => !srcLower.includes(pl.toLowerCase())))];
+  if (foreign.length) add("lint:place", "block", 8, "A place their own text does not name", `places written on the page that are not in their site or listing: ${foreign.slice(0, 5).join(", ")}; name only where they are, from their own text or the listing slots`);
   const bad: string[] = [];
   for (const t of texts) {
     for (const n of t.match(/\d[\d,.:]*/g) ?? []) {

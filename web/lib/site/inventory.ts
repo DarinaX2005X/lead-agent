@@ -87,7 +87,8 @@ const ERROR_PAGE = /(temporarily unavailable|access denied|forbidden|not found|4
 // The home page came back as a firewall check or an error page, not the business's site.
 export function blockedHome(g: GatherResult): boolean {
   const h = g.home?.inv;
-  return !h || (ERROR_PAGE.test(h.title) && (h.blocks?.length ?? 0) < 8) || /performing security verification|verify you are human|checking your browser/i.test((h.blocks ?? []).slice(0, 6).map((b) => b.text).join(" "));
+  // a page that says it was not found is never their content, however much navigation it carries
+  return !h || /page not found|\b404\b|not be found|doesn.t exist/i.test(h.title) || (ERROR_PAGE.test(h.title) && (h.blocks?.length ?? 0) < 8) || /performing security verification|verify you are human|checking your browser/i.test((h.blocks ?? []).slice(0, 6).map((b) => b.text).join(" "));
 }
 
 export function composeInventory(g: GatherResult): Inventory | null {

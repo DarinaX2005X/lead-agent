@@ -27,3 +27,22 @@ describe("own copy", () => {
     assert.match(out.body, /long drawn caption inside an svg/);
   });
 });
+
+describe("places", () => {
+  it("blocks a city the business never names", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>San Diego plumbing</h2><p>{{t1}}</p>" };
+    const f = lintPage(page, { name: "All Aloha", t1: "x" }, "All Aloha Plumbing in Phoenix, Arizona. Same-day appointments.").find((x) => x.id === "lint:place");
+    assert.equal(f?.level, "block");
+    assert.match(f!.detail, /San Diego/);
+  });
+  it("is taken out before publishing", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>San Diego plumbing</h2><h2>Phoenix plumbing</h2>" };
+    const out = stripOwnCopy(page, "All Aloha Plumbing in Phoenix, Arizona.");
+    assert.doesNotMatch(out.tpl.body, /San Diego/);
+    assert.match(out.tpl.body, /Phoenix plumbing/);
+  });
+  it("lets a page name where they are", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Phoenix plumbing</h2>" };
+    assert.equal(lintPage(page, { name: "All Aloha" }, "All Aloha Plumbing in Phoenix, Arizona.").find((x) => x.id === "lint:place"), undefined);
+  });
+});

@@ -1175,9 +1175,19 @@ async function readPage(context, url, budgetMs, isHome) {
   }
 }
 
-// Picks the pages a visitor would open from the home page's own navigation, in its order.
-function pagesToRead(home, max) {
+// Picks the pages a visitor would open from the home page's own navigation, in its order. A pitch for one
+// section of a larger site (one location of a company, /phoenix/) reads only pages inside that section,
+// so another location's text never mixes in.
+function pagesToRead(home, max, start) {
   const base = new URL(home.url);
+  const scope = (() => {
+    try {
+      const seg = new URL(start || home.url).pathname.split("/").filter(Boolean)[0];
+      return seg && !/\.(php|html?|aspx?)$/i.test(seg) ? `/${seg.toLowerCase()}/` : null;
+    } catch {
+      return null;
+    }
+  })();
   const skip = /(^|\/)(cart|basket|checkout|login|log-in|signin|sign-in|account|register|privacy|terms|cookie|policy|legal|sitemap|search|feed|wp-admin|wp-login|tag|category\/uncategorized)(\/|$|\.)/i;
   const out = [];
   const norm = (h) => h.replace(/[#?].*$/, "").replace(/^(https?:\/\/)www\./, "$1").replace(/\/(index|default|home)\.(php|html?|aspx?)$/i, "").replace(/\/$/, "").toLowerCase();
@@ -1193,6 +1203,7 @@ function pagesToRead(home, max) {
     }
     if (u.hostname.replace(/^www\./, "") !== base.hostname.replace(/^www\./, "")) continue;
     if (skip.test(u.pathname) || /\.(pdf|jpe?g|png|gif|zip|docx?)$/i.test(u.pathname)) continue;
+    if (scope && !(u.pathname.toLowerCase() + "/").startsWith(scope)) continue;
     const key = norm(u.href);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1238,7 +1249,7 @@ async function gather({ url, photos = [], budgetMs = 20000, maxPages = 5 }) {
     let pages = [];
     let tablet = null;
     if (home?.inv) {
-      const list = pagesToRead(home, maxPages);
+      const list = pagesToRead(home, maxPages, url);
       const left = budgetMs - (Date.now() - started) - 5000;
       const tab = async () => {
         const tc = await browser.newContext({ ...DESKTOP, viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
