@@ -2,7 +2,7 @@
 // Run from app/web: `npx tsx --conditions=react-server --env-file=.env.local --test lib/leads/__tests__/verify.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { candidates, namesBusiness, nameWords, stems } from "../verify";
+import { candidates, placeWords, namesBusiness, nameWords, stems } from "../verify";
 import { fallbackPlan, needsPlan, splitPlaces } from "../plan";
 import type { PageFetch } from "@/lib/safe-fetch";
 
@@ -10,7 +10,7 @@ const page = (html: string, status = 200): PageFetch => ({ url: "https://x.examp
 
 describe("the business's real site", () => {
   it("tries the listed domain's name and the business name on other domains", () => {
-    assert.deepEqual(stems("http://acme.kz/", "Acme Research"), ["acme", "acmeresearch"]);
+    assert.deepEqual(stems("http://acme.kz/", "Acme Research"), ["acme", "acmeresearch", "acme-research"]);
     const c = candidates("http://acme.kz/", "Acme Research");
     assert.ok(c.includes("https://acme.ai") && c.includes("https://acme.com") && c.includes("https://acmeresearch.com"));
     assert.ok(!c.includes("https://acme.kz")); // not the address that failed
@@ -22,6 +22,16 @@ describe("the business's real site", () => {
     assert.equal(namesBusiness(page("<title>Global</title>"), "S&P Global"), false); // a vague one-word name is never matched
     assert.equal(namesBusiness(page("<title>Acme Research</title>", 404), "Acme Research"), false);
     assert.deepEqual(nameWords('ТОО "Twin Tech"'), ["twin", "tech"]);
+  });
+  it("reads Cyrillic names in Latin for domains, and matches pages in either script", () => {
+    assert.deepEqual(nameWords('ТОО "Арман Строй"'), ["arman", "stroy"]);
+    assert.deepEqual(nameWords("Қазақ Телеком"), ["kazak", "telekom"]);
+    assert.ok(stems("", 'ТОО "Арман Строй"').includes("armanstroy"));
+    assert.equal(namesBusiness(page("<title>Арман Строй — строительная компания</title><p>Арман Строй строит</p>"), 'ТОО "Арман Строй"'), true);
+    assert.equal(namesBusiness(page("<title>Arman Stroy</title><p>arman stroy builds</p>"), 'ТОО "Арман Строй"'), true);
+    assert.equal(namesBusiness(page("<title>Другая компания</title>"), 'ТОО "Арман Строй"'), false);
+    assert.equal(candidates("", "СтроимДом", "kz")[0], "https://stroimdom.kz");
+    assert.deepEqual(placeWords("ул. Абая 10, Astana 010000, Kazakhstan"), ["astan"]);
   });
 });
 

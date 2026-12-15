@@ -39,13 +39,48 @@ function hostOf(url: string): string | null {
 const COMMON = new Set(["the", "and", "llc", "inc", "ltd", "llp", "too", "company", "companies", "group", "corp", "corporation", "co", "services", "service", "solutions", "studio", "agency", "center", "centre", "shop", "store", "office", "branch", "kazakhstan", "almaty", "astana"]);
 
 // The business name's distinctive Latin words ("Acme Research" -> ["acme", "research"]).
+// Cyrillic (Russian and Kazakh letters) to Latin, the way brands usually write their domain: "КазТехно" -> "kaztekhno".
+const CYR: Record<string, string> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o",
+  п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu",
+  я: "ya", ә: "a", ғ: "g", қ: "k", ң: "n", ө: "o", ұ: "u", ү: "u", һ: "h", і: "i",
+};
+export const toLatin = (s: string) => s.toLowerCase().replace(/[\u0400-\u04ff]/g, (c) => CYR[c] ?? "");
+
+// Legal forms and generic words in Russian and Kazakh names, after transliteration ("ТОО", "ИП", "компания").
+const COMMON_TRANSLIT = new Set([
+  "ip", "ao", "ooo", "tov", "kompaniya", "kompania", "korporatsiya", "firma", "tsentr", "magazin", "internet", "salon", "studiya", "gruppa", "biznes",
+  "stroitelnaya", "stroitelstvo", "domov", "stomatologiya", "stomatologicheskaya", "klinika", "meditsinskiy", "restoran", "kafe", "avtoservis",
+  "krasoty", "gostinitsa", "otel", "apteka", "shkola", "servis", "almaty", "astana", "astane", "almate", "almatinskiy", "kazakhstan",
+]);
+
+// The business name's distinctive Latin words, transliterated when written in Cyrillic
+// ("Acme Research" -> ["acme", "research"]; 'ТОО "Арман Строй"' -> ["arman", "stroy"]).
 export function nameWords(name: string): string[] {
-  return name
-    .toLowerCase()
+  const words = toLatin(name)
     .normalize("NFKD")
     .replace(/[^a-z0-9\s-]/g, " ")
     .split(/[\s-]+/)
-    .filter((w) => w.length >= 3 && !COMMON.has(w));
+    .filter((w) => w.length >= 3 && !COMMON.has(w) && !COMMON_TRANSLIT.has(w));
+  return [...new Set(words)];
+}
+
+// A legal form or generic word in any script ("ТОО", "Корпорация", "LLC").
+const isGeneric = (w: string) => {
+  const l = toLatin(w).replace(/[^a-z0-9]/g, "");
+  return !l || COMMON.has(l) || COMMON_TRANSLIT.has(l);
+};
+
+// A Cyrillic name is matched on a page written either way: the transliterated words or the original ones.
+function wordsOnPage(html: string, name: string): string[][] {
+  const latin = nameWords(name).slice(0, 2);
+  const native = name
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, " ")
+    .split(/[\s-]+/)
+    .filter((w) => w.length >= 3 && /[\u0400-\u04ff]/.test(w) && !COMMON_TRANSLIT.has(toLatin(w)) && toLatin(w) !== "too")
+    .slice(0, 2);
+  return [latin, native].filter((ws) => ws.length && ws.every((w) => html.includes(w)));
 }
 
 // "acme.kz" -> "acme"; "joes-plumbing.co.uk" -> "joes-plumbing"; "Acme Research" -> ["acme", "acmeresearch"]
@@ -58,43 +93,66 @@ export function stems(listed: string, name: string): string[] {
     if (stem && stem.length >= 3) out.add(stem);
   }
   const words = nameWords(name);
-  if (words[0] && words[0].length >= 4) out.add(words[0]);
-  if (words.length >= 2) out.add(words.slice(0, 2).join(""));
-  return [...out].slice(0, 3);
+  // a one-word name may be short ("Корпорация ВЕК" -> vek); of a longer name only a distinctive first word stands alone
+  if (words[0] && (words[0].length >= 4 || words.length === 1)) out.add(words[0]);
+  if (words.length >= 2) {
+    out.add(words.slice(0, 2).join(""));
+    out.add(words.slice(0, 2).join("-"));
+  }
+  return [...out].slice(0, 4);
 }
 
-export function candidates(listed: string, name: string): string[] {
-  const host = hostOf(listed);
-  const countryTld = host?.split(".").pop() ?? null;
-  const tlds = [...new Set([...TLDS, ...(countryTld && countryTld.length === 2 ? [countryTld] : [])])];
+export function candidates(listed: string, name: string, country: string | null = null): string[] {
+  const host = listed ? hostOf(listed) : null;
+  const countryTld = country ?? host?.split(".").pop() ?? null;
+  // the country's own domain first (most local businesses use it), then the common ones
+  const tlds = [...new Set([...(countryTld && countryTld.length === 2 ? [countryTld] : []), ...TLDS])];
   const out: string[] = [];
-  for (const stem of stems(listed, name)) for (const tld of tlds) out.push(`https://${stem}.${tld}`);
-  return out.filter((u) => hostOf(u) !== host).slice(0, 14);
+  for (const tld of tlds) for (const stem of stems(listed, name)) out.push(`https://${stem}.${tld}`);
+  return out.filter((u) => hostOf(u) !== host).slice(0, 20);
+}
+
+// The city of a Maps address, as a Latin stem that also matches its declined forms on a page written in
+// Cyrillic once that page is transliterated ("…, Astana 010000, Kazakhstan" -> "astan", found in "в Астане").
+export function placeWords(address: string | null): string[] {
+  const parts = (address ?? "").split(",").map((x) => toLatin(x.replace(/[0-9]/g, "")).replace(/[^a-z\s-]/g, "").trim());
+  const city = parts.length >= 3 ? parts[parts.length - 2] : "";
+  return city.length >= 4 ? [city.slice(0, 5)] : [];
 }
 
 // A page that names the business: its title or the start of its text has the business's first two
 // distinctive words (or its one word), so "Open Technologies Group" is not matched by open.ai.
-export function namesBusiness(page: PageFetch, name: string): boolean {
+export function namesBusiness(page: PageFetch, name: string, place: string[] = [], countryTld: string | null = null): boolean {
   if (!page.html || page.error || (page.status ?? 200) >= 400) return false;
   const html = page.html.toLowerCase();
   const title = (html.match(/<title[^>]*>([^<]{0,300})/)?.[1] ?? "").replace(/\s+/g, " ");
   const words = nameWords(name).slice(0, 2);
   // a name made only of short or common words ("S&P Global") is too vague to match a domain by
-  if (!words.length || (words.length === 1 && name.trim().split(/\s+/).length > 1)) return false;
-  return title.includes(words[0]) && words.every((w) => html.includes(w));
+  if (!words.length || (words.length === 1 && name.trim().split(/\s+/).filter((w) => !isGeneric(w)).length > 1)) return false;
+  // the page has the business's main words (in Latin or in the original script), and either its title
+  // names it or its own domain is the business's name ("СтроимДом" at stroimdom.kz with an SEO title)
+  const found = wordsOnPage(html, name);
+  if (!found.length) return false;
+  const host = hostOf(page.finalUrl || page.url) ?? "";
+  // a namesake elsewhere: off the country's own domain, or matched only by its domain, the page must mention the business's city
+  const inCity = !place.length || place.some((w) => toLatin(html).includes(w));
+  if (countryTld && !host.endsWith(`.${countryTld}`) && !inCity) return false;
+  // the whole name as the domain ("stroimdom.kz" for "СтроимДом", "basdent.kz" for "Bas Dent"), not one word of it
+  const stem = host.replace(/^www\./, "").split(".")[0].replace(/-/g, "");
+  const domainIsName = stem.length >= 3 && stem === words.join("") && inCity;
+  return found.some((ws) => title.includes(ws[0])) || domainIsName;
 }
 
 // A business whose listing has no website (or only a directory page) may still have one: the same name on
 // the usual domains. Only a page that names the business counts.
-export async function findSite(name: string, countryTld: string | null, msLeft: () => number, budget?: LookupBudget): Promise<{ url: string; page: PageFetch } | null> {
+export async function findSite(name: string, countryTld: string | null, msLeft: () => number, budget?: LookupBudget, place: string[] = []): Promise<{ url: string; page: PageFetch } | null> {
   if (msLeft() < 3500 || !nameWords(name).length) return null;
-  const listed = countryTld ? `https://placeholder.${countryTld}` : "";
-  const urls = take(budget, candidates(listed, name).filter((u) => !u.includes("placeholder")));
+  const urls = take(budget, candidates("", name, countryTld));
   if (!urls.length) return null;
   const found = await Promise.all(
     urls.map(async (u) => {
-      const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(2500, msLeft() - 1500)), maxBytes: 1_500_000 }));
-      return namesBusiness(p, name) ? { url: p.finalUrl || u, page: p } : null;
+      const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(4000, msLeft() - 1500)), maxBytes: 1_500_000 }));
+      return namesBusiness(p, name, place, countryTld) ? { url: p.finalUrl || u, page: p } : null;
     }),
   );
   return found.find(Boolean) ?? null;
@@ -131,7 +189,7 @@ const take = (budget: LookupBudget | undefined, urls: string[]) => {
   return urls.slice(0, n);
 };
 
-export async function checkSite(listed: string, name: string, first: PageFetch, msLeft: () => number, browser: boolean, budget?: LookupBudget): Promise<SiteCheck> {
+export async function checkSite(listed: string, name: string, first: PageFetch, msLeft: () => number, browser: boolean, budget?: LookupBudget, place: string[] = [], country: string | null = null): Promise<SiteCheck> {
   const done = (url: string, page: PageFetch, movedFrom: string | null, extra: Partial<SiteCheck> = {}): SiteCheck => ({
     url,
     page,
@@ -149,7 +207,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   let page = first;
   if (first.error !== "dns_failed" && msLeft() > 4000 && take(budget, [listed]).length) {
     await sleep(800);
-    const again = await limited(budget, () => fetchPage(listed, { timeoutMs: Math.min(3500, msLeft() - 2500), maxBytes: 1_500_000 }));
+    const again = await limited(budget, () => fetchPage(listed, { timeoutMs: Math.max(800, Math.min(3500, msLeft() - 2500)), maxBytes: 1_500_000 }));
     if (!failed(again)) return done(listed, again, null);
     page = again;
   }
@@ -157,9 +215,9 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   // 2. the business's current site under another domain
   if (msLeft() > 3500) {
     const found = await Promise.all(
-      take(budget, candidates(listed, name)).map(async (u) => {
-        const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(2500, msLeft() - 1500)), maxBytes: 1_500_000 }));
-        return namesBusiness(p, name) ? { u: p.finalUrl || u, p } : null;
+      take(budget, candidates(listed, name, country)).map(async (u) => {
+        const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(4000, msLeft() - 1500)), maxBytes: 1_500_000 }));
+        return namesBusiness(p, name, place, country) ? { u: p.finalUrl || u, p } : null;
       }),
     );
     const alt = found.find(Boolean);
@@ -169,7 +227,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   // 3. a server error: what a visitor's browser gets
   const status = page.status ?? 0;
   if (status >= 500 && browser && msLeft() > 7000) {
-    const cap = await captureSite(listed, Math.min(6000, msLeft() - 1000)).catch(() => null);
+    const cap = await captureSite(listed, Math.max(1500, Math.min(6000, msLeft() - 1000))).catch(() => null);
     if (cap && cap.ok && (cap.status ?? 200) < 400 && cap.html)
       return done(listed, page, null, { html: cap.html, status: cap.status, error: null });
     if (cap && cap.ok && (cap.status ?? 0) >= 500 && !PROXY_CODES.has(cap.status ?? 0)) return done(listed, page, null, { status: cap.status });
@@ -201,4 +259,15 @@ export async function knownBrands(names: string[], timeoutMs = 3500): Promise<Se
     console.error("knownBrands failed", (e as Error).message);
     return new Set();
   }
+}
+
+// The country's domain from a Maps address ("…, Almaty 050000, Kazakhstan" -> "kz").
+const COUNTRY_TLD: Record<string, string> = {
+  kazakhstan: "kz", казахстан: "kz", russia: "ru", россия: "ru", ukraine: "ua", украина: "ua", uzbekistan: "uz", узбекистан: "uz",
+  kyrgyzstan: "kg", кыргызстан: "kg", belarus: "by", беларусь: "by", georgia: "ge", armenia: "am", azerbaijan: "az", turkey: "tr", türkiye: "tr",
+  germany: "de", france: "fr", spain: "es", italy: "it", netherlands: "nl", poland: "pl", canada: "ca", australia: "au", india: "in",
+};
+export function countryTld(address: string | null): string | null {
+  const last = (address ?? "").split(",").pop()?.trim().toLowerCase() ?? "";
+  return COUNTRY_TLD[last] ?? null;
 }

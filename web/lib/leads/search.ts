@@ -11,7 +11,7 @@ import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
 import { directoryOf } from "@/lib/leads/directories";
-import { checkSite, findSite, knownBrands, type LookupBudget } from "@/lib/leads/verify";
+import { checkSite, countryTld, findSite, knownBrands, placeWords, type LookupBudget } from "@/lib/leads/verify";
 import type { SearchPlan } from "@/lib/leads/plan";
 import { placeDetails } from "@/lib/pitch/place";
 
@@ -106,7 +106,7 @@ function makeChecker(offer: Offer, msLeft: () => number) {
         // no website on the listing (or only a directory page): look for one under the business's name
         // before calling it a business without a site
         if (!p.website || directoryOf(p.website)) {
-          const own = lookups-- > 0 ? await findSite(p.name, null, msLeft, budget) : null;
+          const own = lookups-- > 0 ? await findSite(p.name, countryTld(p.address), msLeft, budget, placeWords(p.address)) : null;
           if (own) {
             signals = signals.filter((s) => s.id !== "no_website");
             signals.push(...scoreSite({ url: own.url, finalUrl: own.page.finalUrl, html: own.page.html, fetchError: own.page.error, httpStatus: own.page.status }).signals);
@@ -120,7 +120,7 @@ function makeChecker(offer: Offer, msLeft: () => number) {
           const useBrowser = failed && (page.status ?? 0) >= 500 && browserChecks > 0;
           if (useBrowser) browserChecks--;
           // past the lookup budget a failure is simply not checked further, so it says nothing
-          const site = failed ? (lookups-- > 0 ? await checkSite(p.website, p.name, page, msLeft, useBrowser, budget) : { url: p.website, page, movedFrom: null, html: null, status: page.status, error: page.error, unverified: true }) : null;
+          const site = failed ? (lookups-- > 0 ? await checkSite(p.website, p.name, page, msLeft, useBrowser, budget, placeWords(p.address), countryTld(p.address)) : { url: p.website, page, movedFrom: null, html: null, status: page.status, error: page.error, unverified: true }) : null;
           if (!site?.unverified) {
             const url = site?.url ?? p.website;
             signals.push(...scoreSite({ url, finalUrl: site?.page.finalUrl ?? page.finalUrl, html: site ? site.html : page.html, fetchError: site ? site.error : page.error, httpStatus: site ? site.status : page.status }).signals);
@@ -167,7 +167,7 @@ async function runQueries(args: {
     for (let page = 1; page <= args.pages && calls < args.maxCalls && msLeft() > 6_500; page++) {
       if (page > 1 && !token) break;
       calls++;
-      const r: Awaited<ReturnType<typeof searchPlaces>> | null = await searchPlaces(query, args.senderId, page > 1 ? { pageToken: token!, timeoutMs: Math.min(2500, msLeft() - 5000) } : { timeoutMs: Math.min(5000, msLeft() - 4000) }).catch((e) => {
+      const r: Awaited<ReturnType<typeof searchPlaces>> | null = await searchPlaces(query, args.senderId, page > 1 ? { pageToken: token!, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
         if (qi === 0 && page === 1) firstError = e;
         return null;
       });
@@ -183,7 +183,7 @@ async function runQueries(args: {
   const scored = await Promise.all(checker.checks);
   // a listing with no website that is really an office of a large company is not a lead
   const noSite = qualifiedOf(scored).filter((x) => x.reason?.id === "no_website").map((x) => x.place.name);
-  const brands = await knownBrands(noSite, Math.max(5000, Math.min(7000, msLeft() - 2500)));
+  const brands = await knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2500)));
   const qualified = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
