@@ -786,6 +786,40 @@ function decodePng(buf) {
   return { w, h, ch, px };
 }
 
+// The colours a screenshot is painted with, as a designer would name them: how light the field is, the
+// colours by area, and the saturated ones (the brand's colours are usually the saturated ones).
+function paletteOf(png) {
+  const { w, h, ch, px } = decodePng(png);
+  const buckets = new Map();
+  let n = 0, lightSum = 0;
+  const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 40000)));
+  for (let y = 0; y < h; y += step)
+    for (let x = 0; x < w; x += step) {
+      const i = (y * w + x) * ch;
+      const r = px[i], g = px[i + 1], b = px[i + 2];
+      const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      const e = buckets.get(k) || { r: 0, g: 0, b: 0, n: 0 };
+      e.r += r; e.g += g; e.b += b; e.n++;
+      buckets.set(k, e);
+      lightSum += (Math.max(r, g, b) + Math.min(r, g, b)) / 510;
+      n++;
+    }
+  const hex = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+  const cols = [...buckets.values()].map((e) => ({ r: e.r / e.n, g: e.g / e.n, b: e.b / e.n, share: e.n / n }));
+  // merge near colours (within 28 in RGB) so a gradient counts as one colour
+  cols.sort((a, b) => b.share - a.share);
+  const merged = [];
+  for (const c of cols) {
+    const m = merged.find((x) => Math.hypot(x.r - c.r, x.g - c.g, x.b - c.b) < 28);
+    if (m) m.share += c.share;
+    else merged.push({ ...c });
+  }
+  const chroma = (c) => (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) / 255;
+  const top = merged.slice(0, 8).map((c) => ({ c: hex(c), share: Math.round(c.share * 1000) / 1000 }));
+  const saturated = merged.filter((c) => chroma(c) > 0.28 && c.share > 0.004).slice(0, 5).map((c) => ({ c: hex(c), share: Math.round(c.share * 1000) / 1000 }));
+  return { light: Math.round((lightSum / n) * 100) / 100, field: top[0]?.c ?? null, top, saturated };
+}
+
 const lumOf = (r, g, b) => {
   const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
@@ -867,6 +901,7 @@ async function renderAt(browser, target, width) {
     await page.waitForTimeout(150);
     const fold = await page.evaluate(foldPass, width);
     const shot = await page.screenshot({ type: "jpeg", quality: width === 390 ? 72 : 62, fullPage: false });
+    const palette = await page.screenshot({ type: "png", fullPage: false }).then(paletteOf).catch(() => null);
     const H = view.viewport.height;
     const fullH = Math.min(Math.max(fold.pageHeight, H), 9000);
     // the whole page for the critic's eye (one device pixel, capped), before the tall viewport for contrast
@@ -887,6 +922,7 @@ async function renderAt(browser, target, width) {
       ok: true,
       width,
       status,
+      palette,
       ...fold,
       contrast,
       consoleErrors,
@@ -1161,13 +1197,28 @@ async function readPage(context, url, budgetMs, isHome) {
     const inv = await page.evaluate(inventoryPass, isHome);
     let shot = null;
     let fold = null;
+    let brand = null;
     if (isHome) {
       const h = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => 900);
       shot = (await page.screenshot({ type: "jpeg", quality: 55, clip: { x: 0, y: 0, width: 1440, height: Math.min(Math.max(h, 900), 2400) } }).catch(() => null))?.toString("base64") ?? null;
       // today's first screen on a desktop, as a visitor sees it (the proof page's desktop comparison)
       fold = (await page.screenshot({ type: "jpeg", quality: 70, clip: { x: 0, y: 0, width: 1440, height: 900 } }).catch(() => null))?.toString("base64") ?? null;
+      // the brand as it is painted: the first screen, the header strip and the logo
+      try {
+        const foldPng = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: 1440, height: 900 }, timeout: 8000 });
+        const headPng = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: 1440, height: 180 }, timeout: 8000 });
+        const logoBox = await page.evaluate(() => {
+          const im = [...document.images].find((i) => /logo/i.test(i.src + i.alt + i.className + (i.parentElement?.className || "")) && i.getBoundingClientRect().width > 30);
+          const r = im?.getBoundingClientRect();
+          return r && r.width > 20 && r.height > 10 && r.top < 900 ? { x: Math.max(0, r.left), y: Math.max(0, r.top + window.scrollY), width: Math.min(r.width, 700), height: Math.min(r.height, 300) } : null;
+        });
+        const logoPng = logoBox ? await page.screenshot({ type: "png", clip: logoBox }).catch(() => null) : null;
+        brand = { page: paletteOf(foldPng), header: paletteOf(headPng), logo: logoPng ? paletteOf(logoPng) : null };
+      } catch {
+        brand = null;
+      }
     }
-    return { url: page.url(), status: resp ? resp.status() : null, inv, shot, fold };
+    return { url: page.url(), status: resp ? resp.status() : null, inv, shot, fold, brand };
   } catch (e) {
     return { url, error: String(e.message || e).split("\n")[0].slice(0, 160) };
   } finally {
@@ -1287,11 +1338,62 @@ async function gather({ url, photos = [], budgetMs = 20000, maxPages = 5 }) {
       images: siteImgs.slice(0, 40),
       screenshot: home?.shot ?? null,
       today: { 1440: home?.fold ?? null, 768: tablet },
+      brand: home?.brand ?? null,
       sheet: sheet ? { ids: sheetImgs.map((i) => i.id), broken: sheet.broken.map((n) => sheetImgs[n]?.id).filter(Boolean), base64: sheet.base64 } : null,
       elapsedMs: Date.now() - started,
     };
   } finally {
     await context.close().catch(() => {});
+  }
+}
+
+// --- References: the first screens of other sites of the same kind ------------------------------
+// For the studio's moodboard: up to eight public sites opened at once on a desktop, each one's first
+// screen and its painted palette. Through the same egress guard; nothing is stored here.
+async function references({ urls, budgetMs = 20000 }) {
+  const started = Date.now();
+  const browser = await getBrowser();
+  const list = urls.slice(0, 8);
+  const one = async (url) => {
+    const ctx = await browser.newContext({ ...DESKTOP, ignoreHTTPSErrors: true });
+    try {
+      const target = await assertPublicUrl(url);
+      const page = await ctx.newPage();
+      await page.goto(target.href, { waitUntil: "commit", timeout: Math.max(3000, budgetMs - 4000) });
+      await page.waitForLoadState("load", { timeout: Math.max(1500, budgetMs - 3000 - (Date.now() - started)) }).catch(() => {});
+      await page.waitForTimeout(400);
+      const title = await page.title().catch(() => "");
+      const png = await page.screenshot({ type: "png", clip: { x: 0, y: 0, width: 1440, height: 900 }, timeout: 8000 });
+      const jpeg = await page.screenshot({ type: "jpeg", quality: 55, clip: { x: 0, y: 0, width: 1440, height: 900 }, timeout: 8000 });
+      return { url: page.url(), title: title.slice(0, 120), palette: paletteOf(png), jpeg: jpeg.toString("base64") };
+    } catch (e) {
+      return { url, error: String(e.message || e).split("\n")[0].slice(0, 120) };
+    } finally {
+      await ctx.close().catch(() => {});
+    }
+  };
+  const shots = await Promise.all(list.map(one));
+  return { ok: true, shots, elapsedMs: Date.now() - started };
+}
+
+// The palette of images we already hold (a site's phone capture, its listing photos): each is drawn in a
+// blank page and photographed, so the same measure applies as to a live page. No network is used.
+async function palettes({ images }) {
+  const browser = await getBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 800, height: 800 }, deviceScaleFactor: 1 });
+  try {
+    const page = await ctx.newPage();
+    const out = [];
+    for (const b64 of images.slice(0, 6)) {
+      await page.setContent(`<body style="margin:0"><img id="i" style="display:block;max-width:800px;max-height:800px" src="data:image/jpeg;base64,${b64}"></body>`);
+      await page.waitForFunction(() => document.getElementById("i")?.complete, null, { timeout: 3000 }).catch(() => {});
+      const el = await page.$("#i");
+      const png = el ? await el.screenshot({ type: "png", timeout: 5000 }).catch(() => null) : null;
+      out.push(png ? paletteOf(png) : null);
+    }
+    return { ok: true, palettes: out };
+  } finally {
+    await ctx.close().catch(() => {});
   }
 }
 
@@ -1338,6 +1440,28 @@ if (isMainModule) http
         const body = JSON.parse(raw || "{}");
         if (typeof body.html === "string" && body.html.length > 200) return send(res, 200, await render({ html: body.html, widths: body.widths }));
         return send(res, 200, await render({ url: String(body.url || "") }));
+      }
+      if (req.method === "POST" && req.url === "/palette") {
+        if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });
+        let raw = "";
+        for await (const c of req) {
+          raw += c;
+          if (raw.length > 4_000_000) return send(res, 413, { ok: false, error: "too_large" });
+        }
+        const body = JSON.parse(raw || "{}");
+        const images = Array.isArray(body.images) ? body.images.filter((b) => typeof b === "string" && /^[A-Za-z0-9+/=]+$/.test(b)) : [];
+        return send(res, 200, await palettes({ images }));
+      }
+      if (req.method === "POST" && req.url === "/references") {
+        if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });
+        let raw = "";
+        for await (const c of req) {
+          raw += c;
+          if (raw.length > 20_000) return send(res, 413, { ok: false, error: "too_large" });
+        }
+        const body = JSON.parse(raw || "{}");
+        const urls = Array.isArray(body.urls) ? body.urls.filter((u) => typeof u === "string" && u.length < 500) : [];
+        return send(res, 200, await references({ urls, budgetMs: Math.min(Math.max(Number(body.budgetMs) || 20000, 6000), 30000) }));
       }
       if (req.method === "POST" && req.url === "/gather") {
         if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });

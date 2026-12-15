@@ -24,26 +24,30 @@ import { scrubPlaces } from "@/lib/couldbe/slots";
 import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, updateDesign, type PitchRow } from "@/lib/pitch/store";
 import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
 import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
-import { gatherSite } from "@/lib/site/gather";
+import { gatherSite, measurePalettes } from "@/lib/site/gather";
+import type { Palette } from "@/lib/site/inventory";
+import { fetchImage } from "@/lib/safe-fetch";
+import { brandFaults, brandFrom, brandOnPage, brandText, tooClose } from "./brand";
+import { knowledgeFor, sheets } from "./library";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
 import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
 import { chatText, htmlOf, type Seen } from "./llm";
-import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, understandUser, type StudioInput } from "./prompts";
+import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, siteBlock, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
-import { BUILD_SYSTEM, CONCEPT_SYSTEM, CRITIC_SYSTEM, LAYOUT_SYSTEM, REVISE_SYSTEM, UNDERSTAND_SYSTEM } from "./rules";
+import { BUILD_SYSTEM, CONCEPT_SYSTEM, CRITIC_SYSTEM, LAYOUT_SYSTEM, MOODBOARD_SYSTEM, REVISE_SYSTEM, SYSTEM_SYSTEM, UNDERSTAND_SYSTEM } from "./rules";
 import { openRun, recentLooks, saveDraftShots, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
 import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place/; // faults that block publishing
+const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|brand:lost/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
 const MODEL = { think: "asi1", quick: "asi1-mini" };
 
-export type Plan = { understand?: Record<string, unknown>; concepts?: unknown[]; concept?: Record<string, unknown>; chosenWhy?: string; layout?: Record<string, unknown> };
+export type Plan = { understand?: Record<string, unknown>; moodboard?: Record<string, unknown>; concepts?: unknown[]; concept?: Record<string, unknown>; chosenWhy?: string; layout?: Record<string, unknown>; system?: Record<string, unknown> };
 
 type Ctx = {
   slug: string;
@@ -219,6 +223,22 @@ async function read(c: Ctx): Promise<boolean> {
         c.run.state.siteBlocked = true;
         c.input.siteText = null;
       }
+      // their brand, measured: from the site itself, or (when it is behind a firewall or missing) from the
+      // phone capture of it, or from their listing photos
+      const blocked = !url || blockedHome(g);
+      let capture: Palette | null = null;
+      let phonePic: string | null = null;
+      if (blocked && url) {
+        phonePic = (await getShot(c.slug).catch(() => null))?.bytes.toString("base64") ?? null;
+        if (phonePic) capture = (await measurePalettes([phonePic]))[0] ?? null;
+        if (phonePic) c.seen.site = phonePic; // the models look at their site as it really shows
+      }
+      let photoPals: (Palette | null)[] = [];
+      if (!url && listing.length) {
+        const pics = (await Promise.all(listing.slice(0, 3).map((u) => fetchImage(u, { timeoutMs: 5000 }).catch(() => null)))).flatMap((r) => (r && r.ok && /jpe?g/.test(r.type) ? [r.bytes.toString("base64")] : []));
+        photoPals = await measurePalettes(pics);
+      }
+      c.run.state.brand = brandFrom(!blocked && g.brand ? g.brand : null, capture, photoPals);
       // today's tablet and desktop views are kept only when they show the site, not a firewall's check page
       if (g.today && url && !blockedHome(g)) await saveViews(c.slug, g.today).catch((e) => console.error("views save failed", c.slug, (e as Error).message));
       const inv = stored ?? (url ? composeInventory(g) : null);
@@ -292,6 +312,108 @@ async function nameFrom(c: Ctx, name: unknown): Promise<void> {
   await saveInventory(c.slug, inv).catch(() => {});
 }
 
+// Design knowledge for a step, from the studio's private library (lib/studio/library.ts): which parts
+// each step reads is itself kept in the library.
+async function withKnowledge(system: string, stepName: string): Promise<string> {
+  const texts = await knowledgeFor(stepName);
+  return texts.length ? `${system}\n\nDESIGN KNOWLEDGE (the studio's own; apply it to this business, never quote it)\n${texts.join("\n\n")}` : system;
+}
+
+// ---------- 2b. the moodboard: the art director studies the library for this business ----------
+async function moodboard(c: Ctx): Promise<void> {
+  need(c, 80_000);
+  const lib = await sheets().catch(() => []);
+  if (!lib.length) {
+    c.run.state.brief = { ...plan(c), moodboard: {} };
+    return;
+  }
+  const r = await step<Record<string, unknown>>(
+    c,
+    "moodboard",
+    0,
+    "Studying the studio's reference library for what fits them",
+    async (s) => {
+      const system = await withKnowledge(MOODBOARD_SYSTEM, "moodboard");
+      const seen: Seen[] = [...images(c, ["site"]), ...lib.map((x) => ({ label: `Library sheet "${x.name}":`, jpeg: x.jpeg }))];
+      const user = `${siteBlock(c.input, 3000)}\n\nTHEIR BRAND (measured)\n${brandText(c.run.state.brand ?? null)}\n\nStudy the sheets and take the lessons for this business, as the JSON.`;
+      const r = await ask(c, s, system, user, { capMs: 75_000, maxTokens: 5000, effort: "medium", temperature: 0.5, images: seen, parse: (t) => {
+        const o = json(t);
+        return o && Array.isArray(o.lessons) && o.lessons.length ? o : null;
+      } });
+      if (!r) return null;
+      s.model = r.model;
+      const n = (r.value.lessons as unknown[]).length;
+      return { value: scrubDeep(r.value, c.slots) as Record<string, unknown>, done: `Took ${n} lesson${n > 1 ? "s" : ""} from the studio's library for their site` };
+    },
+    "The library could not be studied in time; directing from their site and brand",
+  );
+  c.run.state.brief = { ...plan(c), moodboard: r ?? {} };
+  await save(c);
+}
+
+// ---------- 4b. the visual system: colours from their brand, type, photos, hierarchy, rhythm ----------
+async function system(c: Ctx): Promise<void> {
+  need(c, 80_000);
+  const contrast = (a: string, b: string) => {
+    const lum = (h: string) => {
+      const f = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      const [r, g, bb] = [1, 3, 5].map((i) => f(parseInt(h.slice(i, i + 2), 16) / 255));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * bb;
+    };
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  };
+  const faults = (o: Record<string, unknown>): string[] => {
+    const g = (o.colours ?? {}) as Record<string, string>;
+    const t = (o.type ?? {}) as Record<string, unknown>;
+    const out = [...brandFaults(c.run.state.brand ?? null, g)];
+    const okHex = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+    if (okHex(g.ink) && okHex(g.field) && contrast(g.ink, g.field) < 7) out.push(`ink ${g.ink} on field ${g.field} is ${contrast(g.ink, g.field).toFixed(1)}:1, needs 7:1`);
+    if (okHex(g.quiet) && okHex(g.field) && contrast(g.quiet, g.field) < 4.5) out.push(`quiet ${g.quiet} on field ${g.field} is ${contrast(g.quiet, g.field).toFixed(1)}:1, needs 4.5:1`);
+    if (okHex(g.on_accent) && okHex(g.accent) && contrast(g.on_accent, g.accent) < 4.5) out.push(`on_accent ${g.on_accent} on accent ${g.accent} is ${contrast(g.on_accent, g.accent).toFixed(1)}:1, needs 4.5:1`);
+    const close = tooClose({ field: g.field, accent: g.accent, display: fontName(t.display), hero: typeof o.hero === "string" ? o.hero : "" }, c.looks);
+    if (close) out.push(`${close}; this business must not look like another one: decide again from their own brand`);
+    return out;
+  };
+  const r = await step<Record<string, unknown>>(
+    c,
+    "system",
+    0,
+    "Choosing their colours, type and photo treatment",
+    async (s) => {
+      const sys = await withKnowledge(SYSTEM_SYSTEM, "system");
+      const base = `${siteBlock(c.input, 2500)}\n\nTHEIR BRAND (measured)\n${brandText(c.run.state.brand ?? null)}\n\nTHE DIRECTION\n${JSON.stringify(plan(c).concept ?? null)}\n\nTHE LAYOUT\n${JSON.stringify(plan(c).layout ?? null).slice(0, 6000)}\n\nTHE LESSONS FROM THE LIBRARY\n${JSON.stringify(plan(c).moodboard ?? null)}`;
+      const parse = (t: string) => {
+        const o = json(t);
+        return o && o.colours && o.type ? o : null;
+      };
+      let r = await ask(c, s, sys, `${base}\n\nDecide the system as the JSON.`, { capMs: 60_000, maxTokens: 5000, effort: "medium", temperature: 0.5, images: images(c, ["site"]), parse });
+      if (!r) return null;
+      let why = faults(r.value);
+      if (why.length && left(c) > 140_000) {
+        const again = await ask(c, s, sys, `${base}\n\nYour first answer was sent back:\n- ${why.join("\n- ")}\n\nDecide the system again as the JSON.`, { capMs: 60_000, maxTokens: 5000, effort: "medium", temperature: 0.5, images: images(c, ["site"]), parse });
+        if (again) {
+          r = again;
+          why = faults(again.value);
+        }
+      }
+      s.model = r.model;
+      const g = (r.value.colours ?? {}) as Record<string, string>;
+      const t = (r.value.type ?? {}) as Record<string, unknown>;
+      const display = fontName(t.display);
+      return { value: { ...(scrubDeep(r.value, c.slots) as Record<string, unknown>), unresolved: why }, done: `Chose their colours (${[g.field, g.accent].filter(Boolean).join(", ")}) and ${display || "the type"}${why.length ? "; one check still open" : ""}` };
+    },
+    "The visual system did not arrive in time; building from the direction",
+  );
+  if (r) {
+    const g = (r.colours ?? {}) as Record<string, unknown>;
+    const t = (r.type ?? {}) as Record<string, unknown>;
+    c.run.state.look = { kind: null, field: hex(g.field, "#ffffff"), accent: hex(g.accent, "#000000"), display: fontName(t.display) || "unknown", object: typeof r.hero === "string" ? r.hero.slice(0, 160) : "" };
+  }
+  c.run.state.brief = { ...plan(c), system: r ?? {} };
+  await save(c);
+}
+
 // ---------- 3. three directions at once ----------
 // Three art directors work in parallel (and in parallel with the reading of the site's purpose), each
 // pointed at a different real source in the business's world; the layout step chooses among them.
@@ -315,7 +437,9 @@ async function concepts(c: Ctx): Promise<void> {
     async (s) => {
       const seen = images(c, ["site", "sheet"]);
       const note = plan(c).understand ? undefined : "The lead designer is reading the site's purpose at the same time: work out what the site is for yourself, from the inventory and the screenshot.";
-      const outs = await Promise.all(SOURCES.map((src) => ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand ?? null, c.looks, src, note), { capMs: 100_000, maxTokens: 6000, effort: "medium", temperature: 0.9, images: seen, parse: one })));
+      const system = await withKnowledge(CONCEPT_SYSTEM, "concept");
+      const extra = `\n\nTHEIR BRAND (measured)\n${brandText(c.run.state.brand ?? null)}\n\nTHE ART DIRECTOR'S LESSONS FROM THE LIBRARY FOR THIS BUSINESS\n${JSON.stringify(plan(c).moodboard ?? null)}`;
+      const outs = await Promise.all(SOURCES.map((src) => ask(c, s, system, conceptUser(c.input, plan(c).understand ?? null, c.looks, src, note) + extra, { capMs: 100_000, maxTokens: 6000, effort: "medium", temperature: 0.9, images: seen, parse: one })));
       const list = outs.filter((x): x is { value: Record<string, unknown>; model: string } => Boolean(x)).map((x) => scrubDeep(x.value, c.slots) as Record<string, unknown>);
       if (!list.length) return null;
       s.model = outs.find(Boolean)?.model;
@@ -368,7 +492,8 @@ async function layout(c: Ctx): Promise<void> {
     0,
     "Choosing a direction and laying the page out for phone, tablet and desktop",
     async (s) => {
-      const r = await ask(c, s, LAYOUT_SYSTEM, layoutUser(c.input, plan(c).understand, options), { capMs: 90_000, maxTokens: 12000, effort: "medium", temperature: 0.5, images: images(c, ["sheet"]), parse: checked });
+      const system = await withKnowledge(LAYOUT_SYSTEM, "layout");
+      const r = await ask(c, s, system, layoutUser(c.input, plan(c).understand, options) + `\n\nTHEIR BRAND (measured)\n${brandText(c.run.state.brand ?? null)}\n\nTHE LESSONS TAKEN FROM THE LIBRARY\n${JSON.stringify(plan(c).moodboard ?? null)}`, { capMs: 90_000, maxTokens: 12000, effort: "medium", temperature: 0.5, images: images(c, ["sheet"]), parse: checked });
       if (!r) return null;
       s.model = r.model;
       const n = (r.value.sections as unknown[]).length;
@@ -433,7 +558,8 @@ async function build(c: Ctx): Promise<Draft | null> {
     1,
     "Building the page with their own words and photos",
     async (s) => {
-      const r = await ask(c, s, BUILD_SYSTEM, buildUser(c.input, plan(c)) + uncovered(c), { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.4, images: images(c, ["sheet"]), parse: (t) => templateFrom(c, t) });
+      const buildSystem = await withKnowledge(BUILD_SYSTEM, "build");
+      const r = await ask(c, s, buildSystem, buildUser(c.input, plan(c)) + uncovered(c), { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.4, images: images(c, ["sheet"]), parse: (t) => templateFrom(c, t) });
       if (!r) return null;
       s.model = r.model;
       if (r.value.dropped.length) console.log("studio sanitized", c.slug, r.value.dropped.join(","));
@@ -460,6 +586,8 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
       }
       const primary = existing(c, ((plan(c).understand?.primary ?? {}) as Record<string, unknown>).ids).slice(0, 40);
       const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
+      const lost = brandOnPage(c.run.state.brand ?? null, [r.palette, ...Object.values(r.views ?? {}).map((v) => v.palette)]);
+      if (lost) findings.push({ id: "brand:lost", level: "block", weight: 8, text: "Their brand colours are gone", detail: `${lost}: carry at least one of their own colours (as the accent, a surface or the field), lifted, so the owner recognises their business` });
       if (!/@media[^{]*min-width/i.test(draft.spec.page.css)) findings.push({ id: "lint:responsive", level: "fix", weight: 8, text: "The page has no tablet or desktop layout", detail: "the CSS has no min-width media query: the tablet and desktop get a stretched phone column; compose them" });
       draft.numbers = numbersOf(r);
       draft.findings = findings.map(({ detail: _d, ...f }) => (void _d, f));
@@ -500,6 +628,7 @@ async function critique(c: Ctx, draft: Draft): Promise<Critique | null> {
     draft.n,
     `Three critics compare draft ${draft.n} with their site, on a phone, a tablet and a desktop`,
     async (s) => {
+      const criticSystem = await withKnowledge(CRITIC_SYSTEM, "critic");
       const atWidth = (w: number) => {
         const mine = must.filter((f) => (w === 390 ? !/^w\d+:/.test(f.id) : f.id.startsWith(`w${w}:`) || !/^w\d+:/.test(f.id) && /^(lint|coverage)/.test(f.id)));
         const user = criticUser({ input: c.input, plan: { understand: plan(c).understand, concept: plan(c).concept }, n: draft.n, width: w, numbers: draft.numbers, must: mine.map((f) => f.detail), coverage: cov, page: c.lastText ?? "", tpl: draft.spec.page! });
@@ -507,7 +636,7 @@ async function critique(c: Ctx, draft: Draft): Promise<Critique | null> {
         const orig = c.today[w];
         if (orig) seen.push({ label: `THE ORIGINAL site today at ${w} px (its first screen):`, jpeg: orig });
         seen.push(...c.lastShots.filter((x) => x.label.includes(`at ${w} px`)));
-        return ask(c, s, CRITIC_SYSTEM, user, {
+        return ask(c, s, criticSystem, user + `\n\nTHEIR BRAND (measured on their site)\n${brandText(c.run.state.brand ?? null)}`, {
           capMs: 75_000,
           maxTokens: 6000,
           effort: "medium",
@@ -547,7 +676,7 @@ async function revise(c: Ctx, draft: Draft, cr: Critique, repair = false): Promi
     draft.n,
     repair ? `Fixing what the browser measured on draft ${draft.n}` : `Revising draft ${draft.n}`,
     async (s) => {
-      const user = reviseUser({ input: c.input, plan: { concept: plan(c).concept, layout: plan(c).layout }, n: draft.n, problems: cr.problems, must: must.map((f) => f.detail), tpl: draft.spec.page! });
+      const user = reviseUser({ input: c.input, plan: { concept: plan(c).concept, layout: plan(c).layout, system: plan(c).system }, n: draft.n, problems: cr.problems, must: must.map((f) => f.detail), tpl: draft.spec.page! });
       const r = await ask(c, s, REVISE_SYSTEM, user, { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.3, images: c.lastShots.filter((x) => /first screen/.test(x.label)), parse: (t) => templateFrom(c, t) });
       if (!r) return null;
       s.model = r.model;
@@ -693,13 +822,14 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
       c.today = { 390: phone ? phone.bytes.toString("base64") : null, 768: tab?.toString("base64") ?? null, 1440: desk?.toString("base64") ?? null };
       // the purpose and three directions are worked out at the same time
       const pl = plan(c);
-      if (!pl.understand || !pl.concepts) {
+      if (!pl.understand || !pl.moodboard || !pl.concepts) {
         need(c, 110_000);
-        await Promise.all([pl.understand ? null : understand(c), pl.concepts ? null : concepts(c)]);
-        // both wrote into the plan: keep both answers
+        await Promise.all([pl.understand ? null : understand(c), pl.moodboard ? null : moodboard(c)]);
         c.run.state.brief = { ...plan(c) };
+        if (!plan(c).concepts) await concepts(c);
       }
       if (!plan(c).layout) await layout(c);
+      if (!plan(c).system) await system(c);
       if (!st.drafts.length) {
         const d = await build(c);
         if (!d) return await publish(c);

@@ -8,6 +8,7 @@ type Rect = { top: number; bottom: number; height: number } | null;
 export type RenderAudit = {
   ok: true;
   width?: number;
+  palette?: import("@/lib/site/inventory").Palette | null; // the first screen's colours, measured
   views?: Record<string, RenderAudit>; // the same audit at the tablet and desktop widths
   status: number;
   viewport: { width: number; height: number };

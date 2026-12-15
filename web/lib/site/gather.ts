@@ -6,7 +6,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import { recoverSandbox } from "@/lib/luxor";
 import { allowedUrl } from "@/lib/safe-fetch";
-import type { GatherResult } from "./inventory";
+import type { GatherResult, Palette } from "./inventory";
 
 export type GatherOut = GatherResult | { ok: false; error: string };
 
@@ -49,4 +49,23 @@ export async function gatherSite(url: string | null, photos: string[], budgetMs:
   const left = budgetMs - (Date.now() - started);
   if (left < 8000) return { ok: false, error: "timeout" };
   return (await post(base, { ...body, budgetMs: left - 4000 }, left)) ?? { ok: false, error: "sandbox_unavailable" };
+}
+
+// The palettes of images we already hold (JPEG base64): a phone capture, listing photos.
+export async function measurePalettes(images: string[], timeoutMs = 15000): Promise<(Palette | null)[]> {
+  if (!env.captureUrl || !env.captureToken || !images.length) return [];
+  try {
+    const r = await fetch(`${env.captureUrl}/palette`, {
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { "content-type": "application/json", "x-capture-token": env.captureToken },
+      body: JSON.stringify({ images: images.slice(0, 6) }),
+      cache: "no-store",
+    });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { palettes?: (Palette | null)[] };
+    return j.palettes ?? [];
+  } catch {
+    return [];
+  }
 }

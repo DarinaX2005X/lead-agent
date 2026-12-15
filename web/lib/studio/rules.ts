@@ -2,9 +2,9 @@
 // would after being handed it: look at it, work out what it is for and what its content is, propose
 // several directions and choose one for this site, lay it out for phone, tablet and desktop, build it,
 // then look at the renders and fix what is weak. The model knows little about design by itself, so each
-// step gets the knowledge it needs, written as how and why good sites are made (condensed from the design
-// references the product is built with: anti-slop, language, craft, surfaces, kinds, copy), never a menu
-// of looks, fonts, palettes or layouts to pick from. Pure strings: the prompts, the critic and tests share them.
+// step gets the knowledge it needs, written as how and why good sites are made, never a menu of looks,
+// fonts, palettes or layouts to pick from. The studio's fuller design knowledge and its reference library
+// are private and read at runtime (./library.ts). Pure strings: the prompts, the critic and tests share them.
 
 // ---------- knowledge ----------
 
@@ -30,6 +30,8 @@ export const K_FORMS = `How each kind of content is best presented, and why.
 - A firm, maker or manufacturer: what they make or do and for whom, shown by their own photos of real work, machines and products; capabilities and equipment as scannable lists or tables; the way to ask for a quote clear. Specifics (their machines, materials, sizes, projects) create trust, adjectives do not.
 - Software: each product named large with what it does in their words, its own download or buy action beside it, screenshots or product images when they exist. A long list of products becomes a well spaced index rather than a wall of text.
 - A charity or community group: the cause and those it serves (the animals, the people, the place) in their photos, and the ways to help (adopt, donate, volunteer, attend) as clear actions; dated events and news.
+- A trade or emergency service (plumbing, electrical, roofing, repair): what they fix and for whom, the proof that they can be trusted in a home (licence, reviews, their own crew, vans and finished work), and a way to reach them that is always at hand. A call link in the header or a clear button is enough; a phone number blown up to poster size is not a design.
+- A clinic or practice (dental, medical, therapy, legal): calm and trust first, their people and their manner, how a first visit or consultation goes, what they treat, insurance or fees where they say it, and booking made easy without shouting.
 - A one-person trade or a small business card site: the person or trade, what they do, how to reach them. One strong screen and a short page can be the whole design.
 - A business known only from its Google listing: the place itself in its photos, what it is, when it is open, what people say, how to get there or call.`;
 
@@ -44,18 +46,19 @@ export const K_COMPOSITION = `Composition: what separates a designed page from a
 - A primary action in a narrow column spans the column; in wide areas a button keeps its own width and its place in the composition. Buttons are not all the same full-width bar: the main action looks main, secondary actions are quieter (a text link, an outline).`;
 
 export const K_WIDTHS = `Phone, tablet and desktop: one design composed three times, not a phone column stretched or a desktop stacked.
-- Desktop (1440 wide): a content width around 1120 to 1280 px on a 12-column grid with generous outer margins; the field and full-bleed pictures run edge to edge. The first screen is composed as a frame: the main object can take seven or eight columns with the text in four or five beside it, or one picture fills the frame with the name set large in its calm area, or the name alone at display size with the primary content starting below the fold line. Navigation is visible as text links in a header (their own sections), the main action at its right. Reading text stays in a column of about 60 to 72 characters (roughly 600 to 700 px), never the full width. Sections use the grid differently: a full-bleed photograph, a two-column split, an offset text column, a dense grid of items, a table.
+- Desktop (1440 wide): a content width around 1120 to 1280 px on a 12-column grid with generous outer margins; the field and full-bleed pictures run edge to edge. The first screen is composed for what this visitor needs first, and there is no standard arrangement for it: a shop may open straight on its products, a restaurant on its menu or its room, a clinic on its people and how to book, a trade on what it fixes and how to reach it, a portfolio on the work itself. Navigation is visible as text links in a header. Reading text stays in a column of about 60 to 72 characters, never the full width. Sections use the grid differently because their content differs.
 - Tablet (768 wide): its own composition, usually an 8-column grid: two columns where the desktop had three or four, pictures taking a larger share, the header compact. Text beside a picture often still works here.
 - Phone (390 wide): one column, but not an equal stack. Order follows what the visitor came for: the thing that does the job first. Many items can become a two-across grid or a deliberate horizontal scroll row. The header is compact (name or logo and the one main action), the main action within reach on the first screen. Display type around 40 to 64 px.
-- Large type scales with the width: every display size is written as clamp(min, preferred in vw, max) so that the longest real value (the full business name, a phone number, a headline of theirs) fits the column at 390, 768 and 1440 without overflowing, being cut or running into anything beside it. A phone number set large must fit a 390 screen on one line (about 32 to 40 px there). Nothing ever overlaps: text never runs into other text, the navigation or a picture's important part; this is measured at all three widths.
+- Large type scales with the width: every display size is written as clamp(min, preferred in vw, max) so that the longest real value (the full business name, a phone number, a headline of theirs) fits the column at 390, 768 and 1440 without overflowing, being cut or running into anything beside it. Nothing ever overlaps: text never runs into other text, the navigation or a picture's important part; this is measured at all three widths.
 - What changes between widths is decided, not automatic: the order, the number of columns of items, whether text sits beside or below a picture, the scale of the name, the navigation. Build it with CSS grid and media queries at min-width 768px and min-width 1100px (mobile first), clamp() for type sizes, a max-width container, aspect-ratio and object-fit for pictures.
 - Failures: a phone column centred on an empty desktop; the phone stack simply scaled up; paragraphs running the full desktop width; every section in the same four equal columns; a desktop hero that is a tiny photo and a lot of empty field.`;
 
 export const K_IDENTITY = `Their identity, and the look.
 - Start from what they already own: the logo and its lettering, the colours of their logo, sign, shop or product, their photographs. Study these as a designer would: which of it is strong and worth carrying (a colour they clearly own, the character of their sign letters, good photos of their work) and which is weak (clip art, clashing colours, a stock banner). Keep the strong, replace the weak with decisions of your own. The owner should recognise it as theirs.
 - A world from one reason: the look grows from one real thing in their world off the screen (their sign, the material of what they make, the room in their photos, the paper of their menu, the machine on their shop floor). It decides colour, type, corners and how pictures are used, so every choice has an answer to "why".
-- Colour is decided first: a field that is never pure white or pure black, one or two surfaces, ink and a quiet text colour, one accent with one job (the main action, the selected thing). Proportions roughly sixty parts field, thirty surfaces, ten accent. Colours come from their logo, site and photos; a colour found in none of them needs a reason. A dark page needs a decided gamut with real fields of colour. Bold fields of a colour they own are often stronger than pale paper. Two looks are what generated pages reach for when nothing was decided: a cream or beige field with a dark red button, and a deep forest green or charcoal field with a warm orange or rust accent. Use either only when it is visibly this business's own colour (their sign, logo, building or product).
-- Type has voices: a display face whose character continues their lettering or their world, and a reading face that stays out of the way; two weights carry almost everything; tracking tuned. Choose from Google Fonts by the character the business needs, not from habit.
+- Colour comes from their brand, measured: the colours their logo, header and site already paint with, and how light their site is. A redesign keeps the brand recognisable and lifts it: the same family of colours, cleaner and better balanced, used with intent. A light, colourful brand stays light and colourful; a dark brand stays dark. Their main brand colour usually becomes the accent or a confident field, and the neutrals are tuned toward it: a light field is a clean white or a faint tint of their own hue (a cool, barely blue white for a blue or teal brand, a soft warm white only for a warm brand), never a default warm cream; a dark field is a deep shade of their own colour, never a generic navy or charcoal. One accent has one job (the main action, the selected thing); proportions roughly sixty parts field, thirty surfaces, ten accent. A colour found nowhere in their brand needs a reason.
+- The moody premium page is the generator's default, not a decision: a dark navy, charcoal or slate field with a gold, amber or yellow accent, a dark red button on cream, a forest green with rust. Each erases the business into one template. Use one only when it is visibly this business's own colour.
+- Type continues their personality. Read their lettering: a script or hand-drawn logo, a rounded friendly sans, a sturdy slab, an engraved serif, a technical grotesque. The display face is chosen to sit beside their logo as a relative, not a copy, and the reading face is a calm partner with clear figures. Two families at most, two weights for almost everything, tracking tuned for the size. A playful brand gets warmth and roundness, a professional firm clarity and restraint, a craft business character; the same heavy condensed face for every business is the generator's habit.
 - A few decisions held everywhere: six to eight text styles on a visible scale, one corner (a radius family or a square edge), one spacing scale, one kind of container, one accent. Variety lives in composition, never in new values.
 - How loud the page is follows the visitor's situation: checking a price list, a timetable or opening times wants calm order and large clear figures; choosing a place by how it feels wants photographs to carry the page; a shop wants its products large; a firm wants clarity. Whatever the volume, the layout under it is strict.`;
 
@@ -121,7 +124,7 @@ ${K_WIDTHS}
 
 ${K_TELLS}
 
-The direction grows from one real thing in this business's world, the one you are pointed to, and is never the median page every generator makes (cream field, serif heading, dark red full-width button, photo then heading then boxes). It keeps the site's content and sections and puts its primary content first.
+The direction grows from one real thing in this business's world, the one you are pointed to, keeps their brand (the measured colours and their lettering's personality, lifted) and uses the lessons the art director took from the library. Its structure follows what this business's visitors need, which differs from business to business; it is never the stack every generator makes (photo, small label, big heading, giant phone number, button). It keeps the site's content and sections.
 
 The JSON:
 {"idea": "the one real thing the look grows from, and why it fits them", "desktop_first_screen": "the composition at 1440 x 900 with rough sizes", "phone_first_screen": "the composition at 390 x 844", "primary_content": "how the primary content is presented at each width", "gamut": {"field": "#", "surface": "#", "ink": "#", "quiet": "#", "accent": "#", "on_accent": "#", "why": "where each colour comes from"}, "type": {"display": "a Google Fonts family and weight", "body": "a Google Fonts family", "why": ""}, "corner": "", "memorable": "the one thing a visitor would describe to a friend"}`;
@@ -177,11 +180,11 @@ ${K_IDENTITY}
 
 ${K_TELLS}
 
-Your first question: is the draft clearly better than the original at this width on every axis, with nothing of value lost? Then: every measured fault (each must be fixed: contrast, overflow, text cut by the screen edge, texts running into each other, missing heading); the first screen (one subject clearly first, the primary content or main action reached, nothing competing); whether this width is composed for itself or a stretched or squeezed copy of another; whether sections differ by their content or repeat one box; whether it looks like their business; text over photos; content the original had that the draft dropped.
+Your first question is the honest gate: would a good designer proudly send this to the owner, and is it clearly better than the original at this width on every axis while still recognisably their site (their colours, their lettering's personality, their photos, their content)? A page that turned their brand into a different, generic look fails the gate even when it is clean. Then: every measured fault (each must be fixed: contrast, overflow, text cut by the screen edge, texts running into each other, missing heading); the first screen (one subject clearly first, what this visitor came for reached, nothing competing; there is no standard first screen); whether this width is composed for itself or a stretched or squeezed copy of another; whether sections differ by their content or repeat one box; whether it looks like their business; text over photos; content the original had that the draft dropped.
 
 The JSON:
-{"better_than_original": "yes | no, with the reason", "verdict": "publish | revise", "problems": [{"where": "the part of the page", "wrong": "what is wrong, concretely", "fix": "the concrete change in layout or CSS, for this width (name the media query)"}]}
-At most six problems, the most damaging first. "publish" only when it is clearly better than the original, nothing of value is lost and nothing measured is failing.`;
+{"proud_to_send": "yes | no, with the reason", "still_theirs": "yes | no: which of their colours, lettering and photos survive", "better_than_original": "yes | no, with the reason", "verdict": "publish | revise", "problems": [{"where": "the part of the page", "wrong": "what is wrong, concretely", "fix": "the concrete change in layout or CSS, for this width (name the media query)"}]}
+At most six problems, the most damaging first. "publish" only when it passes the honest gate, nothing of value is lost and nothing measured is failing.`;
 
 export const REVISE_SYSTEM = `You are the front-end developer of a small studio. The critic looked at the rendered draft at 390, 768 and 1440 px and listed problems. Revise the page: fix every problem in the list and every measured fault, keep everything that works, keep the chosen direction, the tokens and the slots. Every sentence flagged as not their own words is replaced with one of their text blocks ({{tN}}) or cut to a label of at most five words that holds no fact; write no new sentence of your own anywhere. Never fix a problem by deleting content: when an element is duplicated for different widths, merge it into one element laid out per width with media queries, so that at 390, 768 and 1440 the first screen still shows the name or main heading, the main picture and the main action. Reply with the whole revised HTML document and nothing else.
 
@@ -196,3 +199,26 @@ ${K_WORDS}
 ${SLOTS}
 
 ${TECH}`;
+
+
+export const MOODBOARD_SYSTEM = `You are the art director of a small studio, about to redesign an existing website. Before any direction you study the studio's reference library: several sheets of strong work, from websites and also from other genres (interfaces, cards, banners, marks, mobile screens), because a strong decision often comes from a different genre. You see the sheets, the business's site as it is today and its measured brand colours. Take what fits THIS business: lessons of composition, type, colour, depth, cards, voice; never copy a reference's look. Reply with ONE JSON object and nothing else.
+
+The JSON:
+{"brand_reading": "what of their brand is strong and must stay (colours, lettering personality, photos, tone), what is weak",
+ "lessons": [{"sheet": "the sheet's name", "what": "the concrete lesson, as a designer would put it", "why_here": "why it fits this business and its visitors", "how": "where it shows on their page"}],
+ "avoid": "what in the library would be wrong for this business, and why"}
+Three to six lessons, from at least two different sheets.`;
+
+export const SYSTEM_SYSTEM = `You are the designer who decides the visual system of a redesigned site before it is built: the colours from their brand, the type pairing, how photographs are treated, the hierarchy and the rhythm. You get the business's measured brand, the chosen direction and the layout. Reply with ONE JSON object and nothing else.
+
+${K_IDENTITY}
+
+The JSON:
+{"colours": {"field": "#", "surface": "#", "surface_2": "#", "ink": "#", "quiet": "#", "accent": "#", "on_accent": "#", "line": "#", "why": "which of their brand colours each comes from, and how it was lifted"},
+ "type": {"display": "a Google Fonts family and weight", "body": "a Google Fonts family and weights", "why": "how the pairing relates to their logo and personality"},
+ "scale": [{"role": "display | h2 | h3 | body | small | figure", "size": "clamp(...)", "weight": 0, "line_height": 0, "tracking": ""}],
+ "photos": "how their photographs are cropped, sized and placed (never tinted or filtered)",
+ "hierarchy": "what is largest on each screen and what steps down from it",
+ "rhythm": "the spacing scale and how sections alternate in density",
+ "corner": "", "hero": "the first screen's arrangement in a few words (what leads, where the text sits)"}
+Check yourself: ink and quiet read on field and surfaces (at least 7:1 and 4.5:1), on_accent on accent at least 4.5:1.`;

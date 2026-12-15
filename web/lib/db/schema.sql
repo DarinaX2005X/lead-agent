@@ -102,6 +102,17 @@ create table if not exists studio_shots (
   primary key (slug, draft, width)
 );
 
+-- The studio's private design library, read at runtime and never part of the repository: reference
+-- sheets (images) and the design knowledge the models are given (texts). Loaded by a private script.
+create table if not exists studio_library (
+  name text primary key,
+  kind text not null,                -- sheet | example | knowledge
+  mime text,
+  bytes bytea,
+  body text,
+  updated_at timestamptz not null default now()
+);
+
 -- Every visitor's own answer on a proof page, one per browser: a later visitor can never overwrite the
 -- answer and contact the page already holds; the designer sees the others apart. Shown only to the designer.
 create table if not exists owner_answers (

@@ -58,8 +58,8 @@ export function layoutUser(i: StudioInput, understand: unknown, concepts: unknow
   return `${siteBlock(i, 12000)}\n\nWHAT THE SITE IS FOR, ITS SECTIONS\n${JSON.stringify(understand, null, 1)}\n\nTHE DIRECTIONS PROPOSED (choose one by its index)\n${concepts.map((c, n) => `${n}: ${JSON.stringify(c)}`).join("\n")}\n\nChoose and write the layout as the JSON.`;
 }
 
-export function buildUser(i: StudioInput, plan: { understand?: unknown; concept?: unknown; layout?: unknown }): string {
-  return `${siteBlock(i)}\n\nWHAT THE SITE IS FOR\n${JSON.stringify(plan.understand ?? null)}\n\nTHE DIRECTION\n${JSON.stringify(plan.concept ?? null)}\n\nTHE LAYOUT (build exactly this)\n${JSON.stringify(plan.layout ?? null, null, 1)}\n\nBuild the page now: the whole HTML document.`;
+export function buildUser(i: StudioInput, plan: { understand?: unknown; concept?: unknown; layout?: unknown; system?: unknown }): string {
+  return `${siteBlock(i)}\n\nWHAT THE SITE IS FOR\n${JSON.stringify(plan.understand ?? null)}\n\nTHE DIRECTION\n${JSON.stringify(plan.concept ?? null)}\n\nTHE LAYOUT (build exactly this)\n${JSON.stringify(plan.layout ?? null, null, 1)}\n\nTHE VISUAL SYSTEM (use exactly these colours, fonts, scale and photo treatment; they override any colours or fonts in the direction or layout)\n${JSON.stringify(plan.system ?? null, null, 1)}\n\nBuild the page now: the whole HTML document.`;
 }
 
 // The draft as the critic reads it: the stored template (slots, no values) as one document.

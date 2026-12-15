@@ -1,7 +1,7 @@
 // What the could-be studio has done for one pitch, as the proof page shows it. Pure and client-safe:
 // the stored steps hold only our own words (no Google Places content), so they can be shown as they are.
 
-export type StudioStage = "read" | "understand" | "concept" | "layout" | "direct" | "copy" | "render" | "review" | "revise" | "publish";
+export type StudioStage = "read" | "understand" | "moodboard" | "concept" | "layout" | "system" | "direct" | "copy" | "render" | "review" | "revise" | "publish";
 
 export type StudioStep = {
   stage: StudioStage;
@@ -22,8 +22,10 @@ export type StudioView = {
 const AHEAD: { stage: StudioStage; label: string }[] = [
   { stage: "read", label: "Reading their site: its pages, photos and what it holds" },
   { stage: "understand", label: "Working out what their site is for and what it holds" },
+  { stage: "moodboard", label: "Studying the studio's reference library for what fits them" },
   { stage: "concept", label: "Three art directors sketch directions at once" },
   { stage: "layout", label: "Choosing a direction and laying it out for three screens" },
+  { stage: "system", label: "Choosing their colours, type and photo treatment" },
   { stage: "copy", label: "Building the page with their own words and photos" },
   { stage: "render", label: "Rendering it in Chrome on three screens" },
   { stage: "review", label: "Three critics compare it with their site" },

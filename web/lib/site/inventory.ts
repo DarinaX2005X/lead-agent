@@ -6,6 +6,9 @@
 // a generated page places it only through its slot ({{t12}}, {{i3.price}}, {{m4}}), so their words reach
 // the page verbatim. Pure and client-safe.
 
+// Colours as measured from a screenshot: how light it is (0 to 1), the colours by area, the saturated ones.
+export type Palette = { light: number; field: string | null; top: { c: string; share: number }[]; saturated: { c: string; share: number }[] };
+
 export type InvBlock = { id: string; page: number; kind: string; text: string };
 export type InvItem = { id: string; page: number; group: string; title: string; text: string; price: string | null; img: string | null; href: string | null };
 export type InvTable = { id: string; page: number; heading: string; rows: string[][] };
@@ -58,6 +61,7 @@ export type GatherResult = {
   images: RawInv["images"];
   screenshot: string | null;
   today?: Record<string, string | null>; // today's first screen at 1440 and 768, JPEG base64
+  brand?: { page: Palette; header: Palette; logo: Palette | null } | null; // the colours their site paints with, measured
   sheet: { ids: string[]; broken: string[]; base64: string } | null;
 };
 
