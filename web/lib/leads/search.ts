@@ -11,7 +11,7 @@ import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
 import { directoryOf } from "@/lib/leads/directories";
-import { checkSite, findSite, knownBrands } from "@/lib/leads/verify";
+import { checkSite, findSite, knownBrands, type LookupBudget } from "@/lib/leads/verify";
 import type { SearchPlan } from "@/lib/leads/plan";
 import { placeDetails } from "@/lib/pitch/place";
 
@@ -88,6 +88,10 @@ function makeChecker(offer: Offer, msLeft: () => number) {
   const seen = new Map<string, Place>(); // one business often has two listings with the same site
   const checks: Promise<Scored>[] = [];
   let browserChecks = 3; // real-browser checks of server errors per search
+  // lookups for a business's real site per search: businesses looked up, and page fetches spent on it
+  // (a planned search checks up to a few hundred businesses; most need no lookup at all)
+  let lookups = 60;
+  const budget: LookupBudget = { fetches: 500 };
   const add = (p: Place) => {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
     const prev = seen.get(key);
@@ -102,7 +106,7 @@ function makeChecker(offer: Offer, msLeft: () => number) {
         // no website on the listing (or only a directory page): look for one under the business's name
         // before calling it a business without a site
         if (!p.website || directoryOf(p.website)) {
-          const own = await findSite(p.name, null, msLeft);
+          const own = lookups-- > 0 ? await findSite(p.name, null, msLeft, budget) : null;
           if (own) {
             signals = signals.filter((s) => s.id !== "no_website");
             signals.push(...scoreSite({ url: own.url, finalUrl: own.page.finalUrl, html: own.page.html, fetchError: own.page.error, httpStatus: own.page.status }).signals);
@@ -115,7 +119,8 @@ function makeChecker(offer: Offer, msLeft: () => number) {
           const failed = Boolean(page.error) || (page.status ?? 200) >= 400 || !page.html;
           const useBrowser = failed && (page.status ?? 0) >= 500 && browserChecks > 0;
           if (useBrowser) browserChecks--;
-          const site = failed ? await checkSite(p.website, p.name, page, msLeft, useBrowser) : null;
+          // past the lookup budget a failure is simply not checked further, so it says nothing
+          const site = failed ? (lookups-- > 0 ? await checkSite(p.website, p.name, page, msLeft, useBrowser, budget) : { url: p.website, page, movedFrom: null, html: null, status: page.status, error: page.error, unverified: true }) : null;
           if (!site?.unverified) {
             const url = site?.url ?? p.website;
             signals.push(...scoreSite({ url, finalUrl: site?.page.finalUrl ?? page.finalUrl, html: site ? site.html : page.html, fetchError: site ? site.error : page.error, httpStatus: site ? site.status : page.status }).signals);

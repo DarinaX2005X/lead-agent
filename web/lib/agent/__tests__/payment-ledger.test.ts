@@ -93,6 +93,14 @@ describe("payment registry", () => {
     assert.equal(n, 0);
   });
 
+  it("keeps the hourly cap when many ask at the same moment", async () => {
+    const n = async () => Number(((await db()`select count(*)::int as n from payment_quotes where agent = 'studio' and net = 'testnet' and created_at > now() - interval '1 hour'`) as { n: number }[])[0].n);
+    const cap = (await n()) + 2;
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) => issue("studio", who(`burst${i}`), price(), { aggregateCap: cap })));
+    assert.equal(results.filter((r) => !("error" in r)).length, 2);
+    assert.ok((await n()) <= cap);
+  });
+
   it("holds an expired quote's amount for a day, then reissues it", async () => {
     // (the pool counts only payable quotes; the hold is about the amount alone)
     const base = price();

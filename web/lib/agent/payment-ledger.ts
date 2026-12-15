@@ -145,11 +145,25 @@ export async function issueQuote(a: {
   for (let attempt = 0; attempt < 20; attempt++) {
     const amount = base + BigInt(randomInt(1, space + 1)) * TAG_UNIT;
     const reference = `${PREFIX[a.agent]}-${randomBytes(12).toString("hex")}`;
-    const rows = (await sql`
-      insert into payment_quotes (reference, agent, requester, net, amount_atto, expires_at)
-      values (${reference}, ${a.agent}, ${a.requester}, ${a.net}, ${amount.toString()}, now() + make_interval(secs => ${ttlS}))
-      on conflict do nothing
-      returning reference, extract(epoch from created_at)::float8 as created, extract(epoch from expires_at)::float8 as expires`) as { reference: string; created: number; expires: number }[];
+    // the hourly count and the insert in one transaction under a lock per agent and network, so
+    // parallel requests cannot all pass the cap
+    const cap = a.aggregateCap ?? QUOTES_PER_HOUR_ALL;
+    const [, inserted] = (await sql.transaction([
+      sql`select pg_advisory_xact_lock(hashtext(${`quotes:${a.agent}:${a.net}`}))`,
+      sql`
+        insert into payment_quotes (reference, agent, requester, net, amount_atto, expires_at)
+        select ${reference}, ${a.agent}, ${a.requester}, ${a.net}, ${amount.toString()}, now() + make_interval(secs => ${ttlS})
+        where (select count(*) from payment_quotes where agent = ${a.agent} and net = ${a.net} and created_at > now() - interval '1 hour') < ${cap}
+        on conflict do nothing
+        returning reference, extract(epoch from created_at)::float8 as created, extract(epoch from expires_at)::float8 as expires`,
+    ])) as [unknown, { reference: string; created: number; expires: number }[]];
+    const rows = inserted;
+    if (!rows[0]) {
+      // the cap, or an amount someone else holds: only the second is worth another try
+      const n = Number(((await sql`select count(*)::int as n from payment_quotes where agent = ${a.agent} and net = ${a.net} and created_at > now() - interval '1 hour'`) as { n: number }[])[0]?.n ?? 0);
+      if (n >= cap) break;
+      continue;
+    }
     if (rows[0]) return { reference: rows[0].reference, amountAtto: amount.toString(), fet: fmtFet(amount), baseFet: fmtFet(base), createdAt: rows[0].created, expiresAt: rows[0].expires, reused: false };
   }
   await giveBack(mine);

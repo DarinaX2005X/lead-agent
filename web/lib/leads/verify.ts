@@ -86,10 +86,11 @@ export function namesBusiness(page: PageFetch, name: string): boolean {
 
 // A business whose listing has no website (or only a directory page) may still have one: the same name on
 // the usual domains. Only a page that names the business counts.
-export async function findSite(name: string, countryTld: string | null, msLeft: () => number): Promise<{ url: string; page: PageFetch } | null> {
+export async function findSite(name: string, countryTld: string | null, msLeft: () => number, budget?: LookupBudget): Promise<{ url: string; page: PageFetch } | null> {
   if (msLeft() < 3500 || !nameWords(name).length) return null;
   const listed = countryTld ? `https://placeholder.${countryTld}` : "";
-  const urls = candidates(listed, name).filter((u) => !u.includes("placeholder"));
+  const urls = take(budget, candidates(listed, name).filter((u) => !u.includes("placeholder")));
+  if (!urls.length) return null;
   const found = await Promise.all(
     urls.map(async (u) => {
       const p = await fetchPage(u, { timeoutMs: Math.min(2500, msLeft() - 1500), maxBytes: 1_500_000 });
@@ -103,7 +104,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // The site to judge for a business, with failures confirmed. `msLeft` keeps it inside the caller's budget;
 // `browser` says whether a Luxor check may be spent on this one.
-export async function checkSite(listed: string, name: string, first: PageFetch, msLeft: () => number, browser: boolean): Promise<SiteCheck> {
+// How many extra page fetches a whole search may spend looking for businesses' real sites.
+export type LookupBudget = { fetches: number };
+
+const take = (budget: LookupBudget | undefined, urls: string[]) => {
+  if (!budget) return urls;
+  const n = Math.max(0, Math.min(urls.length, budget.fetches));
+  budget.fetches -= n;
+  return urls.slice(0, n);
+};
+
+export async function checkSite(listed: string, name: string, first: PageFetch, msLeft: () => number, browser: boolean, budget?: LookupBudget): Promise<SiteCheck> {
   const done = (url: string, page: PageFetch, movedFrom: string | null, extra: Partial<SiteCheck> = {}): SiteCheck => ({
     url,
     page,
@@ -119,7 +130,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
 
   // 1. once more, for a blip (not for a name that does not resolve)
   let page = first;
-  if (first.error !== "dns_failed" && msLeft() > 4000) {
+  if (first.error !== "dns_failed" && msLeft() > 4000 && take(budget, [listed]).length) {
     await sleep(800);
     const again = await fetchPage(listed, { timeoutMs: Math.min(3500, msLeft() - 2500), maxBytes: 1_500_000 });
     if (!failed(again)) return done(listed, again, null);
@@ -129,7 +140,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   // 2. the business's current site under another domain
   if (msLeft() > 3500) {
     const found = await Promise.all(
-      candidates(listed, name).map(async (u) => {
+      take(budget, candidates(listed, name)).map(async (u) => {
         const p = await fetchPage(u, { timeoutMs: Math.min(2500, msLeft() - 1500), maxBytes: 1_500_000 });
         return namesBusiness(p, name) ? { u: p.finalUrl || u, p } : null;
       }),
@@ -157,17 +168,20 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
 // site lives elsewhere and blocks automated visits. One model call over the names: those that are part of
 // a larger national or international organisation are not businesses without a website.
 export async function knownBrands(names: string[], timeoutMs = 3500): Promise<Set<string>> {
-  if (!names.length) return new Set();
+  const list = names.slice(0, 40);
+  if (!list.length) return new Set();
   try {
-    const out = await chatJson<{ brands?: unknown }>({
+    const out = await chatJson<{ large?: unknown }>({
       system:
-        'You get a list of business names from Google Maps listings that show no website. Return ONLY JSON {"brands": [names]} with the names that are an office, branch or franchise of a larger national or international company or organisation that certainly has its own website (for example "EPAM Systems", "S&P Global", "McDonald\'s", "Kaspi Bank"). Leave out independent local businesses. Copy names exactly.',
-      user: JSON.stringify(names.slice(0, 40)),
-      maxTokens: 400,
+        'You get a numbered list of business names from Google Maps listings that show no website. For each, decide whether it is an office, branch or franchise of a larger national or international company or organisation that certainly has its own website somewhere (for example "EPAM Systems", "S&P Global", "McDonald\'s", "Kaspi.kz", "Deloitte"). Independent local businesses are not. Return ONLY JSON {"large": [numbers]} with the numbers of the large ones; an empty list if none.',
+      user: list.map((n, i) => `${i + 1}. ${n}`).join("\n"),
+      maxTokens: 200,
       timeoutMs,
     });
-    return new Set((Array.isArray(out.brands) ? out.brands : []).map((x) => String(x)));
-  } catch {
+    const picked = (Array.isArray(out.large) ? out.large : []).map((x) => Number(x)).filter((i) => Number.isInteger(i) && i >= 1 && i <= list.length);
+    return new Set(picked.map((i) => list[i - 1]));
+  } catch (e) {
+    console.error("knownBrands failed", (e as Error).message);
     return new Set();
   }
 }
