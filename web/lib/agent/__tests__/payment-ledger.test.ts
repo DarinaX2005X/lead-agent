@@ -13,9 +13,9 @@ const hash = () => randomBytes(32).toString("hex").toUpperCase();
 const run = randomBytes(4).toString("hex");
 const who = (n: number | string) => `test:ledger:${run}:${n}`;
 const price = () => `${5000 + Math.floor(Math.random() * 90000)}`; // a price of its own for each test
-type Opts = { tagSpace?: number; poolCap?: number; ttlS?: number };
+type Opts = { tagSpace?: number; poolCap?: number; ttlS?: number; aggregateCap?: number };
 const issue = async (agent: "frontage" | "auditor" | "studio", requester: string, baseFet: string, o: Opts = {}) =>
-  issueQuote({ agent, requester, net: "testnet", baseFet, ttlS: o.ttlS ?? 1800, tagSpace: o.tagSpace, poolCap: o.poolCap });
+  issueQuote({ agent, requester, net: "testnet", baseFet, ttlS: o.ttlS ?? 1800, tagSpace: o.tagSpace, poolCap: o.poolCap, aggregateCap: o.aggregateCap });
 const ok = (q: Issued | { error: string }): Issued => {
   assert.ok(!("error" in q), JSON.stringify(q));
   return q as Issued;
@@ -79,6 +79,14 @@ describe("payment registry", () => {
     ok(await issue("auditor", who("x2"), base, { poolCap: 3 }));
     ok(await issue("auditor", who("x3"), base, { poolCap: 3 }));
     assert.deepEqual(await issue("auditor", who("x4"), base, { poolCap: 3 }), { error: "busy" }); // whoever asks
+    // an expired quote no longer counts against the pool (its amount stays held for the grace period)
+    await db()`update payment_quotes set expires_at = now() - interval '1 minute' where reference = ${first.reference}`;
+    ok(await issue("auditor", who("x4"), base, { poolCap: 3 }));
+  });
+
+  it("limits new quotes from everyone together", async () => {
+    // a cap below what this agent and network have already issued today: busy, whoever asks
+    assert.deepEqual(await issue("frontage", who("agg"), price(), { aggregateCap: 1 }), { error: "busy" });
   });
 
   it("shortens new quotes when the pool is under pressure", async () => {
@@ -90,6 +98,7 @@ describe("payment registry", () => {
   });
 
   it("holds an expired quote's amount for a day, then reissues it", async () => {
+    // (the pool counts only payable quotes; the hold is about the amount alone)
     const base = price();
     const one = (r: string) => issue("studio", who(r), base, { tagSpace: 1 });
     const a = ok(await one("e1"));

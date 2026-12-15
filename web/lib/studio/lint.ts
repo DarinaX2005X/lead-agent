@@ -19,6 +19,41 @@ function ownText(body: string): string[] {
     .filter((t) => t.length > 1 && /[a-z]/i.test(t));
 }
 
+// A sentence of the model's own: more than six words whose runs of three words are mostly not in their text.
+function ownSentenceTest(source: string): (t: string) => boolean {
+  const words = (t: string) => t.toLowerCase().match(/[a-z0-9$£€.%']+/g) ?? [];
+  const tri = (w: string[]) => w.slice(0, -2).map((_, i) => w.slice(i, i + 3).join(" "));
+  const srcTri = new Set(tri(words(source)));
+  return (t: string) => {
+    const w = words(t);
+    if (w.length <= 6) return false;
+    const g = tri(w);
+    return g.filter((x) => srcTri.has(x)).length / g.length < 0.75;
+  };
+}
+
+// The last guard before a page is published: any text the model wrote that is not their wording and
+// longer than a label is taken out (the slots in the same text stay), so no invented sentence is shown.
+export function stripOwnCopy(tpl: PageTemplate, source: string): { tpl: PageTemplate; removed: string[] } {
+  const notTheirs = ownSentenceTest(source);
+  const removed: string[] = [];
+  const parts = tpl.body.split(/(<svg[\s\S]*?<\/svg>)/i);
+  const body = parts
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(/>([^<]+)</g, (m, text: string) => {
+            const own = text.replace(/\{\{[^}]+\}\}/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
+            if (!own || !notTheirs(own)) return m;
+            removed.push(own);
+            const slots = text.match(/\{\{[^}]+\}\}/g) ?? [];
+            return `>${slots.join(" ")}<`;
+          }),
+    )
+    .join("");
+  return { tpl: { ...tpl, body }, removed };
+}
+
 export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, primaryIds: string[] = []): Finding[] {
   const f: Finding[] = [];
   const add = (id: string, level: Finding["level"], weight: number, text: string, detail = text) => f.push({ id, level, weight, text, detail });
@@ -72,16 +107,9 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
   if (hype && !norm(source).includes(norm(hype[0]))) add("lint:hype", "fix", 3, "A hype word their own site does not use", `"${hype[0]}" is not in their own text`);
   // words that are not theirs: a label of your own is short; anything longer must be their own wording
   // (its runs of three words found in their text), not their facts recombined into a new sentence
-  const words = (t: string) => t.toLowerCase().match(/[a-z0-9$£€.%']+/g) ?? [];
-  const tri = (w: string[]) => w.slice(0, -2).map((_, i) => w.slice(i, i + 3).join(" "));
-  const srcTri = new Set(tri(words(source)));
-  const long = texts.filter((t) => {
-    const w = words(t);
-    if (w.length <= 6) return false;
-    const g = tri(w);
-    return g.filter((x) => srcTri.has(x)).length / g.length < 0.75;
-  });
-  if (long.length) add("lint:copy", "fix", 6, "Sentences on the page that are not their own words", `sentences written for the page instead of taken from their site: ${long.slice(0, 3).map((t) => `"${t.slice(0, 80)}"`).join("; ")}; place their own block with {{tN}} or keep labels to 5 words`);
+  const notTheirs = ownSentenceTest(source);
+  const long = texts.filter(notTheirs);
+  if (long.length) add("lint:copy", "block", 8, "Sentences on the page that are not their own words", `sentences written for the page instead of taken from their site (replace each with one of their text blocks {{tN}}, or cut it to a label of at most 5 words): ${long.slice(0, 8).map((t) => `"${t.slice(0, 100)}"`).join("; ")}`);
   const bad: string[] = [];
   for (const t of texts) {
     for (const n of t.match(/\d[\d,.:]*/g) ?? []) {

@@ -27,7 +27,7 @@ import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySour
 import { gatherSite } from "@/lib/site/gather";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
-import { coverageFindings, coverageOf, lintPage } from "./lint";
+import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
@@ -37,7 +37,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|contrast|h1|images/; // measured faults that block publishing
+const HARD = /overflow|offscreen|overlap|contrast|h1|images|lint:copy/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -574,6 +574,14 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
   st.steps.push({ stage: "publish", round: pick.n, label: pick.rendered ? `Showing draft ${pick.n}, the one that measured best` : "Showing the page", state: "done", at: new Date().toISOString() });
   await save(c);
   const spec = structuredClone(pick.spec);
+  // no sentence the model wrote itself is published: what the repair could not replace is taken out
+  if (spec.page) {
+    const { tpl, removed } = stripOwnCopy(spec.page, c.source);
+    if (removed.length) {
+      console.log("studio removed own copy", c.slug, removed.length);
+      spec.page = tpl;
+    }
+  }
   const n = pick.numbers as { height?: number; heights?: Record<string, number> } | undefined;
   if (spec.page && n?.height) spec.page.height = n.height;
   if (spec.page && n?.heights) spec.page.heights = n.heights;

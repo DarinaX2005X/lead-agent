@@ -56,7 +56,7 @@ class RecordedMainnet(unittest.TestCase):
         amount = fet(coins["afet"])
         before = t["time"] - 60
         self.assertEqual(self.check(t, amount, to, "100516366", before), (True, "verified"))
-        self.assertTrue(self.check(t, "8000", to, "100516366", before)[0])  # paying more is fine with a memo
+        self.assertFalse(self.check(t, "8000", to, "100516366", before)[0])  # only the exact amount, memo or not
         self.assertTrue(self.check(t, amount, to, "100516366", before, expires=t["time"] + 600)[0])
         fails = {
             "wrong memo": self.check(t, amount, to, "fr-" + "0" * 24, before),
@@ -110,7 +110,7 @@ class RecordedMainnet(unittest.TestCase):
         two["tx"]["body"]["messages"].append(second)
         t2 = payments.parse_lcd_tx(two)
         self.assertEqual(len(t2["sends"]), 2)
-        self.assertTrue(self.check(t2, fet(2 * half), to, "100516366", t2["time"] - 60)[0])  # both count
+        self.assertTrue(self.check(t2, fet(2 * half), to, "100516366", t2["time"] - 60)[0])  # both sends count toward the amount
         self.assertFalse(self.check(t2, fet(2 * half + 1), to, "100516366", t2["time"] - 60)[0])
 
 

@@ -82,13 +82,14 @@ const PREFIX: Record<PayingAgent, string> = { frontage: "fr", auditor: "au", stu
 // values, seven decimals; a wallet that rounds is handled by the near-miss check). An amount is unique
 // among held quotes (the partial unique index), and a quote holds its amount while it can be paid and for
 // GRACE after it expires, so a late payment never matches someone else's new quote. Limits that do not
-// depend on who asks: at most POOL_CAP held quotes per network and price (past half of it, new quotes live
-// SHORT_TTL_S instead of their usual time); per requester: one open quote per agent (asking again returns
-// it) and QUOTES_PER_DAY new quotes a day.
+// depend on who asks: at most POOL_CAP payable quotes per network and price (past half of it, new quotes
+// live SHORT_TTL_S instead of their usual time) and QUOTES_PER_DAY_ALL new quotes per agent and network a
+// day; per requester: one open quote per agent (asking again returns it) and QUOTES_PER_DAY a day.
 export const TAG_SPACE = 999_999;
 export const POOL_CAP = 20_000;
 export const SHORT_TTL_S = 600;
 export const QUOTES_PER_DAY = 12;
+export const QUOTES_PER_DAY_ALL = 2_000; // new quotes per agent and network a day, from everyone together
 const GRACE = "24 hours";
 
 export type Issued = { reference: string; amountAtto: string; fet: string; baseFet: string; createdAt: number; expiresAt: number; reused: boolean };
@@ -101,6 +102,7 @@ export async function issueQuote(a: {
   ttlS: number;
   tagSpace?: number; // smaller only in tests
   poolCap?: number; // smaller only in tests
+  aggregateCap?: number; // smaller only in tests
 }): Promise<Issued | { error: "rate_limited" | "busy" }> {
   await ensure();
   const sql = db();
@@ -120,12 +122,15 @@ export async function issueQuote(a: {
     const amount = BigInt(open[0].amount_atto);
     return { reference: open[0].reference, amountAtto: open[0].amount_atto, fet: fmtFet(amount), baseFet: fmtFet(base), createdAt: open[0].created, expiresAt: open[0].expires, reused: true };
   }
-  const held = Number(
-    ((await sql`select count(*)::int as n from payment_quotes where held and net = ${a.net} and amount_atto > ${base.toString()} and amount_atto < ${top.toString()}`) as { n: number }[])[0]?.n ?? 0,
+  // the pool counts quotes that can still be paid; the grace hold only keeps their amounts unique
+  const payable = Number(
+    ((await sql`select count(*)::int as n from payment_quotes where held and paid_tx is null and expires_at > now() and net = ${a.net} and amount_atto > ${base.toString()} and amount_atto < ${top.toString()}`) as { n: number }[])[0]?.n ?? 0,
   );
-  if (held >= Math.min(cap, space)) return { error: "busy" };
+  if (payable >= Math.min(cap, space)) return { error: "busy" };
+  // per requester, and for everyone together (whoever asks)
   if (!(await takeQuota(`quote:${a.agent}:${a.requester}`, QUOTES_PER_DAY))) return { error: "rate_limited" };
-  const ttlS = held * 2 >= cap ? Math.min(a.ttlS, SHORT_TTL_S) : a.ttlS;
+  if (!(await takeQuota(`quotes:${a.agent}:${a.net}`, a.aggregateCap ?? QUOTES_PER_DAY_ALL))) return { error: "busy" };
+  const ttlS = payable * 2 >= cap ? Math.min(a.ttlS, SHORT_TTL_S) : a.ttlS;
   for (let attempt = 0; attempt < 20; attempt++) {
     const amount = base + BigInt(randomInt(1, space + 1)) * TAG_UNIT;
     const reference = `${PREFIX[a.agent]}-${randomBytes(12).toString("hex")}`;

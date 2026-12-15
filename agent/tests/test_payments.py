@@ -34,7 +34,7 @@ class CheckTransfer(unittest.TestCase):
 
     def test_valid_payment(self):
         self.assertEqual(self.check(tx()), (True, "verified"))
-        self.assertTrue(self.check(tx(amount="0.75"))[0])  # with the memo, paying more is fine
+        self.assertFalse(self.check(tx(amount="0.75"))[0])  # only the exact amount is credited, memo or not
 
     def test_wrong_memo(self):
         self.assertFalse(self.check(tx(memo="studio-other"))[0])
@@ -44,6 +44,7 @@ class CheckTransfer(unittest.TestCase):
         self.assertTrue(self.check(tx(memo=""))[0])
         self.assertFalse(self.check(tx(memo="", amount="0.75"))[0])
         self.assertFalse(self.check(tx(memo="", amount="0.4999"))[0])
+        self.assertEqual(self.check(tx(memo="", amount="0.5000001"))[1], payments.EXACT_MISS)
 
     def test_transfer_older_than_the_request_or_after_expiry(self):
         ok, why = self.check(tx(when=ASKED - 3600))

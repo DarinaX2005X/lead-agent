@@ -173,7 +173,6 @@ class PackConversation(unittest.TestCase):
         self.patches = [
             (payments, "issue", self.reg.issue),
             (payments, "claim", self.reg.claim),
-            (payments, "near_quotes", self.reg.near),
             (payments, "record_review", self.reg.review),
             (payments, "fetch_tx", self.chain.fetch),
             (payments, "_fetch_rate", lambda: self.rate),
@@ -240,8 +239,10 @@ class PackConversation(unittest.TestCase):
         self.assertNotEqual(req_u.accepted_funds[0].amount, req_v.accepted_funds[0].amount)
         tx_u = self.chain.transfer(RECEIVE, payments.to_atto(req_u.accepted_funds[0].amount))  # U pays, no memo
         # V tries U's transfer, on U's reference and on its own
-        self.assertTrue(of(self.pay(V, req_u, tx_u), CancelPayment))
-        self.assertTrue(of(self.pay(V, req_v, tx_u), CancelPayment))
+        self.assertTrue(of(self.pay(V, req_u, tx_u), CancelPayment))  # not V's request
+        c = self.pay(V, req_v, tx_u)  # on V's own request: not exact for it, so held for review, owned by nobody
+        self.assertFalse(of(c, CompletePayment))
+        self.assertNotIn(tx_u, self.reg.claims)
         # U's own commit goes through and the waiting proof page starts
         c = self.pay(U, req_u, tx_u)
         self.assertTrue(of(c, CompletePayment))
@@ -255,7 +256,9 @@ class PackConversation(unittest.TestCase):
         _o, _c, req = self.buy(U)
         amount = payments.to_atto(req.accepted_funds[0].amount)
         old = self.chain.transfer(RECEIVE, amount, memo=req.reference, when=time.time() - 3600)
-        self.assertTrue(of(self.pay(U, req, old), CancelPayment))
+        c = self.pay(U, req, old)  # older than the quote: not credited, written down
+        self.assertFalse(of(c, CompletePayment))
+        self.assertNotIn(old, self.reg.claims)
         late = self.chain.transfer(RECEIVE, amount, when=time.time() + payments.QUOTE_TTL_S + 600)
         c = self.pay(U, req, late)  # paid after the quote expired: held for review, never silently refused
         self.assertFalse(of(c, CancelPayment) or of(c, CompletePayment))
@@ -284,53 +287,48 @@ class PackConversation(unittest.TestCase):
             areq = of(ac, RequestPayment)[0]
             ac2 = Ctx("agent1qauditor", astore)
             self.run_(auditor.on_commit(ac2, U, commit(areq, tx)))
-            self.assertTrue(of(ac2, CancelPayment))
+            self.assertFalse(of(ac2, CompletePayment))  # never credited twice
+            self.assertEqual(self.reg.claims[tx.upper()][0], "frontage")
         finally:
             auditor.audit = saved
 
 
-class RoundingWallets(PackConversation):
-    """Wallets that round the amount, and attempts to use someone else's transfer."""
+class NotExact(PackConversation):
+    """Only an exact match is credited; every other real transfer is held for review, owned by nobody."""
 
     def rounded(self, amount_fet, decimals=4):
         unit = 10 ** (18 - decimals)
         return round(payments.to_atto(amount_fet) / unit) * unit
 
-    def test_rounded_payment_matching_one_quote_is_credited(self):
-        _o, _c, req = self.buy(U)
-        tx = self.chain.transfer(RECEIVE, self.rounded(req.accepted_funds[0].amount))
-        c = self.pay(U, req, tx)
-        self.assertTrue(of(c, CompletePayment))
-        self.assertEqual(self.store.get(f"u:{U}")["credits"], 9)
-
-    def test_ambiguous_rounded_payment_is_held_not_claimed(self):
-        self.reg.tag = 1
-        _o, _c, req_u = self.buy(U)
-        self.reg.tag = 2  # V's quote differs only in the 7th decimal: the same at 4 decimals
-        _o, _c, req_v = self.buy(V)
-        tx = self.chain.transfer(RECEIVE, self.rounded(req_u.accepted_funds[0].amount))
-        c = self.pay(U, req_u, tx)
+    def held(self, c, tx):
         self.assertFalse(of(c, CompletePayment) or of(c, CancelPayment))
         self.assertIn("held for a manual check", texts(c))
-        self.assertEqual(self.reg.reviews[0][2].__len__(), 2)
-        self.assertNotIn(tx, self.reg.claims)  # nobody owns it
+        self.assertNotIn(tx, self.reg.claims)
+
+    def test_rounded_payment_is_held_not_credited(self):
+        _o, _c, req = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, self.rounded(req.accepted_funds[0].amount))
+        self.held(self.pay(U, req, tx), tx)
+        self.assertIsNone(self.store.get(f"u:{U}").get("credits"))
+        self.assertEqual(self.reg.reviews[0][0], tx)
+
+    def test_someone_elses_payment_cannot_be_hijacked(self):
+        _o, _c, req_v = self.buy(V)
+        _o, _c, req_u = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, payments.to_atto(req_v.accepted_funds[0].amount))  # V pays exactly
+        self.held(self.pay(U, req_u, tx), tx)  # U submits it first, on U's own request: held, not U's
+        self.assertTrue(of(self.pay(V, req_v, tx), CompletePayment))  # V's exact claim still wins
         self.assertIsNone(self.store.get(f"u:{U}").get("credits"))
 
-    def test_someone_elses_rounded_payment_cannot_be_hijacked(self):
-        _o, _c, req_v = self.buy(V)
-        _o, _c, req_u = self.buy(U)
-        tx = self.chain.transfer(RECEIVE, self.rounded(req_v.accepted_funds[0].amount))  # V pays, rounded
-        hijack = self.pay(U, req_u, tx)  # U submits V's transfer first, on U's own request
-        self.assertTrue(of(hijack, CancelPayment))
-        self.assertNotIn(tx, self.reg.claims)
-        self.assertTrue(of(self.pay(V, req_v, tx), CompletePayment))  # V still gets it
+    def test_late_payment_is_held(self):
+        _o, _c, req = self.buy(U)
+        tx = self.chain.transfer(RECEIVE, payments.to_atto(req.accepted_funds[0].amount), when=time.time() + payments.QUOTE_TTL_S + 600)
+        self.held(self.pay(U, req, tx), tx)
 
-    def test_exact_amount_of_another_quote_is_refused(self):
-        _o, _c, req_v = self.buy(V)
-        _o, _c, req_u = self.buy(U)
-        tx = self.chain.transfer(RECEIVE, payments.to_atto(req_v.accepted_funds[0].amount))
-        self.assertTrue(of(self.pay(U, req_u, tx), CancelPayment))
-        self.assertTrue(of(self.pay(V, req_v, tx), CompletePayment))
+    def test_transfer_to_another_wallet_is_refused(self):
+        _o, _c, req = self.buy(U)
+        tx = self.chain.transfer("fetch1aayp9dv6yv789pq2yv3vj3cfdsh830uc9qkcxy", payments.to_atto(req.accepted_funds[0].amount))
+        self.assertTrue(of(self.pay(U, req, tx), CancelPayment))
 
     def test_registry_busy_is_said_plainly(self):
         self.reg.issue = lambda *a, **k: {"error": "busy"}
