@@ -41,6 +41,10 @@ describe("places", () => {
     assert.doesNotMatch(out.tpl.body, /San Diego/);
     assert.match(out.tpl.body, /Phoenix plumbing/);
   });
+  it("flags an invented number even when its digit appears inside another number", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Burst pipe at 2am?</h2>" };
+    assert.equal(lintPage(page, { name: "x" }, "Open 24/7 for emergencies.").find((f) => f.id === "lint:invented")?.level, "block");
+  });
   it("takes out a short text of its own with an invented number", () => {
     const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Burst pipe at 2am?</h2><h2>Open 24/7</h2>" };
     const out = stripOwnCopy(page, "All Aloha Plumbing. Open 24/7 for emergencies.");

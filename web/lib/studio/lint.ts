@@ -129,7 +129,8 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
   for (const t of texts) {
     for (const n of t.match(/\d[\d,.:]*/g) ?? []) {
       const bare = n.replace(/[,.:]+$/, "");
-      if (!src.includes(bare)) bad.push(bare);
+      // a whole number of theirs, not a digit that happens to sit inside another number
+      if (!new RegExp(`(?<![\\d])${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\d])`).test(src)) bad.push(bare);
     }
     for (const w of t.match(NUM_WORDS) ?? []) if (!norm(source).includes(w.toLowerCase())) bad.push(w);
   }
