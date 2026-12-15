@@ -52,10 +52,10 @@ export function Footer() {
               </TextLink>
             </li>
             <li>
-              <TextLink href="#how">How it works</TextLink>
+              <TextLink href="/#how">How it works</TextLink>
             </li>
             <li>
-              <TextLink href="#proofs">Real proof pages</TextLink>
+              <TextLink href="/work">Redesigns for real businesses</TextLink>
             </li>
             <li>
               <TextLink href={`/p/${HERO_SLUG}`}>One proof page, start to end</TextLink>

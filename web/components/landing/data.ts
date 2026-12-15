@@ -21,6 +21,7 @@ export type LandingProof = {
   name: string;
   host: string;
   shot: string | null; // our own capture route; null when there is no site to show
+  couldShot: string | null; // the published could-be page's first phone screen as the studio's Chrome rendered it
   snags: Snag[];
   finding: { title: string; fact: string; meaning: string } | null;
   couldBe: CouldBeData;
@@ -66,6 +67,7 @@ function proofOf(p: PitchRow, place: PlaceDetails | null): LandingProof {
     name,
     host: hostOf(p.site_url),
     shot: ready ? `/p/${p.slug}/shot.jpg` : null,
+    couldShot: p.couldbe_status === "ready" ? `/p/${p.slug}/could-be/shot.jpg` : null,
     snags,
     finding: top ? { title: top.title, fact: top.fact, meaning: top.meaning } : null,
     couldBe: {
@@ -138,6 +140,7 @@ export async function loadLanding(): Promise<LandingData> {
   return {
     hero: hero?.proof ?? null,
     search,
-    proofs: rest.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => x.proof),
+    // a before-and-after needs a before: a business that had no site stays out of the gallery
+    proofs: rest.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((x) => x.proof).filter((p) => p.kind === "site"),
   };
 }

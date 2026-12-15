@@ -46,9 +46,13 @@ export function Hero({ proof }: { proof: LandingProof | null }) {
             <div className="lp-hero__could">
               <p className="lp-hero__tag lp-hero__tag--could ft-sign-s">Could be</p>
               <Phone light="lit" scale={0.74} label={`${proof.name} rebuilt from its own details`}>
-                <div className="lp-inert" inert>
-                  <CouldBe data={proof.couldBe} spec={proof.spec} />
-                </div>
+                {proof.couldShot ? (
+                  <img className="ft-screen__today" src={proof.couldShot} alt="" />
+                ) : (
+                  <div className="lp-inert" inert>
+                    <CouldBe data={proof.couldBe} spec={proof.spec} />
+                  </div>
+                )}
               </Phone>
             </div>
             <p className="lp-hero__tag lp-hero__tag--today ft-sign-s">Today</p>

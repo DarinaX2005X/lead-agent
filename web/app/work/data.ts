@@ -1,13 +1,14 @@
-// The gallery's records: the landing's showcase pitches (HERO_SLUG, then PROOF_SLUGS), each with its
-// site as Chrome captured it and the redesign the studio built. Read live on every request, never cached,
+// The gallery's records: only the hand-picked showcase (config SHOWCASE_SLUGS), never the latest pitches,
+// because a real user's proof page is theirs. Each comes with its site as Chrome captured it and the
+// redesign the studio built; a business that had no site stays out (a before-and-after needs a before). Read live on every request, never cached,
 // because the Google photo URLs inside the redesign data expire; one broken pitch drops only its own item.
 //
 // Built with Shelled (app.shelled.ai, project "Public Gallery Page At Work", signed-in session): Shelled
 // wrote this loader from the data contract I gave it and typechecked it against typed stand-ins of these
-// modules. Imported unchanged except for this header, line breaks and an unused PitchRow type import
-// that lint rejects.
+// modules. Changed since: the slug list is the curated SHOWCASE_SLUGS and a business without a site is
+// skipped (the owner's call); also an unused PitchRow type import that lint rejects is gone.
 import "server-only";
-import { HERO_SLUG, PROOF_SLUGS } from "@/components/landing/config";
+import { SHOWCASE_SLUGS } from "@/components/landing/config";
 import { getPitch, viewWidths } from "@/lib/pitch/store";
 import { placeDetails } from "@/lib/pitch/place";
 import { businessName, pageDataFor } from "@/lib/studio/data";
@@ -31,11 +32,11 @@ export type WorkItem = {
   devices: boolean;
 };
 
-const slugs = [HERO_SLUG, ...PROOF_SLUGS] as const;
+const slugs = SHOWCASE_SLUGS;
 
 async function loadOne(slug: string): Promise<WorkItem | null> {
   const row = await getPitch(slug).catch(() => null);
-  if (!row || row.removed_at || row.couldbe_status !== "ready") return null;
+  if (!row || row.removed_at || row.kind !== "site" || row.couldbe_status !== "ready") return null;
   const spec = parseCouldBeSpec(row.couldbe);
   if (!spec) return null;
   const place = await placeDetails(row.place_id, 4000).catch(() => null);

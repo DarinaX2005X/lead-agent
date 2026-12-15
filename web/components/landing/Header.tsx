@@ -1,25 +1,25 @@
 // The pinned header: a strip of the press-blue table that stays over everything passing under it.
 // At the top it is part of the opening; once the opening has scrolled away it takes the table's deeper
-// blue and its shadow falls on what passes below (data-scrolled, set by LandingLife).
+// blue and its shadow falls on what passes below (data-scrolled, set by LandingLife). The same header
+// stands on /work, so its links are site addresses, not anchors of one page.
+import Link from "next/link";
 import { ButtonLink } from "@/components/ui/Button";
 import { Logo } from "@/components/ui/Mark";
 import { AGENT_URL } from "./config";
 
-export function Header() {
+// `solid`: a page without the landing's opening (/work) keeps the deep strip from the start.
+export function Header({ current, solid }: { current?: "work"; solid?: boolean }) {
   return (
-    <header className="lp-head" data-scrolled="false">
+    <header className="lp-head" data-scrolled={solid ? "true" : "false"}>
       <div className="lp-wrap lp-head__row">
-        <a className="lp-head__home" href="#top" aria-label="Frontage, back to the top">
+        <Link className="lp-head__home" href="/" aria-label="Frontage, home">
           <Logo size={26} />
-        </a>
+        </Link>
         <nav className="lp-head__nav" aria-label="Site">
-          <ButtonLink href="#how" variant="quiet" size="s">
+          <ButtonLink href="/#how" variant="quiet" size="s">
             How it works
           </ButtonLink>
-          <ButtonLink href="#proofs" variant="quiet" size="s">
-            Real proof pages
-          </ButtonLink>
-          <ButtonLink href="/work" variant="quiet" size="s">
+          <ButtonLink href="/work" variant="quiet" size="s" aria-current={current === "work" ? "page" : undefined}>
             Redesigns
           </ButtonLink>
         </nav>
