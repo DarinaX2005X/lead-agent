@@ -37,7 +37,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|contrast|h1|images|lint:copy/; // faults that block publishing
+const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];

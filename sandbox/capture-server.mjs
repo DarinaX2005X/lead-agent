@@ -496,6 +496,27 @@ function foldPass(width) {
     if (!meant) offscreen.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || "").slice(0, 40), px: Math.round(Math.max(r.right - W, -r.left)), text: short(t, 40) });
   }
 
+  // text touching the screen edge: a line of text that sits inside the screen but within 8 px of its left
+  // or right edge (text needs side margins; a scrolled row's items cut by the edge are left alone)
+  const edge = [];
+  {
+    const tw4 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = tw4.nextNode(); n && edge.length < 6; n = tw4.nextNode()) {
+      const t = n.textContent.trim();
+      const el = n.parentElement;
+      if (t.length < 2 || !el || !visible(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) {
+        if (r.width < 2 || r.height < 2 || r.left < 0 || r.right > W) continue;
+        if (r.left < 8 || r.right > W - 8) {
+          edge.push({ text: short(t, 30), side: r.left < 8 ? "left" : "right", px: Math.round(r.left < 8 ? r.left : W - r.right), y: Math.round(r.top + window.scrollY) });
+          break;
+        }
+      }
+    }
+  }
+
   // texts that collide: two runs of text of different elements whose glyph boxes overlap on screen
   // (a large headline running into the phone number or the navigation)
   const overlaps = [];
@@ -600,6 +621,7 @@ function foldPass(width) {
     overflow,
     offscreen,
     overlaps,
+    edge,
     clipped,
     clamped,
     brokenWords: broken,

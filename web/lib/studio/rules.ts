@@ -80,6 +80,7 @@ export const TECH = `Technical contract (hard, checked by machine):
 - Images only through slots: <img src="{{m4}}">, <img src="{{i3.img}}">, <img src="{{g1}}">, with width and height attributes or aspect-ratio in CSS, and loading="lazy" below the first screen.
 - Exactly one <h1>. Mark the page's main action link with data-primary.
 - On touch widths (390 and 768) every link is at least 44 px tall and wide.
+- Every text has side margins: nothing closer than 16 px to the screen's left or right edge on a phone (measured at every width), including the header, navigation rows and captions.
 - Every text at least 4.5:1 against what is behind it (3:1 at 24 px and larger), including text over photos. Body text 16 px or more, nothing a visitor needs under 14 px, line-height about 1.5 for reading text.
 - Phone numbers and prices never break across lines (white-space: nowrap), and therefore are sized to fit: clamp() so they fit at 390. Texts never overlap each other at any width (measured). Long values must not break the layout: a name can be 40 characters, a text block 600, a review 300 (clamp long text with -webkit-line-clamp).
 - Inside a flex or grid container the space between a text and an element beside it disappears: use gap. font-variant-numeric: tabular-nums only on elements holding figures.
