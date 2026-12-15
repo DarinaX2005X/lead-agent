@@ -41,6 +41,12 @@ describe("places", () => {
     assert.doesNotMatch(out.tpl.body, /San Diego/);
     assert.match(out.tpl.body, /Phoenix plumbing/);
   });
+  it("takes out a short text of its own with an invented number", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Burst pipe at 2am?</h2><h2>Open 24/7</h2>" };
+    const out = stripOwnCopy(page, "All Aloha Plumbing. Open 24/7 for emergencies.");
+    assert.doesNotMatch(out.tpl.body, /2am/);
+    assert.match(out.tpl.body, /Open 24\/7/);
+  });
   it("lets a page name where they are", () => {
     const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Phoenix plumbing</h2>" };
     assert.equal(lintPage(page, { name: "All Aloha" }, "All Aloha Plumbing in Phoenix, Arizona.").find((x) => x.id === "lint:place"), undefined);

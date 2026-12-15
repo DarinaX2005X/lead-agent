@@ -15,7 +15,9 @@ import { inventorySlots, parseInventory } from "@/lib/site/inventory";
 
 export function businessName(p: PitchRow, place: PlaceDetails | null): string {
   const inv = parseInventory(p.inventory);
-  return place?.name ?? inv?.name ?? p.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() ?? (hostOf(p.site_url) || "Your business");
+  // a not-found or firewall page's title is never their name
+  const title = p.site_title && !/page not found|not found|\b40[34]\b|access denied|just a moment|security (verification|check)/i.test(p.site_title) ? p.site_title.split(/\s[|\-–—:]\s/)[0]?.trim() : null;
+  return place?.name ?? inv?.name ?? title ?? (hostOf(p.site_url) || "Your business");
 }
 
 export const imageRoute = (base: string, slug: string) => (id: string) => `${base}/p/${slug}/img/${id}`;

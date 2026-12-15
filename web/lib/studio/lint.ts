@@ -39,7 +39,14 @@ export function stripOwnCopy(tpl: PageTemplate, source: string): { tpl: PageTemp
   const sentence = ownSentenceTest(source);
   const lower = source.toLowerCase();
   // also a short text of its own that names a place they do not
-  const notTheirs = (t: string) => sentence(t) || placesIn(t).some((pl) => !lower.includes(pl.toLowerCase()));
+  const normSrc = lower + " " + lower.replace(/[^a-z0-9#]+/g, " ");
+  // also a short text of its own that names a place they do not, or carries a number they never gave
+  const invented = (t: string) =>
+    (t.match(/\d[\d,.:]*/g) ?? []).some((n) => {
+      const bare = n.replace(/[,.:]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return !new RegExp(`(?<![\\d])${bare}(?![\\d])`).test(normSrc);
+    });
+  const notTheirs = (t: string) => sentence(t) || placesIn(t).some((pl) => !lower.includes(pl.toLowerCase())) || invented(t);
   const removed: string[] = [];
   const parts = tpl.body.split(/(<svg[\s\S]*?<\/svg>)/i);
   const body = parts
