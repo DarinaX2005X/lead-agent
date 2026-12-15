@@ -1,7 +1,7 @@
 // What the could-be studio has done for one pitch, as the proof page shows it. Pure and client-safe:
 // the stored steps hold only our own words (no Google Places content), so they can be shown as they are.
 
-export type StudioStage = "read" | "understand" | "moodboard" | "concept" | "layout" | "system" | "direct" | "copy" | "render" | "review" | "revise" | "publish";
+export type StudioStage = "read" | "understand" | "moodboard" | "concept" | "layout" | "system" | "direct" | "copy" | "render" | "review" | "revise" | "check" | "publish";
 
 export type StudioStep = {
   stage: StudioStage;

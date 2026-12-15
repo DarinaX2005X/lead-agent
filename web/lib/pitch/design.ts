@@ -7,7 +7,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import { baseUrl } from "@/lib/pitch/run";
-import { claimDesign, releaseDesign, saveDesign } from "@/lib/pitch/store";
+import { claimDesign, keepPrevious, releaseDesign, saveDesign } from "@/lib/pitch/store";
 import { runStudio, STUDIO_BUDGET_MS } from "@/lib/studio/run";
 
 export const DESIGN_BUDGET_MS = STUDIO_BUDGET_MS;
@@ -17,6 +17,17 @@ export async function runDesign(slug: string): Promise<void> {
   if (!p) return;
   const started = Date.now();
   const out = await runStudio({ slug, base: baseUrl() });
+  if ("waiting" in out) {
+    // its drafts could not be checked in the browser yet: the next poll after the wait tries again
+    await releaseDesign(slug);
+    return;
+  }
+  if ("unchecked" in out) {
+    // nothing unchecked is published: a page published before shows that version again, a first one waits
+    if (await keepPrevious(slug)) console.log("couldbe kept the previous page", slug);
+    else await releaseDesign(slug);
+    return;
+  }
   if ("paused" in out) {
     // the next step needs a fresh request: let go of the lease and start it
     await releaseDesign(slug);

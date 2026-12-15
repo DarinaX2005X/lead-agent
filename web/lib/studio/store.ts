@@ -35,6 +35,8 @@ export type StudioState = {
   calls?: number; // requests the run has taken so far
   brand?: import("./brand").Brand; // their brand as measured: lightness and colours
   siteBlocked?: boolean; // the address on file opened a not-found or firewall page: no text of it is used
+  prevFinal?: number; // on a rerun: the draft the previous published page was (its pictures stay until a new one is checked)
+  checking?: { tries: number; nextAt: string }; // no draft could be checked in the browser yet: when to try again
 };
 
 export type StudioRun = { state: StudioState; startedAt: number; updatedAt: number };
@@ -95,7 +97,7 @@ export function shotFor(rows: { draft: number; width: number }[], final: number 
 async function shotOf(slug: string, published: boolean, width: number): Promise<Buffer | null> {
   if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
   const meta = (await db()`
-    select s.state->'final'->>'n' as final, p.couldbe_status from studio_runs s join pitches p on p.slug = s.slug
+    select coalesce(s.state->'final'->>'n', s.state->>'prevFinal') as final, p.couldbe_status from studio_runs s join pitches p on p.slug = s.slug
     where s.slug = ${slug} and p.removed_at is null`) as { final: string | null; couldbe_status: string }[];
   if (!meta.length) return null;
   const final = meta[0].final != null ? Number(meta[0].final) : null;

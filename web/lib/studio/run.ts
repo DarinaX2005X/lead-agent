@@ -33,6 +33,7 @@ import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } 
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
 import { keywordName, listingName } from "./names";
 import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
+import { nextCheck, publishable } from "./checked";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, siteBlock, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
@@ -733,8 +734,25 @@ function best(drafts: Draft[]): Draft {
   return measured.reduce((a, b) => (faults(b) <= faults(a) ? b : a));
 }
 
-async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" }> {
+async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" } | { unchecked: true }> {
   const st = c.run.state;
+  // a draft the browser never checked is not published: one more try of the browser while there is time,
+  // and otherwise the run waits (a published page keeps its previous version; a first one stays "being made")
+  if (publishable(st.drafts) === "unchecked") {
+    const last = [...st.drafts].reverse().find((d) => d.spec.page);
+    if (last && left(c) > 60_000) await renderAndAudit(c, last).catch(() => false);
+    if (publishable(st.drafts) === "unchecked") {
+      const next = nextCheck(st.checking?.tries ?? 0, Date.now());
+      st.checking = { tries: next.tries, nextAt: next.nextAt };
+      st.steps = st.steps.filter((s) => s.stage !== "check");
+      st.steps.push({ stage: "check", round: next.tries, label: next.label, state: "now", at: new Date().toISOString() });
+      await save(c);
+      console.log("studio unchecked", c.slug, `try ${next.tries}`, next.nextAt);
+      return { unchecked: true };
+    }
+    st.checking = undefined;
+    st.steps = st.steps.filter((s) => s.stage !== "check");
+  }
   if (!st.drafts.length) st.drafts.push({ n: 1, spec: fallbackCouldBeSpec(c.fallbackInput), by: "fallback", changed: [] });
   const pick = best(st.drafts);
   const checks = st.drafts.filter((d) => d.rendered).length;
@@ -759,7 +777,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
   return { spec, source };
 }
 
-export type StudioOutcome = { spec: CouldBeSpec; source: "model" | "fallback" } | { paused: true };
+export type StudioOutcome = { spec: CouldBeSpec; source: "model" | "fallback" } | { paused: true } | { unchecked: true } | { waiting: true };
 
 async function setup(args: { slug: string; base: string; budgetMs?: number }): Promise<{ c: Ctx; refresh: () => Promise<void>; fallbackInput: CouldBeSpecInput; started: number }> {
   const started = Date.now();
@@ -858,6 +876,8 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
     await refresh();
     [c.run, c.looks] = await Promise.all([openRun(args.slug), recentLooks(args.slug).catch(() => [])]);
     const st = c.run.state;
+    // a run whose drafts could not be checked waits for its next try of the browser
+    if (st.checking && Date.parse(st.checking.nextAt) > Date.now()) return { waiting: true };
     st.steps = st.steps.filter((s) => s.state !== "now"); // a step a dead worker left running is done again
     if (st.final) {
       const d = st.drafts.find((x) => x.n === st.final!.n) ?? st.drafts[st.drafts.length - 1];

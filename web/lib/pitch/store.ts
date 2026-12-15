@@ -202,10 +202,22 @@ export async function saveDisplayName(slug: string, name: string | null): Promis
 }
 
 // A design made again (a newer studio): the page goes back to building, its studio record starts over.
+// A new design for a page: the published one stays stored (and its pictures with it) until the new one
+// has been checked in the browser, so a run that cannot check its drafts gives the old page back.
 export async function resetDesign(slug: string): Promise<void> {
-  await sql()`update pitches set couldbe_status = 'building', couldbe_started_at = null, couldbe = null where slug = ${slug}`;
+  const prev = (await sql()`select state->'final'->>'n' as n from studio_runs where slug = ${slug}`) as { n: string | null }[];
+  const prevFinal = prev[0]?.n != null ? Number(prev[0].n) : null;
+  await sql()`update pitches set couldbe_status = 'building', couldbe_started_at = null, inventory = null where slug = ${slug}`;
   await sql()`delete from studio_runs where slug = ${slug}`;
-  await sql()`update pitches set inventory = null where slug = ${slug}`;
+  if (prevFinal != null) await sql()`insert into studio_runs (slug, state) values (${slug}, ${JSON.stringify({ steps: [], drafts: [], prevFinal })}::jsonb)`;
+}
+
+// A run that could not check any draft: a page that was published before shows that version again.
+export async function keepPrevious(slug: string): Promise<boolean> {
+  const rows = (await sql()`
+    update pitches set couldbe_status = 'ready', couldbe_started_at = null
+    where slug = ${slug} and couldbe_status = 'building' and couldbe is not null returning slug`) as unknown[];
+  return rows.length > 0;
 }
 
 // The studio pauses between requests: it lets go of the lease so the next request can take it at once.
