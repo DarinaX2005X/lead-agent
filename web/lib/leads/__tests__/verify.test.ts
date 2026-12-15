@@ -38,7 +38,8 @@ describe("the business's real site", () => {
 
 describe("free-form requests", () => {
   it("knows which requests need a plan", () => {
-    assert.equal(needsPlan("plumbers", "Phoenix, AZ"), true); // a city with its state still splits cleanly
+    assert.equal(needsPlan("plumbers", "Phoenix, AZ"), false); // one city with its state is one search
+    assert.equal(needsPlan("plumbers", "Phoenix, AZ and Mesa, AZ"), true);
     assert.equal(needsPlan("any, prefer tech, ai, modern startups", "Astana, Almaty"), true);
     assert.equal(needsPlan("dentists", "Austin"), false);
   });
