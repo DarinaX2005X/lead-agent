@@ -4,7 +4,7 @@
 // Frontage calls it once a day; Body: {} or { force: true }.
 import { after } from "next/server";
 import { agentBody } from "@/lib/agent/auth";
-import { findMemory, prepareMemory } from "@/lib/leads/memory";
+import { findMemory, prepareMemory, usable } from "@/lib/leads/memory";
 import { runSearch } from "@/lib/leads/search";
 import { budgetLeft } from "@/lib/places-budget";
 
@@ -45,10 +45,10 @@ export async function POST(request: Request) {
   // today's share of full lookups lasts (lib/places-budget.ts)
   const work = prepared.then(async () => {
     const weak = (
-      await Promise.all(SUGGESTED.map(async (s) => ({ s, n: (await findMemory(s.niche, s.city, s.offer, 30).catch(() => null))?.leads.length ?? 0 })))
+      await Promise.all(SUGGESTED.map(async (s) => ({ s, n: usable(await findMemory(s.niche, s.city, s.offer, 30).catch(() => null)) })))
     )
-      .filter((x) => x.n < 5)
-      .sort((a, b) => a.n - b.n);
+      // in the order above: the landing example first
+      .filter((x) => x.n < 5);
     for (const { s } of weak) {
       const left = await budgetLeft().catch(() => null);
       if (!left || left.text_enterprise.today < 1 || Date.now() > deadline - 30_000) break;
