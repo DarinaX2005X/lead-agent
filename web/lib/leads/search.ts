@@ -44,6 +44,9 @@ function siteKey(url: string): string {
 
 function placeSignals(p: Place): Signal[] {
   const out: Signal[] = [];
+  // a basic listing (the day's full Google calls are spent) does not say whether there is a website, a
+  // rating or reviews: nothing is claimed from it, the business's site is looked up by its name instead
+  if (p.full === false) return out;
   const directory = directoryOf(p.website);
   if (!p.website)
     out.push({ id: "no_website", severity: 1, evidence: "No website at all on its Google listing", offers: ["website", "seo", "booking"] });
@@ -173,9 +176,9 @@ async function runQueries(args: {
   let firstError: unknown = null;
   let nextPageToken: string | null = null;
   type Found = Awaited<ReturnType<typeof searchPlaces>> | null;
-  const ask = (qi: number, query: string, token: string | null): Promise<Found> => {
+  const ask = (qi: number, query: string, token: string | null, page = 1): Promise<Found> => {
     calls++;
-    return searchPlaces(query, args.senderId, token ? { pageToken: token, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
+    return searchPlaces(query, args.senderId, token ? { pageToken: token, page, timeoutMs: Math.max(800, Math.min(2500, msLeft() - 5000)) } : { timeoutMs: Math.max(1500, Math.min(5000, msLeft() - 4000)) }).catch((e) => {
       if (qi === 0 && !token) firstError = e;
       return null;
     });
@@ -198,7 +201,7 @@ async function runQueries(args: {
     let token: string | null = null;
     for (let page = 1; page <= args.pages && (page === 1 && prefetched ? true : calls < args.maxCalls && msLeft() > (page > 1 ? 5_000 : 6_500)); page++) {
       if (page > 1 && !token) break;
-      const r: Found = page === 1 && prefetched ? await (qi === 0 ? firsts[qi] : atMost(firsts[qi])) : await ask(qi, query, page > 1 ? token : null);
+      const r: Found = page === 1 && prefetched ? await (qi === 0 ? firsts[qi] : atMost(firsts[qi])) : await ask(qi, query, page > 1 ? token : null, page);
       if (!r) break;
       if (!(page === 1 && prefetched)) r.places.forEach(checker.add);
       token = r.nextPageToken;
@@ -314,7 +317,7 @@ export async function runPlannedSearch(args: {
     count: args.count,
     target: args.target ?? 8,
     minQueries: args.plan.cities.length, // every city gets searched
-    maxCalls: args.maxCalls ?? 16,
+    maxCalls: args.maxCalls ?? 8, // inside the free Google allowance
     deadline: args.deadline,
   });
 }

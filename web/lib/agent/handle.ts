@@ -14,7 +14,7 @@ import { type PitchTarget } from "@/lib/pitch/run";
 import { getSigner, setSigner } from "@/lib/pitch/store";
 import { newsLines, parsePitchRef, parseSigner, parseSiteRef, statusReply, type PitchRef } from "@/lib/pitch/chat";
 import { EXAMPLE } from "@/lib/agent/format";
-import { scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
+import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
@@ -271,7 +271,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
     return exec(searchJob({ offer, offerText: next.offerText, niche: next.niche!, city: next.city!, count: u.count ?? 5, filter: u.filter, assumedOffer: !offer }), msg, started);
   } catch (e) {
     if (e instanceof PlacesError && e.code === "quota")
-      return reply("error", "I've hit today's limit for business lookups. It resets at midnight UTC; please try again then.");
+      return reply("error", QUOTA_TEXT);
     if (e instanceof PlacesError && e.code === "timeout")
       return reply("error", "Google Maps answered too slowly just now. Please send the same request again.");
     console.error("agent message failed", (e as Error)?.message);

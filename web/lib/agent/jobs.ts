@@ -16,6 +16,10 @@ import { FILTERS, type Filter } from "@/lib/agent/conversation";
 import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { PlacesError } from "@/lib/places";
+
+// Google Maps lookups stay inside Google's free allowance (lib/places-budget.ts); past today's share, this.
+export const QUOTA_TEXT =
+  "I've used today's share of Google Maps lookups. Frontage stays inside Google's free allowance, so a new search opens again tomorrow. Searches you have already run still work, and I can score or redesign any website you paste.";
 import { baseUrl, pageUrl, runCapture, senderUrl, startPitch, startUrlPitch, type PitchTarget } from "@/lib/pitch/run";
 import { runDesign } from "@/lib/pitch/design";
 import { claimStale, failStale, getPitch, getSigner, type PitchRow } from "@/lib/pitch/store";
@@ -162,7 +166,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
     const assumed = s.assumedOffer && o.leads.length ? `\n\nI looked for ones that need a better website. If you sell something else, like SEO or online booking, tell me and I'll rank them for that.` : "";
     return fromOutcome(o, false, started, assumed);
   } catch (e) {
-    if (e instanceof PlacesError && e.code === "quota") return none("error", "I've hit today's limit for business lookups. It resets at midnight UTC; please try again then.", started);
+    if (e instanceof PlacesError && e.code === "quota") return none("error", QUOTA_TEXT, started);
     if (e instanceof PlacesError && e.code === "timeout") return none("error", "Google Maps answered too slowly just now. Please send the same request again.", started);
     console.error("scout job failed", (e as Error)?.message);
     return none("error", "Something went wrong on my side while searching. Please send the request again in a moment.", started);

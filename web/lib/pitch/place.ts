@@ -1,10 +1,15 @@
-// Live Google Places details for one business: what the could-be page shows (name, phone, rating,
-// reviews, hours, a photo). Fetched at render or at pitch time and never written to the database,
-// as the Places terms require; only the place id is stored. Every page shows "Google Maps" attribution.
+// Google Places details for one business: what the could-be page shows (name, phone, rating, reviews,
+// hours, a photo). Inside the free monthly usage (lib/places-budget.ts): a business's details are fetched
+// once and kept in places_cache, so every later render, poll and chat reply reads them without a call.
+// When the day's share of full details (Enterprise + Atmosphere SKU) is spent, the page gets what the
+// lead search already knew about the business plus, if needed, the basic details (Pro SKU: name, address,
+// kind, photos). Every page shows "Google Maps" attribution.
 import "server-only";
 import { cache } from "react";
 import { env } from "@/lib/env";
 import { takeQuota } from "@/lib/db";
+import { cached, cacheMany, DAY_MS, remember, takeBudget } from "@/lib/places-budget";
+import { knownPlace, PLACE_TTL_MS } from "@/lib/places";
 
 export type PlaceDetails = {
   placeId: string;
@@ -42,7 +47,8 @@ const FIELDS = [
   "photos",
 ].join(",");
 
-const DETAILS_DAILY_CAP = Number(process.env.PLACES_DETAILS_DAILY_CAP ?? 2000);
+// The Pro SKU: who and where, and the listing's photo names (no phone, website, rating, hours or reviews).
+const PRO_FIELDS = "id,displayName,formattedAddress,googleMapsUri,primaryType,businessStatus,utcOffsetMinutes,photos";
 
 type Raw = {
   id: string;
@@ -124,12 +130,46 @@ function openText(cur: Raw["currentOpeningHours"], offsetMin: number | undefined
   return { now: false, text: `Closed now, opens ${when}` };
 }
 
+// What a business's details are, from the cache first; a call only when nothing fresh is kept.
 async function fetchDetails(placeId: string | null, timeoutMs: number): Promise<PlaceDetails | null> {
   if (!placeId || !env.googleMapsKey || !/^[\w-]{10,300}$/.test(placeId)) return null;
-  if (!(await takeQuota("places:details", DETAILS_DAILY_CAP))) return null;
+  const kept = await cacheMany<PlaceDetails & { basic?: boolean }>([`d:${placeId}`, `db:${placeId}`], PLACE_TTL_MS);
+  const full = kept.get(`d:${placeId}`);
+  if (full) return full;
+  if (await takeBudget("details_atmosphere")) {
+    const d = await callDetails(placeId, FIELDS, timeoutMs);
+    if (d) {
+      await remember(`d:${placeId}`, d);
+      return d;
+    }
+  }
+  // the day's full details are spent: what the search knew, with the basic details for name and photos
+  const basic = kept.get(`db:${placeId}`) ?? null;
+  const listing = await knownPlace(placeId);
+  let pro = basic;
+  if (!pro && (await takeBudget("details_pro"))) {
+    pro = await callDetails(placeId, PRO_FIELDS, timeoutMs);
+    if (pro) await remember(`db:${placeId}`, pro);
+  }
+  if (!pro && !listing) return null;
+  const base: PlaceDetails = pro ?? { placeId, name: listing!.name, address: null, phone: null, website: null, rating: null, reviewCount: null, mapsUrl: null, primaryType: null, open: null, hours: [], reviews: [], photoName: null, photoCredit: null, photos: [] };
+  return {
+    ...base,
+    name: listing?.name ?? base.name,
+    address: base.address ?? listing?.address ?? null,
+    phone: listing?.phone ?? null,
+    website: listing?.website ?? null,
+    rating: listing?.rating ?? null,
+    reviewCount: listing?.reviewCount ?? null,
+    mapsUrl: base.mapsUrl ?? listing?.mapsUrl ?? null,
+    primaryType: base.primaryType ?? listing?.primaryType ?? null,
+  };
+}
+
+async function callDetails(placeId: string, fields: string, timeoutMs: number): Promise<PlaceDetails | null> {
   const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=en`, {
     signal: AbortSignal.timeout(timeoutMs),
-    headers: { "x-goog-api-key": env.googleMapsKey, "x-goog-fieldmask": FIELDS },
+    headers: { "x-goog-api-key": env.googleMapsKey!, "x-goog-fieldmask": fields },
     cache: "no-store",
   }).catch(() => null);
   if (!res || !res.ok) return null;
@@ -190,8 +230,13 @@ export function placeDetailsForRun(placeId: string | null, timeoutMs = 3000): Pr
 }
 
 // A short-lived Google photo URL (no API key in it) for the could-be window.
+// The address is kept for a few hours, so a page opened again does not ask Google again.
+const PHOTO_TTL_MS = 6 * 3600_000;
 export const photoUrl = cache(async (photoName: string | null): Promise<string | null> => {
   if (!photoName || !env.googleMapsKey || !/^places\/[\w-]+\/photos\/[\w-]+$/.test(photoName)) return null;
+  const kept = await cached<string>(`ph:${photoName}`, PHOTO_TTL_MS);
+  if (kept) return kept;
+  if (!(await takeBudget("photos"))) return null;
   const res = await fetch(`https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=800&skipHttpRedirect=true`, {
     signal: AbortSignal.timeout(2500),
     headers: { "x-goog-api-key": env.googleMapsKey },
@@ -199,7 +244,9 @@ export const photoUrl = cache(async (photoName: string | null): Promise<string |
   }).catch(() => null);
   if (!res || !res.ok) return null;
   const j = (await res.json().catch(() => null)) as { photoUri?: string } | null;
-  return j?.photoUri && j.photoUri.startsWith("https://") ? j.photoUri : null;
+  const uri = j?.photoUri && j.photoUri.startsWith("https://") ? j.photoUri : null;
+  if (uri) await remember(`ph:${photoName}`, uri);
+  return uri;
 });
 
 // Up to four listing photos with their credits, as short-lived URLs (fetched live, never stored).
@@ -212,8 +259,10 @@ export async function photoList(place: PlaceDetails | null, max = 4): Promise<{ 
 // Text Search for one business by name near the city of the last search ("pitch Joe's Plumbing").
 export async function findByName(name: string, city: string | null, senderId: string): Promise<{ placeId: string; name: string } | null> {
   if (!env.googleMapsKey) return null;
-  const [all, mine] = await Promise.all([takeQuota("places:all", env.placesDailyCap), takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)]);
-  if (!all || !mine) return null;
+  const q = (city ? `${name} in ${city}` : name).trim().toLowerCase().slice(0, 200);
+  const kept = await cached<{ placeId: string; name: string }>(`fn:${q}`, 14 * DAY_MS);
+  if (kept) return kept;
+  if (!(await takeQuota(`places:${senderId}`, env.placesDailyCapPerSender)) || !(await takeBudget("text_pro"))) return null;
   const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     signal: AbortSignal.timeout(3000),
@@ -224,5 +273,7 @@ export async function findByName(name: string, city: string | null, senderId: st
   if (!res || !res.ok) return null;
   const j = (await res.json().catch(() => null)) as { places?: { id: string; displayName?: { text?: string } }[] } | null;
   const p = j?.places?.[0];
-  return p ? { placeId: p.id, name: p.displayName?.text ?? name } : null;
+  const found = p ? { placeId: p.id, name: p.displayName?.text ?? name } : null;
+  if (found) await remember(`fn:${q}`, found);
+  return found;
 }
