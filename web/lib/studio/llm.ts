@@ -5,7 +5,13 @@ import "server-only";
 import { env } from "@/lib/env";
 import { LlmError } from "@/lib/llm";
 
-export async function chatText(opts: { system: string; user: string; model: string; maxTokens: number; timeoutMs: number; temperature?: number }): Promise<string> {
+// An image the model looks at with the text (asi1 reads images): a JPEG as base64.
+export type Seen = { label: string; jpeg: string };
+
+export async function chatText(opts: { system: string; user: string; model: string; maxTokens: number; timeoutMs: number; temperature?: number; images?: Seen[]; effort?: "low" | "medium" | "high" }): Promise<string> {
+  const content = opts.images?.length
+    ? [...opts.images.flatMap((i) => [{ type: "text", text: i.label }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${i.jpeg}` } }]), { type: "text", text: opts.user }]
+    : opts.user;
   if (!env.asiKey) throw new LlmError("not_configured");
   let res: Response;
   try {
@@ -17,10 +23,10 @@ export async function chatText(opts: { system: string; user: string; model: stri
         model: opts.model,
         temperature: opts.temperature ?? 0.6,
         max_tokens: opts.maxTokens,
-        ...(opts.model === "asi1" ? { reasoning_effort: "low" } : {}),
+        ...(opts.model === "asi1" ? { reasoning_effort: opts.effort ?? "low" } : {}),
         messages: [
           { role: "system", content: opts.system },
-          { role: "user", content: opts.user },
+          { role: "user", content },
         ],
       }),
     });
@@ -29,9 +35,9 @@ export async function chatText(opts: { system: string; user: string; model: stri
   }
   if (!res.ok) throw new LlmError("upstream", `asi1 ${res.status}`);
   const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[] };
-  const content = json.choices?.[0]?.message?.content ?? "";
-  if (!content.trim()) throw new LlmError("bad_output", "empty");
-  return content;
+  const text = json.choices?.[0]?.message?.content ?? "";
+  if (!text.trim()) throw new LlmError("bad_output", "empty");
+  return text;
 }
 
 // The HTML document inside a model's answer (it sometimes wraps it in a fence or a sentence).

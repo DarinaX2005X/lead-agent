@@ -98,7 +98,8 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
       offerText: (() => {
         const t = clean(raw.offerText, 30);
         const v = t?.replace(/\bweb sites?\b/i, "websites") ?? null;
-        return v && v.split(/\s+/).length <= 3 && !/\b(build|make|do|for)\b/i.test(v) ? v : null;
+        // what they sell, not who they are: "full stack dev" or "web designer" reads badly in "could use …"
+        return v && v.split(/\s+/).length <= 3 && !/\b(build|make|do|for)\b/i.test(v) && !/\b(dev|devs|developers?|designers?|engineers?|freelancers?|agency|consultants?|studio|full[\s-]?stack)\b/i.test(v) ? v : null;
       })(),
       niche: niche && !(same(niche, known.niche) && !text.toLowerCase().includes(niche)) ? niche : null,
       city: city && !(same(city, known.city) && !text.toLowerCase().includes(city.toLowerCase().replace(/,.*$/, ""))) ? city : null,

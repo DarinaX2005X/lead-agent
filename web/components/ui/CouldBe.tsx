@@ -9,6 +9,7 @@ import { fallbackCouldBeSpec, fitToData } from "@/lib/couldbe/validate";
 import { readable } from "@/lib/couldbe/color";
 import { PAGE_SANDBOX, pageDocument, type PageTemplate } from "@/lib/couldbe/html";
 import { slotsOf } from "@/lib/couldbe/slots";
+import type { SlotData } from "@/lib/couldbe/html";
 
 export type { Trade };
 
@@ -30,6 +31,7 @@ export type CouldBeData = {
   photo?: { src: string; credit: string } | null; // first Google photo with its author attribution
   photos?: { src: string; credit: string }[]; // more photos, same attribution rule
   preparedBy?: string | null; // the freelancer, shown only in the foot
+  slots?: SlotData; // every slot of a studio-built page, made on the server (listing + their own site's content)
 };
 
 // Google Places primaryType -> trade
@@ -122,19 +124,25 @@ function nameLength(name: string): "s" | "m" | "l" {
 }
 
 // A page the studio designed and built for this business, shown only in a sandboxed iframe: no scripts,
-// no same-origin access, a CSP of its own (our photo and Google Fonts only), so nothing it holds can
-// reach the page around it. It fills the phone screen and scrolls inside it.
-function Generated({ data, page }: { data: CouldBeData; page: PageTemplate }) {
-  const slots = slotsOf({ ...data, photo: data.photo ?? data.photos?.[0] ?? null });
+// no same-origin access, a CSP of its own (their images and Google Fonts only), so nothing it holds can
+// reach the page around it. The frame is as tall as the page measured in Chrome, so the page scrolls with
+// the phone's own screen instead of inside a frame of its own.
+function Generated({ data, page, width = 390 }: { data: CouldBeData; page: PageTemplate; width?: number }) {
+  const slots = data.slots ?? slotsOf({ ...data, photo: data.photo ?? data.photos?.[0] ?? null });
+  const measured = page.heights?.[String(width)] ?? (width === 390 ? page.height : undefined);
+  const height = measured && measured >= 600 ? Math.min(measured, 20000) : 844;
   return (
-    <article className="ft-cb" data-gen="true">
-      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots)} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" />
+    <article className="ft-cb" data-gen="true" style={{ width }}>
+      <iframe className="ft-cb__genframe" title={`${data.name}, rebuilt`} srcDoc={pageDocument(page, slots)} sandbox={PAGE_SANDBOX} referrerPolicy="no-referrer" style={{ height, width }} scrolling={measured ? "no" : undefined} />
     </article>
   );
 }
 
-export function CouldBe({ data, spec, force }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover" }) {
-  if (spec?.page) return <Generated data={data} page={spec.page} />;
+// A could-be page that was designed for tablets and desktops too.
+export const responsive = (spec: CouldBeSpec | null | undefined): boolean => Boolean(spec?.page?.heights?.["1440"] && spec.page.heights["768"]);
+
+export function CouldBe({ data, spec, force, width }: { data: CouldBeData; spec?: CouldBeSpec | null; force?: "hover"; width?: number }) {
+  if (spec?.page) return <Generated data={data} page={spec.page} width={width} />;
   const input = specInputFromData(data);
   // Fit again at render: Places data can change after the spec was made (a photo removed, hours missing).
   const s = fitToData(structuredClone(spec ?? fallbackCouldBeSpec(input)), input);

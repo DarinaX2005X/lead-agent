@@ -1,19 +1,41 @@
-// What the studio and the could-be route know about one business: the could-be page's data (live
-// Google Places details, never stored) and the spec input (what exists, their own site text).
+// What the studio, the proof page and the could-be routes know about one business: its Google listing
+// (live Places details, never stored), its own website as the studio read it (the inventory, stored on
+// the pitch), and the slots a generated page is filled with (listing facts + their own content, with
+// their images served through our photo route).
 import "server-only";
 import type { CouldBeData } from "@/components/ui/CouldBe";
 import { tradeOf } from "@/components/ui/CouldBe";
 import type { CouldBeSpecInput } from "@/lib/couldbe/spec";
+import type { SlotData } from "@/lib/couldbe/html";
+import { slotsOf } from "@/lib/couldbe/slots";
 import { hostOf } from "@/lib/pitch/readings";
-import type { PlaceDetails } from "@/lib/pitch/place";
+import { photoList, type PlaceDetails } from "@/lib/pitch/place";
 import type { PitchRow } from "@/lib/pitch/store";
+import { inventorySlots, parseInventory } from "@/lib/site/inventory";
 
 export function businessName(p: PitchRow, place: PlaceDetails | null): string {
-  return place?.name ?? p.site_title ?? (hostOf(p.site_url) || "Your business");
+  const inv = parseInventory(p.inventory);
+  return place?.name ?? inv?.name ?? p.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() ?? (hostOf(p.site_url) || "Your business");
 }
 
-// The same data the proof page gives its could-be phone (app/p/[slug]/page.tsx).
-export function couldBeDataFor(p: PitchRow, place: PlaceDetails | null, photo: string | null, preparedBy: string | null): CouldBeData {
+export const imageRoute = (base: string, slug: string) => (id: string) => `${base}/p/${slug}/img/${id}`;
+
+// The could-be data and every slot of a generated page, for one pitch.
+export async function pageDataFor(p: PitchRow, place: PlaceDetails | null, preparedBy: string | null, base: string): Promise<CouldBeData> {
+  const photos = await photoList(place, 4).catch(() => []);
+  const data = couldBeDataFor(p, place, photos, preparedBy);
+  const inv = parseInventory(p.inventory);
+  const slots: SlotData = { ...slotsOf(data), ...inventorySlots(inv, imageRoute(base, p.slug)) };
+  // a site that shows its own phone number and has no listing: the call link is theirs
+  const tel = inv?.contact.tel[0];
+  if (!slots.phone && tel && tel.replace(/\D/g, "").length >= 7) {
+    slots.phone = tel;
+    slots.tel = `tel:${tel.replace(/[^\d+]/g, "")}`;
+  }
+  return { ...data, slots };
+}
+
+export function couldBeDataFor(p: PitchRow, place: PlaceDetails | null, photos: { src: string; credit: string }[], preparedBy: string | null): CouldBeData {
   return {
     name: businessName(p, place),
     trade: tradeOf(place?.primaryType),
@@ -29,11 +51,13 @@ export function couldBeDataFor(p: PitchRow, place: PlaceDetails | null, photo: s
     services: p.makeover?.services ?? [],
     reviews: place?.reviews ?? [],
     hours: place?.hours ?? [],
-    photo: photo && place?.photoCredit ? { src: photo, credit: place.photoCredit } : null,
+    photo: photos[0] ?? null,
+    photos,
     preparedBy,
   };
 }
 
+// The input of the safe page drawn by CouldBe's own renderer when no page could be built.
 export function specInputFor(p: PitchRow, place: PlaceDetails | null): CouldBeSpecInput {
   return {
     name: businessName(p, place),
@@ -58,17 +82,6 @@ export function specInputFor(p: PitchRow, place: PlaceDetails | null): CouldBeSp
   };
 }
 
-// The Google listing as the models see it while they work (in memory only, never stored).
-export function listingFacts(place: PlaceDetails | null): string {
-  if (!place) return "No Google listing details.";
-  const city = place.address?.split(",").slice(-3, -2)[0]?.trim() ?? null;
-  return [
-    `Google type: ${place.primaryType ?? "unknown"}`,
-    city ? `City: ${city}` : null,
-    place.rating != null ? `Google rating: ${place.rating} from ${place.reviewCount ?? "some"} reviews` : "No Google rating",
-    `Phone listed: ${place.phone ? "yes" : "no"}; hours listed: ${place.hours.length ? "yes" : "no"}; photo: ${place.photoName ? "yes" : "no"}`,
-    place.reviews.length ? `What reviewers praise (for tone only, never quote or restate as a claim):\n${place.reviews.slice(0, 3).map((r) => `- ${r.text.slice(0, 200)}`).join("\n")}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+export function cityOf(place: PlaceDetails | null): string | null {
+  return place?.address?.split(",").slice(-3, -2)[0]?.trim() ?? null;
 }

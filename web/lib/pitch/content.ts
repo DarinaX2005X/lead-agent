@@ -110,11 +110,13 @@ export function writeEmail(args: {
   kind: "site" | "no_site" | "unseen";
   offer: Offer;
   hasServices: boolean;
+  listing?: boolean; // a Google listing stands behind the business
   signer: Signer;
 }): { subject: string; body: string } {
   const { businessName: name, link, readings, signer } = args;
   const top = readings[0];
-  const filled = args.hasServices ? "your own services, hours and Google reviews" : "your own details and reviews from Google";
+  const filled =
+    args.kind === "site" ? (args.listing === false ? "your own words and photos" : "your own words and photos, and your Google reviews") : args.hasServices ? "your own services, hours and Google reviews" : "your own details and reviews from Google";
   const lines: string[] = [`Hi ${name.replace(/^the\s+/i, "")} team,`, ""];
   if (args.kind === "no_site") {
     if (args.opener) lines.push(args.opener, "");

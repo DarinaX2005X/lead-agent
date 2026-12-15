@@ -6,10 +6,14 @@
   "scripts": {
     "setup": "node provision.mjs setup",
     "deploy": "node provision.mjs deploy",
-    "status": "node provision.mjs status"
+    "status": "node provision.mjs status",
+    "test": "node --test __tests__/egress.test.mjs"
   },
   "dependencies": {
-    "@luxorai/sandbox": "1.12.1"
+    "@luxorai/sandbox": "1.12.1",
+    "ipaddr.js": "^2.5.0"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  }
 }

@@ -117,3 +117,66 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, maxBytes: num
   await reader.cancel().catch(() => {});
   return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks).subarray(0, maxBytes));
 }
+
+// An image of a business's own site, fetched for our photo route under the same guards as a page: every
+// hop resolved and refused if not public, only raster images and SVG, capped in size and time.
+export type AssetFetch = { ok: true; type: string; bytes: Buffer } | { ok: false; error: string };
+const IMAGE_TYPES = /^image\/(jpeg|jpg|pjpeg|png|webp|gif|avif|svg\+xml)$/i;
+
+export async function fetchImage(rawUrl: string, { timeoutMs = 6000, maxBytes = 6_000_000 } = {}): Promise<AssetFetch> {
+  let current: URL;
+  try {
+    current = new URL(rawUrl);
+    if (!allowedUrl(current)) return { ok: false, error: "blocked" };
+  } catch {
+    return { ok: false, error: "blocked" };
+  }
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    for (let hop = 0; hop < 5; hop++) {
+      const res = await undiciFetch(current.href, {
+        dispatcher: agent,
+        redirect: "manual",
+        signal,
+        headers: { "user-agent": UA, accept: "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", referer: `${current.protocol}//${current.host}/` },
+      });
+      if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+        const next = new URL(res.headers.get("location")!, current);
+        await res.body?.cancel();
+        if (!allowedUrl(next)) return { ok: false, error: "blocked" };
+        current = next;
+        continue;
+      }
+      const type = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!res.ok || !IMAGE_TYPES.test(type)) {
+        await res.body?.cancel();
+        return { ok: false, error: res.ok ? "not_image" : "http_error" };
+      }
+      const len = Number(res.headers.get("content-length") || 0);
+      if (len > maxBytes) {
+        await res.body?.cancel();
+        return { ok: false, error: "too_large" };
+      }
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, error: "too_large" };
+        }
+        chunks.push(value);
+      }
+      return { ok: true, type: type === "image/jpg" || type === "image/pjpeg" ? "image/jpeg" : type, bytes: Buffer.concat(chunks) };
+    }
+    return { ok: false, error: "unreachable" };
+  } catch (e) {
+    const err = e as { name?: string; code?: string; cause?: { code?: string } };
+    if (err.name === "TimeoutError" || err.name === "AbortError") return { ok: false, error: "timeout" };
+    if (err.code === "EBLOCKED" || err.cause?.code === "EBLOCKED") return { ok: false, error: "blocked" };
+    return { ok: false, error: "unreachable" };
+  }
+}

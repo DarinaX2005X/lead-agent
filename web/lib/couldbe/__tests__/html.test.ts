@@ -74,4 +74,45 @@ describe("html", () => {
     assert.equal(fill("{{#photo}}A{{/photo}}{{^photo}}B{{/photo}}", { photo: "" }), "B");
     assert.equal(fill("{{#review1}}{{review1.text}}{{/review1}}", { review1: "yes", "review1.text": "<i>hi</i>" }), "&lt;i&gt;hi&lt;/i&gt;");
   });
+
+  it("takes the site's own images and links only through their slots", () => {
+    const html = `<h1>{{name}}</h1>
+      <img src="{{m3}}"><img src="{{i2.img}}"><img src="{{g1}}"><img src="{{m3}}x"><img src="https://evil.example/{{m3}}">
+      <a href="{{l4}}">Menu</a><a href="{{i2.href}}">Item</a><a href="{{mailto}}">Email</a><a href="mailto:x@evil.example">M</a>
+      <a href="{{l4}}/../x">bad</a><a href="javascript:{{l4}}">bad</a>`;
+    const { tpl } = toTemplate(html);
+    assert.match(tpl.body, /<img src="\{\{m3\}\}" alt="">/);
+    assert.match(tpl.body, /<img src="\{\{i2\.img\}\}" alt="">/);
+    assert.match(tpl.body, /<img src="\{\{g1\}\}" alt="">/);
+    assert.equal((tpl.body.match(/<img/g) ?? []).length, 3, tpl.body);
+    assert.match(tpl.body, /<a href="\{\{l4\}\}" target="_blank" rel="noopener noreferrer nofollow">Menu<\/a>/);
+    assert.match(tpl.body, /<a href="\{\{i2\.href\}\}"/);
+    assert.match(tpl.body, /<a href="\{\{mailto\}\}" target="_top">Email<\/a>/);
+    // a literal mailto becomes the business's own email slot, never a foreign address
+    assert.doesNotMatch(tpl.body, /evil\.example|javascript/);
+    assert.equal((tpl.body.match(/href=/g) ?? []).length, 4, tpl.body);
+  });
+
+  it("fills site slots with our photo route and their own links, and the CSP names only those image hosts", () => {
+    const { tpl } = toTemplate(`<h1>{{name}}</h1><img src="{{m3}}"><img src="{{g1}}"><a href="{{l4}}">{{l4.label}}</a><p>{{t2}}</p>`);
+    const data = {
+      name: "Page Pottery",
+      m3: "https://lead-agent-mu.vercel.app/p/abcdefghijkl/img/m3",
+      g1: "https://lh3.googleusercontent.com/p/x",
+      l4: "https://pagepottery.com/shop?a=1&b=2",
+      "l4.label": "Shop <b>now</b>",
+      t2: "We turn mud to stone. <script>x</script>",
+    };
+    const page = renderPage(tpl, data);
+    assert.match(page.body, /src="https:\/\/lead-agent-mu\.vercel\.app\/p\/abcdefghijkl\/img\/m3"/);
+    assert.match(page.body, /href="https:\/\/pagepottery\.com\/shop\?a=1&amp;b=2"/);
+    assert.doesNotMatch(page.body, /<script|<b>/);
+    const csp = pageCsp(data);
+    assert.match(csp, /img-src (https:\/\/lead-agent-mu\.vercel\.app https:\/\/lh3\.googleusercontent\.com|https:\/\/lh3\.googleusercontent\.com https:\/\/lead-agent-mu\.vercel\.app);/);
+    // a value that is not one of the address slots never becomes a link or an image
+    const sneaky = renderPage(toTemplate(`<h1>x</h1><a href="{{l4}}">a</a>`).tpl, { l4: "javascript:alert(1)" });
+    assert.doesNotMatch(sneaky.body, /href=/);
+    const foreign = renderPage(toTemplate(`<h1>x</h1><img src="{{m1}}">`).tpl, { m1: "data:image/svg+xml,<svg onload=alert(1)>" });
+    assert.doesNotMatch(foreign.body, /<img/);
+  });
 });

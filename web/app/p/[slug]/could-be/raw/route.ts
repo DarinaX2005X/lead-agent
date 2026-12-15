@@ -3,11 +3,11 @@
 // sanitized HTML filled with live Google facts, served under a CSP that sandboxes it (no scripts, no
 // same-origin access), loads only our business's photo and Google Fonts, and cannot be framed.
 import { getPitch, getSigner } from "@/lib/pitch/store";
-import { photoUrl, placeDetailsForRun } from "@/lib/pitch/place";
+import { placeDetailsForRun } from "@/lib/pitch/place";
+import { baseUrl } from "@/lib/pitch/run";
 import { parseCouldBeSpec } from "@/lib/couldbe/validate";
 import { PAGE_SANDBOX, pageCsp, pageDocument } from "@/lib/couldbe/html";
-import { slotsOf } from "@/lib/couldbe/slots";
-import { couldBeDataFor } from "@/lib/studio/data";
+import { pageDataFor } from "@/lib/studio/data";
 import { getRun } from "@/lib/studio/store";
 import { verifyDraft } from "@/lib/studio/token";
 
@@ -26,12 +26,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
   const spec = parseCouldBeSpec(stored);
   if (!spec?.page) return NOT_FOUND();
   const [place, signer] = await Promise.all([placeDetailsForRun(p.place_id).catch(() => null), getSigner(p.sender_id).catch(() => null)]);
-  const photo = await photoUrl(place?.photoName ?? null).catch(() => null);
-  const slots = slotsOf(couldBeDataFor(p, place, photo, signer?.name ?? null));
+  const slots = (await pageDataFor(p, place, signer?.name ?? null, baseUrl())).slots ?? {};
   return new Response(pageDocument(spec.page, slots), {
     headers: {
       "content-type": "text/html; charset=utf-8",
-      "content-security-policy": `sandbox ${PAGE_SANDBOX}; ${pageCsp(slots.photo)}; frame-ancestors 'none'`,
+      "content-security-policy": `sandbox ${PAGE_SANDBOX}; ${pageCsp(slots)}; frame-ancestors 'none'`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-robots-tag": "noindex, nofollow",

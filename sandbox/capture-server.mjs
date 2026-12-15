@@ -7,9 +7,9 @@
 import http from "node:http";
 import dns from "node:dns/promises";
 import net from "node:net";
-import { chromium } from "playwright";
 import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import zlib from "node:zlib";
 import ipaddr from "ipaddr.js";
 
 const PORT = Number(process.env.CAPTURE_PORT || 8080);
@@ -40,8 +40,10 @@ const PHONE = {
 const CHROME_ENV = { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME || "/home/tenki", LANG: "en_US.UTF-8" };
 const CHROME_ARGS = ["--disable-dev-shm-usage", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
 export let chromeSandboxed = null;
+export { assertPublicUrl, resolvePublic };
 
 async function launchBrowser() {
+  const { chromium } = await import("playwright"); // loaded only when a browser is needed (tests import the guards alone)
   const common = {
     env: CHROME_ENV,
     // All traffic through the egress guard; "<-loopback>" removes Chrome's implicit localhost bypass.
@@ -125,7 +127,7 @@ async function assertPublicUrl(raw) {
 
 const ALLOWED_PORTS = new Set([80, 443, 8080, 8443]);
 
-function startEgressProxy() {
+export function startEgressProxy(port = EGRESS_PORT) {
   const proxy = http.createServer(async (req, res) => {
     // Plain HTTP: Chrome sends an absolute URL.
     try {
@@ -167,7 +169,8 @@ function startEgressProxy() {
       client.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     }
   });
-  proxy.listen(EGRESS_PORT, "127.0.0.1");
+  proxy.listen(port, "127.0.0.1");
+  return proxy;
 }
 
 // Runs in the page before any site script: records LCP and CLS as the page loads.
@@ -448,7 +451,7 @@ function foldPass() {
     return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) };
   };
   const call = rectOf('a[href^="tel:"]');
-  const action = rectOf('a[href^="tel:"], a.ft-cb__btn, button');
+  const action = rectOf("a[data-primary]") ?? rectOf('a[href^="tel:"], a.ft-cb__btn, button');
   const name = rectOf("h1");
   const proof = rectOf("[data-lead], .ft-cb__rating");
   // lines a text runs to, from the boxes of its glyph runs (padding does not count)
@@ -625,6 +628,7 @@ function contrastPass() {
   };
   const pairs = new Map();
   let photoText = 0;
+  const photoRects = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const t = n.textContent.replace(/\s+/g, " ").trim();
@@ -638,6 +642,10 @@ function contrastPass() {
     if (!r.width || !r.height) continue;
     if (overPhoto(r.left + Math.min(r.width, 40) / 2, r.top + r.height / 2, el)) {
       photoText++;
+      // measured against the photo's own pixels afterwards (photoContrast)
+      const fg0 = parse(cs.color);
+      if (fg0 && photoRects.length < 24 && r.width >= 4 && r.height >= 4)
+        photoRects.push({ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height, fg: fg0.slice(0, 3), size: parseFloat(cs.fontSize), weight: Number(cs.fontWeight) || 400, sample: t.slice(0, 40), where: where(el) });
       continue;
     }
     const bg = bgOf(el);
@@ -662,50 +670,529 @@ function contrastPass() {
     }
   }
   const list = [...pairs.values()].sort((a, b) => a.ratio / a.need - b.ratio / b.need);
-  return { pairs: list.slice(0, 24), pairCount: list.length, failing: list.filter((p) => p.ratio < p.need), photoText, minRatio: list.length ? list[0].ratio : null };
+  return { pairs: list.slice(0, 24), pairCount: list.length, failing: list.filter((p) => p.ratio < p.need), photoText, photoRects, minRatio: list.length ? list[0].ratio : null };
 }
 
-async function render({ url }) {
+// Playwright screenshots are 8-bit, non-interlaced RGB or RGBA PNGs.
+function decodePng(buf) {
+  let off = 8, w = 0, h = 0, ch = 0;
+  const data = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off), type = buf.toString("ascii", off + 4, off + 8), body = buf.subarray(off + 8, off + 8 + len);
+    if (type === "IHDR") {
+      w = body.readUInt32BE(0);
+      h = body.readUInt32BE(4);
+      ch = { 2: 3, 6: 4 }[body[9]];
+      if (body[8] !== 8 || !ch || body[12]) throw new Error("png");
+    } else if (type === "IDAT") data.push(body);
+    else if (type === "IEND") break;
+    off += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(data));
+  const stride = w * ch, px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)], src = y * (stride + 1) + 1, dst = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const a = x >= ch ? px[dst + x - ch] : 0, b = y ? px[dst - stride + x] : 0, c = x >= ch && y ? px[dst - stride + x - ch] : 0;
+      let v = raw[src + x];
+      if (f === 1) v += a;
+      else if (f === 2) v += b;
+      else if (f === 3) v += (a + b) >> 1;
+      else if (f === 4) {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      px[dst + x] = v & 255;
+    }
+  }
+  return { w, h, ch, px };
+}
+
+const lumOf = (r, g, b) => {
+  const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+};
+
+// Text laid over a photo: the text is hidden, the photo behind each line is photographed, and the
+// text colour is compared with its pixels. The ratio held by 90% of the pixels behind the letters counts.
+async function photoContrast(page, rects) {
+  if (!rects?.length) return [];
+  const style = await page.addStyleTag({ content: "*{color:transparent!important;text-shadow:none!important;-webkit-text-stroke:0!important;caret-color:transparent!important}" }).catch(() => null);
+  const out = [];
+  try {
+    for (const r of rects) {
+      const clip = { x: Math.max(0, r.x), y: Math.max(0, r.y), width: Math.max(2, Math.min(r.w, 390)), height: Math.max(2, Math.min(r.h, 400)) };
+      const png = await page.screenshot({ type: "png", clip, fullPage: true }).catch(() => null);
+      if (!png) continue;
+      const { w, h, ch, px } = decodePng(png);
+      const fl = lumOf(...r.fg);
+      const ratios = [];
+      for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+        const i = (y * w + x) * ch;
+        const bl = lumOf(px[i], px[i + 1], px[i + 2]);
+        const [hi, lo] = fl > bl ? [fl, bl] : [bl, fl];
+        ratios.push((hi + 0.05) / (lo + 0.05));
+      }
+      if (!ratios.length) continue;
+      ratios.sort((a, b) => a - b);
+      const q = ratios[Math.floor(ratios.length * 0.1)];
+      const large = r.size >= 24 || (r.size >= 18.66 && r.weight >= 700);
+      out.push({ fg: "#" + r.fg.map((v) => Math.round(v).toString(16).padStart(2, "0")).join(""), bg: "photo", ratio: Math.round(q * 100) / 100, need: large ? 3 : 4.5, minSize: r.size, chars: r.sample.length, sample: r.sample, where: r.where + ":photo" });
+    }
+  } finally {
+    if (style) await style.evaluate((n) => n.remove()).catch(() => {});
+  }
+  return out;
+}
+
+// A draft is opened either by its signed URL on our own domain, or as the document itself (the studio
+// sends the sanitized page it is about to show). A document is loaded with setContent: its own CSP
+// meta still applies, and every request it makes still goes through the egress guard. A responsive page
+// is rendered and measured at a phone, a tablet and a desktop width at once.
+const VIEWS = {
+  390: { ...PHONE },
+  768: { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", locale: "en-US" },
+  1440: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "en-US" },
+};
+
+async function renderAt(browser, target, width) {
   const started = Date.now();
-  const target = renderTarget(url);
-  const browser = await getBrowser();
-  const context = await browser.newContext({ ...PHONE });
+  const view = VIEWS[width];
+  const context = await browser.newContext({ ...view });
   const page = await context.newPage();
   let consoleErrors = 0;
   page.on("console", (m) => m.type() === "error" && consoleErrors++);
   try {
-    const response = await page.goto(target.href, { waitUntil: "load", timeout: 12000 }).catch((e) => {
+    let status = 200;
+    const fail = (e) => {
       throw Object.assign(new Error(String(e.message || e).split("\n")[0]), { code: /timeout/i.test(String(e)) ? "timeout" : "unreachable" });
-    });
-    const status = response ? response.status() : null;
-    if (status !== 200) return { ok: false, error: "bad_status", status, elapsedMs: Date.now() - started };
+    };
+    if (target.html) await page.setContent(target.html, { waitUntil: "load", timeout: 12000 }).catch(fail);
+    else {
+      const response = await page.goto(target.url.href, { waitUntil: "load", timeout: 12000 }).catch(fail);
+      status = response ? response.status() : null;
+      if (status !== 200) return { ok: false, error: "bad_status", status, elapsedMs: Date.now() - started };
+    }
     const loadedMs = Date.now() - started;
-    // the draft streams in after the shell: wait for the page itself (a refused link renders "not found")
     if (!(await page.waitForSelector(".ft-cb", { timeout: 6000 }).catch(() => null))) return { ok: false, error: "not_rendered", status, elapsedMs: Date.now() - started };
     await page.evaluate(() => document.fonts.ready).catch(() => {});
-    // bring lazy images in, then wait for every image to settle (bounded)
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await page.waitForTimeout(250);
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.documentElement.scrollHeight; y += 700) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      window.scrollTo(0, 0);
+    });
     await page
-      .evaluate(() => Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r)))))), new Promise((r) => setTimeout(r, 3000))]))
+      .evaluate(() => Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r)))))), new Promise((r) => setTimeout(r, 5000))]))
       .catch(() => {});
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(150);
     const fold = await page.evaluate(foldPass);
-    const shot = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
-    await page.setViewportSize({ width: PHONE.viewport.width, height: Math.min(Math.max(fold.pageHeight, PHONE.viewport.height), 9000) });
+    const shot = await page.screenshot({ type: "jpeg", quality: width === 390 ? 72 : 62, fullPage: false });
+    const H = view.viewport.height;
+    const fullH = Math.min(Math.max(fold.pageHeight, H), 9000);
+    // the whole page for the critic's eye (one device pixel, capped), before the tall viewport for contrast
+    let full = null;
+    if (target.html) {
+      const cap = width === 1440 ? 4800 : 5600;
+      const png = await page.screenshot({ type: "jpeg", quality: 55, fullPage: true, clip: { x: 0, y: 0, width, height: Math.min(fullH, cap) }, scale: "css" }).catch(() => null);
+      if (png) full = { width, height: Math.min(fullH, cap), base64: png.toString("base64") };
+    }
+    await page.setViewportSize({ width, height: fullH });
     await page.waitForTimeout(80);
     const contrast = await page.evaluate(contrastPass);
+    const overPhotos = await photoContrast(page, contrast.photoRects).catch(() => []);
+    delete contrast.photoRects;
+    contrast.photo = overPhotos;
+    for (const p of overPhotos) if (p.ratio < p.need) contrast.failing.push(p);
     return {
       ok: true,
+      width,
       status,
       ...fold,
       contrast,
       consoleErrors,
       loadedMs,
-      screenshot: { type: "image/jpeg", width: PHONE.viewport.width * PHONE.deviceScaleFactor, height: PHONE.viewport.height * PHONE.deviceScaleFactor, base64: shot.toString("base64") },
-      browser: browser.version(),
-      renderedAt: new Date().toISOString(),
+      screenshot: { type: "image/jpeg", width: width * (view.deviceScaleFactor || 1), height: H * (view.deviceScaleFactor || 1), base64: shot.toString("base64") },
+      full,
+      elapsedMs: Date.now() - started,
+    };
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+async function render({ url, html, widths }) {
+  const started = Date.now();
+  const target = html ? { html } : { url: renderTarget(url) };
+  const browser = await getBrowser();
+  const list = Array.isArray(widths) && widths.length ? widths.filter((w) => VIEWS[w]) : [390];
+  const results = await Promise.all(list.map((w) => renderAt(browser, target, w).catch((e) => ({ ok: false, error: e.code || "render_failed", detail: String(e.message || e).slice(0, 160) }))));
+  const phone = results[list.indexOf(390)] ?? results[0];
+  if (!phone?.ok) return phone ?? { ok: false, error: "render_failed" };
+  const views = {};
+  list.forEach((w, i) => {
+    if (w !== phone.width && results[i]?.ok) views[w] = results[i];
+  });
+  return { ...phone, views, browser: browser.version(), renderedAt: new Date().toISOString(), elapsedMs: Date.now() - started };
+}
+
+// --- Gather: what a site really holds, for the could-be studio ----------------------------------
+// The studio redesigns a site from what is on it. POST /gather opens the home page in a desktop window
+// (through the same egress guard), screenshots it as it looks today, reads its content in reading order
+// (headings, paragraphs, lists, tables, repeated items such as products, dishes or projects with their
+// prices, images, links, the colours and type it paints with), follows up to five pages of its own
+// navigation and reads those too, then lays the site's images (and any listing photos passed in) out on
+// one labelled contact sheet so a model can see them. Nothing is stored here.
+const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "en-US", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" };
+
+// Runs in a site's page. Pure DOM reading, bounded in count and size.
+function inventoryPass(isHome) {
+  const clip = (s, n) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
+  const vis = (el) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const abs = (h) => {
+    try {
+      const u = new URL(h, location.href);
+      return /^https?:$/.test(u.protocol) || /^(mailto|tel):$/.test(u.protocol) ? u.href : null;
+    } catch {
+      return null;
+    }
+  };
+  const PRICE = /(?:[$£€]\s?\d[\d,]*(?:\.\d{2})?|\d[\d,]*(?:\.\d{2})?\s?(?:USD|GBP|EUR|AUD|CAD)\b)/;
+  const chrome = (el) => Boolean(el.closest("header, nav, footer, [role=navigation], [role=banner], [role=contentinfo], .header, .footer, #header, #footer, .menu, .navbar"));
+  const out = { title: document.title || "", lang: document.documentElement.lang || "", meta: {}, nav: [], actions: [], blocks: [], items: [], tables: [], images: [], links: [], footer: [], colors: {}, fonts: [], contact: { tel: [], email: [] }, social: [] };
+  const metaOf = (sel, attr = "content") => document.querySelector(sel)?.getAttribute(attr) || null;
+  out.meta = {
+    description: clip(metaOf('meta[name="description"]'), 300),
+    siteName: clip(metaOf('meta[property="og:site_name"]'), 80),
+    ogImage: abs(metaOf('meta[property="og:image"]') || ""),
+    themeColor: metaOf('meta[name="theme-color"]'),
+    viewport: metaOf('meta[name="viewport"]'),
+    generator: clip(metaOf('meta[name="generator"]'), 60),
+  };
+  // links: navigation (the site's own structure), actions that look like buttons, documents, social, contact
+  const seenLink = new Set();
+  for (const a of document.querySelectorAll("a[href]")) {
+    const href = abs(a.getAttribute("href"));
+    const label = clip(a.innerText || a.getAttribute("aria-label") || a.title || "", 60);
+    if (!href) continue;
+    if (href.startsWith("tel:")) {
+      const n = href.slice(4).replace(/[^\d+]/g, "");
+      if (n.length >= 7 && !out.contact.tel.includes(n)) out.contact.tel.push(n);
+      continue;
+    }
+    if (href.startsWith("mailto:")) {
+      const m = href.slice(7).split("?")[0];
+      if (/^[^@\s]+@[^@\s]+$/.test(m) && !out.contact.email.includes(m)) out.contact.email.push(m);
+      continue;
+    }
+    const u = new URL(href);
+    if (/(^|\.)(facebook|instagram|twitter|x|linkedin|youtube|tiktok|pinterest|yelp|tripadvisor)\.com$/i.test(u.hostname)) {
+      if (!out.social.some((s) => s.href === href)) out.social.push({ label: u.hostname.replace(/^www\./, "").split(".")[0], href });
+      continue;
+    }
+    if (!label || label.length < 2) continue;
+    const key = label.toLowerCase() + "|" + u.href.replace(/#.*$/, "");
+    if (seenLink.has(key)) continue;
+    seenLink.add(key);
+    const inNav = Boolean(a.closest("nav, header, [role=navigation], .menu, .navbar, #menu, #nav"));
+    const cs = getComputedStyle(a);
+    const bg = cs.backgroundColor;
+    const buttonish = (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) || /btn|button|cta/i.test(a.className) || a.getAttribute("role") === "button";
+    const doc = /\.(pdf|docx?|xlsx?)(\?|$)/i.test(u.pathname);
+    const same = u.hostname.replace(/^www\./, "") === location.hostname.replace(/^www\./, "");
+    const kind = doc ? "doc" : inNav && same ? "nav" : buttonish ? "action" : same ? "page" : "out";
+    if (out.links.length < 160) out.links.push({ label, href: u.href, kind, inNav });
+  }
+  // colours as painted: background by visible area (first three screens), text by characters
+  const bgArea = new Map();
+  const H = Math.max(window.innerHeight * 3, 2400);
+  const all = [...document.body.querySelectorAll("*")].slice(0, 6000);
+  for (const el of [document.body, ...all]) {
+    const cs = getComputedStyle(el);
+    const c = cs.backgroundColor;
+    if (!c || /rgba\(0, 0, 0, 0\)|transparent/.test(c)) continue;
+    const r = el.getBoundingClientRect();
+    const top = Math.max(0, r.top + scrollY), bottom = Math.min(H, r.bottom + scrollY);
+    const a = Math.max(0, Math.min(r.right, innerWidth) - Math.max(0, r.left)) * Math.max(0, bottom - top);
+    if (a > 0 && vis(el)) bgArea.set(c, (bgArea.get(c) || 0) + a);
+  }
+  const textColor = new Map(), fontChars = new Map(), headFonts = new Map();
+  const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = tw.nextNode(), i = 0; n && i < 4000; n = tw.nextNode(), i++) {
+    const t = n.textContent.trim();
+    const el = n.parentElement;
+    if (t.length < 2 || !el || !vis(el)) continue;
+    const cs = getComputedStyle(el);
+    textColor.set(cs.color, (textColor.get(cs.color) || 0) + t.length);
+    const fam = cs.fontFamily.split(",")[0].replace(/["']/g, "").trim();
+    fontChars.set(fam, (fontChars.get(fam) || 0) + t.length);
+    if (el.closest("h1,h2,h3") || parseFloat(cs.fontSize) >= 28) headFonts.set(fam, (headFonts.get(fam) || 0) + t.length);
+  }
+  const top = (m, n) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+  const totalBg = [...bgArea.values()].reduce((s, v) => s + v, 0) || 1;
+  out.colors = {
+    background: top(bgArea, 8).map(([c, a]) => ({ c, share: Math.round((a / totalBg) * 100) / 100 })),
+    text: top(textColor, 6).map(([c, n]) => ({ c, chars: n })),
+    buttons: [...new Set([...document.querySelectorAll("a, button")].filter((e) => vis(e)).map((e) => getComputedStyle(e).backgroundColor).filter((c) => c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)))].slice(0, 6),
+  };
+  out.fonts = [...top(fontChars, 4).map(([f, n]) => ({ family: f, chars: n, role: "text" })), ...top(headFonts, 2).map(([f, n]) => ({ family: f, chars: n, role: "headings" }))];
+  // images: <img> and large CSS backgrounds, with where they sit and what they show
+  const seenImg = new Set();
+  const contextOf = (el) => {
+    const fig = el.closest("figure")?.querySelector("figcaption");
+    if (fig) return clip(fig.innerText, 120);
+    for (let e = el.parentElement, d = 0; e && d < 4; e = e.parentElement, d++) {
+      const h = e.querySelector("h1,h2,h3,h4,h5,strong,b");
+      if (h && clip(h.innerText, 100)) return clip(h.innerText, 100);
+    }
+    return "";
+  };
+  const addImg = (src, el, w, h, alt) => {
+    const s = abs(src);
+    if (!s || !/^https?:/.test(s) || seenImg.has(s)) return;
+    const r = el.getBoundingClientRect();
+    const logo = /logo/i.test(s + " " + (alt || "") + " " + el.className + " " + (el.parentElement?.className || "")) || (Boolean(el.closest("header")) && r.top + scrollY < 200);
+    if (!logo && (w < 220 || h < 160) && r.width * r.height < 60000) return;
+    seenImg.add(s);
+    out.images.push({ src: s, alt: clip(alt, 140), w, h, shownW: Math.round(r.width), shownH: Math.round(r.height), y: Math.round(r.top + scrollY), logo, context: contextOf(el) });
+  };
+  for (const img of document.images) {
+    if (out.images.length >= 60) break;
+    const src = img.currentSrc || img.src;
+    if (!src || /^data:/.test(src) || /\b(pixel|spacer|blank|tracking)\b/i.test(src)) continue;
+    addImg(src, img, img.naturalWidth || 0, img.naturalHeight || 0, img.alt || "");
+  }
+  for (const el of all) {
+    if (out.images.length >= 70) break;
+    const bi = getComputedStyle(el).backgroundImage;
+    if (!bi || bi === "none" || !/url\(/.test(bi)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width * r.height < 90000) continue;
+    const m = bi.match(/url\(["']?([^"')]+)["']?\)/);
+    if (m && !/^data:/.test(m[1])) addImg(m[1], el, Math.round(r.width), Math.round(r.height), el.getAttribute("aria-label") || "");
+  }
+  // repeated items: a parent with 3+ children of one shape, each with an image, a title or a price
+  const itemSeen = new Set();
+  const sig = (e) => e.tagName + "." + [...e.classList].filter((c) => !/active|odd|even|first|last|\d/.test(c)).slice(0, 2).join(".");
+  const parents = [...document.body.querySelectorAll("ul, ol, div, section, tbody, dl")].slice(0, 3000);
+  for (const p of parents) {
+    if (out.items.length >= 80) break;
+    const kids = [...p.children].filter(vis);
+    if (kids.length < 3 || kids.length > 80) continue;
+    const s0 = sig(kids[0]);
+    const same = kids.filter((k) => sig(k) === s0);
+    if (same.length < 3 || same.length / kids.length < 0.6) continue;
+    if (chrome(p) && !p.closest("main")) continue;
+    const rich = same.filter((k) => k.querySelector("img") || PRICE.test(k.innerText) || k.querySelector("h2,h3,h4,h5,strong,b"));
+    if (rich.length < 3) continue;
+    const group = (() => {
+      for (let e = p, d = 0; e && d < 6; e = e.parentElement, d++) {
+        let prev = e.previousElementSibling;
+        for (let k = 0; prev && k < 3; prev = prev.previousElementSibling, k++) if (/^H[1-4]$/.test(prev.tagName) || prev.querySelector?.("h1,h2,h3,h4")) return clip((/^H/.test(prev.tagName) ? prev : prev.querySelector("h1,h2,h3,h4")).innerText, 80);
+      }
+      return "";
+    })();
+    for (const k of rich.slice(0, 40)) {
+      const text = clip(k.innerText, 400);
+      if (!text && !k.querySelector("img")) continue;
+      const key = text.slice(0, 80);
+      if (itemSeen.has(key)) continue;
+      itemSeen.add(key);
+      const t = k.querySelector("h1,h2,h3,h4,h5,h6,strong,b,a,dt") || k;
+      const title = clip(t.innerText, 90);
+      const price = (text.match(PRICE) || [null])[0];
+      const img = k.querySelector("img");
+      const a = k.querySelector("a[href]");
+      const rest = clip(text.replace(title, "").replace(price || "\u0000", ""), 260);
+      out.items.push({ group, title, text: rest, price, img: img ? abs(img.currentSrc || img.src) : null, href: a ? abs(a.getAttribute("href")) : null });
+      itemSeen.add(text);
+    }
+  }
+  // tables (menus, price lists, timetables)
+  for (const t of document.querySelectorAll("table")) {
+    if (out.tables.length >= 6 || !vis(t)) continue;
+    const rows = [...t.rows].slice(0, 40).map((r) => [...r.cells].slice(0, 8).map((c) => clip(c.innerText, 80)));
+    const filled = rows.filter((r) => r.some(Boolean) && r.length >= 2);
+    if (filled.length < 2) continue;
+    // a layout table (the whole page in cells) is not a table of content
+    if (filled.some((r) => r.some((c) => c.length > 78)) && filled.length < 4) continue;
+    if (t.querySelector("table") || t.innerText.length > 4000) continue;
+    const cap = t.caption?.innerText || "";
+    out.tables.push({ heading: clip(cap, 80), rows: filled });
+  }
+  // text in reading order: headings, paragraphs, list items, quotes; chrome (header, nav, footer) apart
+  const seenText = new Set();
+  const nodes = document.body.querySelectorAll("h1, h2, h3, h4, h5, p, li, blockquote, dt, dd, figcaption, address, td, div, span");
+  for (const el of nodes) {
+    if (out.blocks.length >= 400) break;
+    if (!vis(el)) continue;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "div" || tag === "span" || tag === "td") {
+      // a div or cell that holds text directly (old sites put paragraphs in bare divs and table cells)
+      const own = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(" ");
+      if (clip(own, 400).length < 40) continue;
+      if (el.querySelector("p, h1, h2, h3, li, table")) continue;
+    } else if (tag === "li" && el.querySelector("li, p")) continue;
+    if (el.closest("table") && tag !== "td" && el.closest("table").rows?.length > 1 && out.tables.length) {
+      // already read as a table
+    }
+    const text = clip(el.innerText, 900);
+    if (text.length < 2 || seenText.has(text)) continue;
+    seenText.add(text);
+    const kind = /^h[1-5]$/.test(tag) ? "h" + tag[1] : tag === "li" || tag === "dd" || tag === "dt" ? "li" : tag === "blockquote" ? "quote" : "p";
+    if (el.closest("footer, [role=contentinfo], .footer, #footer")) {
+      if (out.footer.length < 20 && text.length > 3) out.footer.push(text);
+      continue;
+    }
+    if (el.closest("nav, [role=navigation]") || (kind === "li" && el.closest("header"))) continue;
+    out.blocks.push({ kind, text });
+  }
+  return out;
+}
+
+async function readPage(context, url, budgetMs, isHome) {
+  const page = await context.newPage();
+  try {
+    // a slow site is read with whatever it has drawn by the deadline
+    const t0 = Date.now();
+    const resp = await page.goto(url, { waitUntil: "commit", timeout: Math.max(2500, budgetMs - 1500) });
+    await page.waitForLoadState("domcontentloaded", { timeout: Math.max(800, budgetMs - 1500 - (Date.now() - t0)) }).catch(() => {});
+    await page.waitForLoadState("load", { timeout: Math.max(300, Math.min(budgetMs / 3, budgetMs - 1200 - (Date.now() - t0))) }).catch(() => {});
+    // lazy content: scroll through once
+    await page.evaluate(async () => {
+      const h = Math.min(document.documentElement.scrollHeight, 12000);
+      for (let y = 0; y < h; y += 900) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      window.scrollTo(0, 0);
+    }).catch(() => {});
+    await page.waitForTimeout(250);
+    const inv = await page.evaluate(inventoryPass, isHome);
+    let shot = null;
+    let fold = null;
+    if (isHome) {
+      const h = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => 900);
+      shot = (await page.screenshot({ type: "jpeg", quality: 55, clip: { x: 0, y: 0, width: 1440, height: Math.min(Math.max(h, 900), 2400) } }).catch(() => null))?.toString("base64") ?? null;
+      // today's first screen on a desktop, as a visitor sees it (the proof page's desktop comparison)
+      fold = (await page.screenshot({ type: "jpeg", quality: 70, clip: { x: 0, y: 0, width: 1440, height: 900 } }).catch(() => null))?.toString("base64") ?? null;
+    }
+    return { url: page.url(), status: resp ? resp.status() : null, inv, shot, fold };
+  } catch (e) {
+    return { url, error: String(e.message || e).split("\n")[0].slice(0, 160) };
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// Picks the pages a visitor would open from the home page's own navigation, in its order.
+function pagesToRead(home, max) {
+  const base = new URL(home.url);
+  const skip = /(^|\/)(cart|basket|checkout|login|log-in|signin|sign-in|account|register|privacy|terms|cookie|policy|legal|sitemap|search|feed|wp-admin|wp-login|tag|category\/uncategorized)(\/|$|\.)/i;
+  const out = [];
+  const norm = (h) => h.replace(/[#?].*$/, "").replace(/^(https?:\/\/)www\./, "$1").replace(/\/(index|default|home)\.(php|html?|aspx?)$/i, "").replace(/\/$/, "").toLowerCase();
+  const seen = new Set([norm(base.href)]);
+  const cands = [...home.inv.links.filter((l) => l.kind === "nav"), ...home.inv.links.filter((l) => l.kind === "page" || (l.kind === "action" && l.href.includes(base.hostname.replace(/^www\./, ""))))];
+  for (const l of cands) {
+    if (out.length >= max) break;
+    let u;
+    try {
+      u = new URL(l.href);
+    } catch {
+      continue;
+    }
+    if (u.hostname.replace(/^www\./, "") !== base.hostname.replace(/^www\./, "")) continue;
+    if (skip.test(u.pathname) || /\.(pdf|jpe?g|png|gif|zip|docx?)$/i.test(u.pathname)) continue;
+    const key = norm(u.href);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(u.href.replace(/#.*$/, ""));
+  }
+  return out;
+}
+
+// One labelled sheet of images (site images m1.., listing photos g1..), so a model can see them.
+async function contactSheet(context, imgs) {
+  if (!imgs.length) return null;
+  const page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#888;font:600 15px/1.2 sans-serif;color:#fff}main{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px}figure{margin:0;background:#666;height:250px;display:flex;flex-direction:column}img{flex:1;min-height:0;width:100%;object-fit:contain}figcaption{padding:4px 6px;background:#222}</style><main>${imgs
+      .map((i) => `<figure><img src="${esc(i.src)}" referrerpolicy="no-referrer"><figcaption>${esc(i.id)}${i.w ? ` ${i.w}x${i.h}` : ""}</figcaption></figure>`)
+      .join("")}</main>`;
+    await page.setContent(html, { waitUntil: "domcontentloaded", timeout: 4000 });
+    await page.evaluate(() => Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r)))))), new Promise((r) => setTimeout(r, 5000))])).catch(() => {});
+    const broken = await page.evaluate(() => [...document.images].map((i, n) => (i.naturalWidth ? null : n)).filter((n) => n !== null));
+    const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    const shot = await page.screenshot({ type: "jpeg", quality: 60, clip: { x: 0, y: 0, width: 1200, height: Math.min(h, 2400) } });
+    return { base64: shot.toString("base64"), broken };
+  } catch {
+    return null;
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+async function gather({ url, photos = [], budgetMs = 20000, maxPages = 5 }) {
+  const started = Date.now();
+  const browser = await getBrowser();
+  const context = await browser.newContext({ ...DESKTOP, ignoreHTTPSErrors: true });
+  try {
+    let home = null;
+    if (url) {
+      const target = await assertPublicUrl(url);
+      home = await readPage(context, target.href, Math.min(12000, budgetMs * 0.5), true);
+      if (home.error) home = { ...home, inv: null };
+    }
+    let pages = [];
+    let tablet = null;
+    if (home?.inv) {
+      const list = pagesToRead(home, maxPages);
+      const left = budgetMs - (Date.now() - started) - 5000;
+      const tab = async () => {
+        const tc = await browser.newContext({ ...DESKTOP, viewport: { width: 768, height: 1024 }, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", ignoreHTTPSErrors: true });
+        try {
+          const tp = await tc.newPage();
+          await tp.goto(home.url, { waitUntil: "commit", timeout: Math.max(2500, Math.min(9000, left)) });
+          await tp.waitForLoadState("load", { timeout: Math.max(1500, Math.min(7000, left - 1000)) }).catch(() => {});
+          await tp.waitForTimeout(300);
+          return (await tp.screenshot({ type: "jpeg", quality: 70 })).toString("base64");
+        } catch {
+          return null;
+        } finally {
+          await tc.close().catch(() => {});
+        }
+      };
+      if (left > 3000) [pages, tablet] = await Promise.all([Promise.all(list.map((u) => readPage(context, u, Math.min(9000, left), false))), tab()]);
+    }
+    // the images to show: listing photos first (they are the business itself), then the site's by size
+    const siteImgs = [];
+    const seen = new Set();
+    for (const p of [home, ...pages]) {
+      for (const i of p?.inv?.images ?? []) {
+        if (seen.has(i.src)) continue;
+        seen.add(i.src);
+        siteImgs.push(i);
+      }
+    }
+    const listed = photos.filter((p) => typeof p === "string" && /^https:\/\//.test(p)).slice(0, 6).map((src, i) => ({ id: `g${i + 1}`, src }));
+    const sheetImgs = [...listed, ...siteImgs.slice(0, 20 - listed.length).map((i, n) => ({ id: `m${n + 1}`, src: i.src, w: i.w, h: i.h }))];
+    const sheet = Date.now() - started < budgetMs - 2000 ? await contactSheet(context, sheetImgs) : null;
+    return {
+      ok: true,
+      home: home ? { url: home.url, status: home.status, error: home.error ?? null, inv: home.inv } : null,
+      pages: pages.filter((p) => p.inv).map((p) => ({ url: p.url, status: p.status, inv: p.inv })),
+      images: siteImgs.slice(0, 40),
+      screenshot: home?.shot ?? null,
+      today: { 1440: home?.fold ?? null, 768: tablet },
+      sheet: sheet ? { ids: sheetImgs.map((i) => i.id), broken: sheet.broken.map((n) => sheetImgs[n]?.id).filter(Boolean), base64: sheet.base64 } : null,
       elapsedMs: Date.now() - started,
     };
   } finally {
@@ -725,7 +1212,9 @@ function send(res, code, body) {
   res.end(s);
 }
 
-http
+// Started as a program (not when a test imports the guards).
+const isMainModule = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop());
+if (isMainModule) http
   .createServer(async (req, res) => {
     try {
       if (req.method === "GET" && req.url === "/health") {
@@ -749,10 +1238,23 @@ http
         let raw = "";
         for await (const c of req) {
           raw += c;
-          if (raw.length > 4_000) return send(res, 413, { ok: false, error: "too_large" });
+          if (raw.length > 400_000) return send(res, 413, { ok: false, error: "too_large" });
         }
         const body = JSON.parse(raw || "{}");
+        if (typeof body.html === "string" && body.html.length > 200) return send(res, 200, await render({ html: body.html, widths: body.widths }));
         return send(res, 200, await render({ url: String(body.url || "") }));
+      }
+      if (req.method === "POST" && req.url === "/gather") {
+        if (!tokenOk(req.headers["x-capture-token"])) return send(res, 401, { ok: false, error: "unauthorized" });
+        let raw = "";
+        for await (const c of req) {
+          raw += c;
+          if (raw.length > 20_000) return send(res, 413, { ok: false, error: "too_large" });
+        }
+        const body = JSON.parse(raw || "{}");
+        const budgetMs = Math.min(Math.max(Number(body.budgetMs) || 20000, 6000), 40000);
+        const photos = Array.isArray(body.photos) ? body.photos.filter((p) => typeof p === "string" && p.length < 2000) : [];
+        return send(res, 200, await gather({ url: body.url ? String(body.url) : null, photos, budgetMs, maxPages: Math.min(Number(body.maxPages) || 5, 6) }));
       }
       send(res, 404, { ok: false, error: "not_found" });
     } catch (e) {
@@ -766,4 +1268,4 @@ http
     getBrowser().catch((e) => console.error("browser launch failed", e));
   });
 
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
+if (isMainModule) for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));

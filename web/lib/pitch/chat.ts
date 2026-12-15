@@ -27,6 +27,23 @@ export function parsePitchRef(text: string): PitchRef | null {
   return { name: rest.replace(/^the\s+/i, "") };
 }
 
+// "redesign https://joesplumbing.com", "pitch joesplumbing.com", "what could bakery-on-main.co.uk look like",
+// or just the address: any message that names a website (not an email) asks for that site's proof page.
+export function parseSiteRef(text: string): string | null {
+  const t = text.trim();
+  if (t.length > 400) return null;
+  const full = t.match(/\bhttps?:\/\/[^\s<>"'()]+/i)?.[0];
+  const bare = full ? null : t.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, " ").match(/(?:^|\s)((?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:com|net|org|co|io|biz|info|us|uk|ca|au|nz|ie|de|fr|es|it|nl|be|ch|at|dk|se|no|fi|pl|pt|studio|design|shop|store|online|site|website|app|dev|cafe|restaurant|farm|art|gallery|photography|law|dental|clinic)(?:\.[a-z]{2})?)(\/[^\s<>"'()]*)?(?=[\s,.!?;:]|$)/i);
+  const url = full ?? (bare ? bare[1] + (bare[2] ?? "") : null);
+  if (!url) return null;
+  // a bare address counts only alone or with words that ask for a page; "my site is dana.studio" is a signature
+  const rest = t.replace(url, " ").replace(/[^a-z\s]/gi, " ").trim();
+  const asks = /\b(redesign|re-design|rebuild|pitch|proof|mock|could|make|build|do|look|try|check|website|site|page|for)\b/i.test(rest);
+  if (!full && rest && !asks) return null;
+  if (/^(my|i['’]?m|i am|sign|call me|this is)\b/i.test(t) && !/\b(redesign|rebuild|pitch|proof)\b/i.test(t)) return null;
+  return url.replace(/[.,;:!?)]+$/, "");
+}
+
 // "I'm Dana Reyes, dana@reyes.studio", "my name is Dana Reyes", "sign as Dana Reyes (602) 555-0143"
 export function parseSigner(text: string): { name: string | null; contact: string | null } | null {
   const t = text.trim();

@@ -3,9 +3,9 @@
 // the faults on today's side, the owner's reply on the could-be side.
 // Below 1024 px it recomposes for the owner's phone: a switch, one window at a time, the reply under it.
 import { useEffect, useState } from "react";
-import { Phone, Fascia } from "./Phone";
+import { Phone, Fascia, Screen, DEVICES, type Device } from "./Phone";
 import { CaptureScreen, SnagList, type CaptureState, type Snag } from "./Capture";
-import { CouldBe, type CouldBeData } from "./CouldBe";
+import { CouldBe, responsive, type CouldBeData } from "./CouldBe";
 import { Icon } from "./Icon";
 import { Reply, type ReplyState } from "./Reply";
 import { Switch } from "./Switch";
@@ -66,6 +66,7 @@ export function ProofStage({
   demo,
   studio,
   couldBeNote,
+  todayViews,
 }: {
   capture: CaptureState;
   snags: Snag[];
@@ -81,8 +82,11 @@ export function ProofStage({
   replyEndpoint?: string;
   replyInitial?: ReplyState;
   demo?: boolean;
+  // today's site at the wider widths (their first screen), when it was captured there
+  todayViews?: { tablet?: string | null; desktop?: string | null };
 }) {
   const [show, setShow] = useState<0 | 1>(0);
+  const [device, setDevice] = useState<Device>("phone");
   const [moved, setMoved] = useState(false);
   const building = couldBeSpec === "building";
   // When the design lands after "building", the shutter rolls up once (state derived during render).
@@ -92,8 +96,29 @@ export function ProofStage({
     setWasBuilding(building);
     if (!building) setReveals((r) => r + 1);
   }
+  // a page designed for three screens can be compared on each; an older phone-only page cannot
+  const devices = !building && typeof couldBeSpec === "object" && responsive(couldBeSpec);
+  const order: Device[] = ["phone", "tablet", "desktop"];
+  const wide = device !== "phone" && devices ? device : null;
+  const todayWide = (d: "tablet" | "desktop") => {
+    const src = todayViews?.[d];
+    if (src && capture.kind === "ready") return <img className="ft-screen__today" src={src} alt={`${couldBe.name} website today, on a ${d}`} />;
+    return <CaptureScreen state={capture} snags={[]} />;
+  };
   return (
-    <div className="ft-stage" data-show={show} data-moved={moved ? "" : undefined} data-reveal={reveals || undefined}>
+    <div className="ft-stage" data-show={show} data-moved={moved ? "" : undefined} data-reveal={reveals || undefined} data-device={devices ? device : undefined}>
+      {devices ? (
+        <div className="ft-stage__devices">
+          <div className="ft-devices" role="group" aria-label="Which screen to compare on" data-value={order.indexOf(device)}>
+            <span className="ft-devices__plate" aria-hidden="true" />
+            {order.map((d) => (
+              <button key={d} type="button" aria-pressed={device === d} onClick={() => setDevice(d)}>
+                {DEVICES[d].label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="ft-stage__switch">
         <Switch
           options={["Today", "Could be"]}
@@ -110,18 +135,30 @@ export function ProofStage({
         <SnagList snags={snags} />
       </div>
 
-      <div className="ft-stage__win" data-side="today" key={`t${show}`}>
+      <div className="ft-stage__win" data-side="today" key={`t${show}-${device}`}>
         <Fascia>Today</Fascia>
-        <Phone light="dim" scale={0.66} label={`${couldBe.name} website today, on a phone`}>
-          <CaptureScreen state={capture} snags={snags} />
-        </Phone>
+        {wide ? (
+          <Screen device={wide} light="dim" label={`${couldBe.name} website today, on a ${wide}`}>
+            {todayWide(wide)}
+          </Screen>
+        ) : (
+          <Phone light="dim" scale={0.66} label={`${couldBe.name} website today, on a phone`}>
+            <CaptureScreen state={capture} snags={snags} />
+          </Phone>
+        )}
       </div>
 
-      <div className="ft-stage__win" data-side="could" key={`c${show}-${reveals}`}>
+      <div className="ft-stage__win" data-side="could" key={`c${show}-${reveals}-${device}`}>
         <Fascia lit={!building}>Could be</Fascia>
-        <Phone light={building ? "dim" : "lit"} scale={0.66} scroll={!building} label={`${couldBe.name} rebuilt as a mobile page`}>
-          {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
-        </Phone>
+        {wide ? (
+          <Screen device={wide} light="lit" scroll label={`${couldBe.name} rebuilt, on a ${wide}`}>
+            <CouldBe data={couldBe} spec={couldBeSpec as Exclude<typeof couldBeSpec, "building">} width={DEVICES[wide].w} />
+          </Screen>
+        ) : (
+          <Phone light={building ? "dim" : "lit"} scale={0.66} scroll={!building} label={`${couldBe.name} rebuilt as a mobile page`}>
+            {building ? <Designing name={couldBe.name} studio={studio} /> : <CouldBe data={couldBe} spec={couldBeSpec} />}
+          </Phone>
+        )}
         {!building && couldBeNote ? (
           <p className="ft-small ft-quiet" style={{ maxWidth: "calc(var(--s-10) * 2)", marginTop: "var(--s-5)", textAlign: "center", textWrap: "balance" }}>
             {couldBeNote}

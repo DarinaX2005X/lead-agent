@@ -1,0 +1,93 @@
+// How leads read in chat (Markdown) and as data for the agents' cards. Shared by the single-agent
+// reply (/api/agent/message) and the scout agent's job route (/api/agent/scout).
+import "server-only";
+import type { Lead } from "@/lib/contracts";
+import type { SearchOutcome } from "@/lib/leads/search";
+import { baseUrl } from "@/lib/pitch/run";
+
+export const EXAMPLE = "I sell websites, find plumbers in Phoenix who need one";
+
+export function host(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+// evidence sentences may already end in a full stop; the list adds its own punctuation
+export const bare = (s: string) => s.trim().replace(/[.;\s]+$/, "");
+const lower1 = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+export function leadBlock(l: Lead): string {
+  const facts = [l.rating !== null ? `${l.rating.toFixed(1)}★ (${l.reviewCount ?? 0})` : null, host(l.website) ?? "no website", l.phone].filter(Boolean);
+  return [
+    `**${l.n}. ${l.name}**: ${facts.join(" · ")}`,
+    `**Why:** ${bare(l.reason.evidence)}.${l.others.length ? ` Also: ${l.others.map((o) => lower1(bare(o.evidence))).join("; ")}.` : ""}`,
+    `**First line:** "${l.opener}"`,
+  ].join("\n");
+}
+
+export function formatLeads(o: SearchOutcome, isMore: boolean, pitchWord = "pitch"): string {
+  if (!o.leads.length) {
+    return isMore
+      ? `That was everything with a clear reason from this search. Try another city or a nearby niche, for example "${o.niche} in a neighbouring city".`
+      : `I checked ${o.totalFound} ${o.niche} in ${o.city} and none of them shows a clear need for ${o.offerText}: their sites are current and work on phones. Try another niche or a smaller town, where fewer businesses have invested in their site.`;
+  }
+  const head = isMore
+    ? `**More ${o.niche} in ${o.city}** (${o.shownFrom}–${o.shownFrom + o.leads.length - 1} of ${o.totalQualified})`
+    : `**${o.leads.length} ${o.niche} in ${o.city} that could use ${o.offerText}**\nI checked ${o.totalFound} businesses and their websites; ${o.totalQualified} show a concrete reason. Strongest first:`;
+  const tail = [
+    `Say **"${pitchWord} #${o.leads[0].n}"** and I'll open their site on a phone in a real browser, measure it, and write the email with a proof page.`,
+    hasMore(o) ? `Say **"more"** for the next ones.` : null,
+    `_Business data: Google Maps._`,
+  ].filter(Boolean);
+  return [head, ...o.leads.map(leadBlock), tail.join(" ")].join("\n\n");
+}
+
+export const hasMore = (o: SearchOutcome) => o.totalQualified > o.shownFrom + o.leads.length - 1;
+
+// A phone-sized picture of a website for cards: a public screenshot service behind our own address,
+// so the provider can change without touching the agents. No website: a plain tile with the name.
+export function siteImage(site: string | null, name: string): string {
+  const q = site ? `u=${encodeURIComponent(site)}` : `name=${encodeURIComponent(name.slice(0, 60))}`;
+  return `${baseUrl()}/api/agent/lead-shot?${q}`;
+}
+
+// What a card needs about one lead. Names and details come live from Google and are never stored.
+export type LeadOut = {
+  n: number;
+  placeId: string;
+  name: string;
+  website: string | null;
+  host: string | null;
+  phone: string | null;
+  rating: number | null;
+  reviews: number | null;
+  mapsUrl: string | null;
+  reasonId: string;
+  reason: string;
+  others: string[];
+  opener: string;
+  image: string;
+};
+
+export function leadOut(l: Lead): LeadOut {
+  return {
+    n: l.n,
+    placeId: l.placeId,
+    name: l.name,
+    website: l.website,
+    host: host(l.website),
+    phone: l.phone,
+    rating: l.rating,
+    reviews: l.reviewCount,
+    mapsUrl: l.mapsUrl,
+    reasonId: l.reason.id,
+    reason: bare(l.reason.evidence),
+    others: l.others.map((o) => bare(o.evidence)),
+    opener: l.opener,
+    image: siteImage(l.website, l.name),
+  };
+}

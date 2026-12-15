@@ -520,3 +520,43 @@ a.ft-lead:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; 
 
 /* the little front on a lead row */
 .ft-front { flex: none; }
+
+/* ---------- tablet and desktop windows (the proof page's device switch) ---------- */
+.ft-screen { position: relative; width: 100%; min-width: 0; }
+.ft-screen__body, .ft-stage__win { min-width: 0; }
+.ft-screen__body { border-radius: 18px; }
+.ft-screen[data-device="desktop"] .ft-screen__body { border-radius: 12px; padding-top: 30px; }
+.ft-screen__screen { border-radius: 8px; }
+.ft-screen[data-device="desktop"] .ft-screen__screen { border-radius: 4px; }
+.ft-screen__bar { position: absolute; top: 11px; left: 14px; display: flex; gap: 6px; }
+.ft-screen__bar i { width: 9px; height: 9px; border-radius: 50%; background: rgba(200, 215, 255, 0.28); }
+.ft-screen[data-light="dim"] .ft-screen__screen::after { content: ""; position: absolute; inset: 0; background: rgba(11, 28, 124, 0.08); pointer-events: none; }
+.ft-screen__today { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+.ft-devices { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 5px; border-radius: 999px; background: var(--surface-raised, rgba(248, 243, 230, 0.08)); }
+.ft-devices__plate { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 999px; background: var(--yellow); transition: transform var(--t-register) var(--ease-register); }
+.ft-devices[data-value="1"] .ft-devices__plate { transform: translateX(100%); }
+.ft-devices[data-value="2"] .ft-devices__plate { transform: translateX(200%); }
+.ft-devices button { position: relative; min-height: 44px; padding: 0 18px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; border-radius: 999px; }
+.ft-devices button[aria-pressed="true"] { color: var(--ink); }
+.ft-devices button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.ft-stage__devices { grid-area: devices; justify-self: center; width: 100%; max-width: 420px; }
+.ft-stage[data-device="tablet"],
+.ft-stage[data-device="desktop"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "devices devices" "today could" "notes reply";
+  row-gap: var(--s-6);
+  align-items: start;
+}
+.ft-stage[data-device="tablet"] { grid-template-columns: minmax(0, 0.8fr) minmax(0, 0.8fr); justify-content: center; }
+.ft-stage[data-device="tablet"] .ft-stage__win,
+.ft-stage[data-device="desktop"] .ft-stage__win { justify-items: stretch; margin: 0; }
+.ft-stage[data-device="tablet"] .ft-stage__notes,
+.ft-stage[data-device="desktop"] .ft-stage__notes { justify-self: stretch; max-width: none; }
+.ft-stage[data-device="tablet"] .ft-stage__reply,
+.ft-stage[data-device="desktop"] .ft-stage__reply { max-width: none; }
+.ft-stage[data-device="phone"] { grid-template-areas: "devices devices devices devices" "notes today could reply"; row-gap: var(--s-6); }
+@media (max-width: 1023px) {
+  .ft-stage[data-device] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "devices" "switch" "win" "reply" "notes"; }
+  .ft-stage[data-device="tablet"] .ft-stage__win[data-side],
+  .ft-stage[data-device="desktop"] .ft-stage__win[data-side] { grid-area: win; width: 100%; }
+}

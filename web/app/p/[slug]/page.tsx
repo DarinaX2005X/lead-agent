@@ -12,16 +12,17 @@ import { Street } from "@/components/ui/Street";
 import { ProofStage } from "@/components/ui/ProofStage";
 import { Logo, Mark } from "@/components/ui/Mark";
 import { TextLink } from "@/components/ui/Button";
-import { tradeOf, type CouldBeData } from "@/components/ui/CouldBe";
 import type { CaptureState, Snag } from "@/components/ui/Capture";
 import type { ReplyState } from "@/components/ui/Reply";
-import { getPitch, getSigner, type PitchRow } from "@/lib/pitch/store";
-import { photoUrl, placeDetails, type PlaceDetails } from "@/lib/pitch/place";
+import { getPitch, getSigner, viewWidths, type PitchRow } from "@/lib/pitch/store";
+import { placeDetails } from "@/lib/pitch/place";
 import { hostOf } from "@/lib/pitch/readings";
 import { baseUrl, previewToken } from "@/lib/pitch/run";
 import { VISITOR_COOKIE, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
 import { parseCouldBeSpec } from "@/lib/couldbe";
 import { studioProgress } from "@/lib/studio/store";
+import { businessName, pageDataFor } from "@/lib/studio/data";
+import { parseInventory } from "@/lib/site/inventory";
 import { ProofClient, RemoveControl } from "./ProofClient";
 
 type Props = PageProps<"/p/[slug]">;
@@ -29,11 +30,10 @@ type Props = PageProps<"/p/[slug]">;
 const ROLE: Record<string, string | null> = { website: "web designer", seo: "SEO consultant", booking: "web designer", reviews: "marketing consultant", other: null };
 
 function headlineOf(p: PitchRow): string {
-  return p.kind === "no_site" ? "Your business on a phone, with a site of its own" : "Your site on a phone, today and rebuilt";
-}
-
-function businessName(p: PitchRow, place: PlaceDetails | null): string {
-  return place?.name ?? p.site_title ?? (hostOf(p.site_url) || "Your business");
+  if (p.kind === "no_site") return "Your business with a site of its own";
+  // a redesign made for phone, tablet and desktop is compared on each; an older one on a phone only
+  const page = (p.couldbe as { page?: { heights?: Record<string, number> } } | null)?.page;
+  return page?.heights?.["1440"] ? "Your site today, and rebuilt" : "Your site on a phone, today and rebuilt";
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -108,7 +108,6 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
   }
 
   const [place, signer, studio] = await Promise.all([placeDetails(p.place_id).catch(() => null), getSigner(p.sender_id), studioProgress(p.slug).catch(() => null)]);
-  const photo = await photoUrl(place?.photoName ?? null).catch(() => null);
   const name = businessName(p, place);
   const host = hostOf(p.site_url);
   const role = ROLE[p.offer] ?? null;
@@ -123,24 +122,9 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
           at: p.kind === "site" && p.status === "ready" ? r.at : null,
         }));
 
-  const couldBe: CouldBeData = {
-    name,
-    trade: tradeOf(place?.primaryType),
-    tagline: p.makeover?.tagline ?? null,
-    open: place?.open ?? null,
-    rating: place?.rating ?? null,
-    reviewCount: place?.reviewCount ?? null,
-    phone: place?.phone ?? null,
-    bookingUrl: p.booking_url,
-    bookLabel: p.makeover?.cta ?? null,
-    mapsUrl: place?.mapsUrl ?? null,
-    address: place?.address ?? null,
-    services: p.makeover?.services ?? [],
-    reviews: place?.reviews ?? [],
-    hours: place?.hours ?? [],
-    photo: photo && place?.photoCredit ? { src: photo, credit: place.photoCredit } : null,
-    preparedBy: signer.name,
-  };
+  const [couldBe, widths] = await Promise.all([pageDataFor(p, place, signer.name, baseUrl()), viewWidths(p.slug)]);
+  const todayViews = { tablet: widths.includes(768) ? `/p/${p.slug}/shot.jpg?w=768` : null, desktop: widths.includes(1440) ? `/p/${p.slug}/shot.jpg?w=1440` : null };
+  const inv = parseInventory(p.inventory);
 
   const contact = signer.contact;
   const contactHref = contact
@@ -193,6 +177,7 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
             couldBeSpec={couldBeSpec}
             studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null }}
             couldBeNote={stored ? (studio?.note ?? null) : null}
+            todayViews={todayViews}
           />
         </div>
       </Street>
@@ -207,7 +192,11 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
               </p>
             ) : null}
             <p className="ft-small ft-quiet">
-              Could be: a preview built from {p.makeover?.services.length ? `${name}'s own website and ` : ""}its Google listing. Name, rating, reviews, hours and photo: Google Maps.
+              {inv
+                ? `Could be: a preview built from ${host}, with its own words, photos and ${inv.items.length ? "items" : "pages"}${place ? ", and its Google listing. Rating, reviews, hours and listing photos: Google Maps." : "."}`
+                : place
+                  ? `Could be: a preview built from ${p.makeover?.services.length ? `${name}'s own website and ` : ""}its Google listing. Name, rating, reviews, hours and photos: Google Maps.`
+                  : `Could be: a preview built from ${host || "their site"}.`}
             </p>
           </div>
           <div className="pf-foot__end">

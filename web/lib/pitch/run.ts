@@ -25,7 +25,7 @@ import {
   readingsFromLead,
   type Reading,
 } from "@/lib/pitch/readings";
-import { completePitch, getPitch, getSigner, insertPitch, recentPitchFor, setStep, type PitchRow } from "@/lib/pitch/store";
+import { completePitch, getPitch, getSigner, insertPitch, recentPitchFor, recentPitchForUrl, setStep, type PitchRow } from "@/lib/pitch/store";
 
 export function baseUrl(): string {
   const fromEnv = process.env.PUBLIC_BASE_URL?.trim();
@@ -121,13 +121,40 @@ export async function startPitch(senderId: string, t: PitchTarget, deadline: num
   return { kind: pitch.status === "capturing" ? "pending" : "done", pitch, name: place.name, reused: false };
 }
 
+// "Redesign https://…": a pitch from a bare address, with no Google listing behind it. The site is
+// captured and measured like any lead's, and the studio redesigns it from what it holds.
+export async function startUrlPitch(senderId: string, raw: string, deadline: number): Promise<PitchOutcome | { kind: "bad_url" }> {
+  let site: URL;
+  try {
+    site = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return { kind: "bad_url" };
+  }
+  site.hash = "";
+  if (!allowedUrl(site) || !/\.[a-z]{2,}$/i.test(site.hostname)) return { kind: "bad_url" };
+  const host = hostOf(site.href);
+  const existing = await recentPitchForUrl(senderId, site.href);
+  if (existing) return { kind: existing.status === "capturing" ? "pending" : "done", pitch: existing, name: existing.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() || host, reused: true };
+  const slug = randomBytes(9).toString("base64url");
+  await insertPitch({ slug, senderId, searchId: null, leadN: null, placeId: null, siteUrl: site.href, offer: "website", kind: "site", lead: { reason: null, others: [], opener: null, niche: null } });
+  const work = runCapture(slug, deadline).catch((e) => console.error("pitch capture failed", slug, (e as Error).message));
+  try {
+    after(() => work);
+  } catch {
+    // outside a request (scripts): the caller awaits `work` through the race below
+  }
+  await Promise.race([work, sleep(deadline - Date.now())]);
+  const pitch = (await getPitch(slug))!;
+  const name = pitch.site_title?.split(/\s[|\-–—:]\s/)[0]?.trim() || host;
+  return { kind: pitch.status === "capturing" ? "pending" : "done", pitch, name, reused: false };
+}
+
 // Captures the site and completes the pitch. `deadline` only shortens the model call so an in-time
 // capture still makes the chat reply; after the deadline the model gets its normal time.
 export async function runCapture(slug: string, deadline: number | null): Promise<void> {
   const p = await getPitch(slug);
   if (!p || p.status !== "capturing") return;
   const [place, signer] = await Promise.all([placeDetails(p.place_id, 3000), getSigner(p.sender_id)]);
-  const name = place?.name ?? hostOf(p.site_url);
   const host = hostOf(p.site_url);
   const leadSignals = [p.lead?.reason, ...(p.lead?.others ?? [])].filter((s): s is Signal => Boolean(s));
 
@@ -187,6 +214,7 @@ export async function runCapture(slug: string, deadline: number | null): Promise
     if (measured) kind = "site";
   }
 
+  const name = place?.name ?? siteTitle?.split(/\s[|\-–—:]\s/)[0]?.trim() ?? host;
   const email = writeEmail({
     businessName: name,
     host,
@@ -196,6 +224,7 @@ export async function runCapture(slug: string, deadline: number | null): Promise
     kind,
     offer: p.offer,
     hasServices: Boolean(makeover?.services.length),
+    listing: Boolean(place),
     signer,
   });
   const completed = await completePitch(slug, { status, capture, signals, readings, headline: readings[0]?.title ?? null, email, makeover, siteTitle, bookingUrl, siteText: text, error, shot });

@@ -8,9 +8,10 @@ import { Suspense } from "react";
 import { CouldBe } from "@/components/ui/CouldBe";
 import { parseCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
-import { photoUrl, placeDetailsForRun } from "@/lib/pitch/place";
+import { placeDetailsForRun } from "@/lib/pitch/place";
+import { baseUrl } from "@/lib/pitch/run";
 import { getPitch, getSigner } from "@/lib/pitch/store";
-import { couldBeDataFor } from "@/lib/studio/data";
+import { pageDataFor } from "@/lib/studio/data";
 import { getRun } from "@/lib/studio/store";
 import { verifyDraft } from "@/lib/studio/token";
 import "./could-be.css";
@@ -49,10 +50,10 @@ async function CouldBeDraft({ params, searchParams }: Props) {
   if (!spec) notFound();
 
   const [place, signer] = await Promise.all([placeDetailsForRun(p.place_id).catch(() => null), getSigner(p.sender_id)]);
-  const photo = await photoUrl(place?.photoName ?? null).catch(() => null);
+  const data = await pageDataFor(p, place, signer.name, baseUrl());
   return (
     <main className="cb-route">
-      <CouldBe data={couldBeDataFor(p, place, photo, signer.name)} spec={spec} />
+      <CouldBe data={data} spec={spec} />
     </main>
   );
 }

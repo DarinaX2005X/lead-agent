@@ -1,108 +1,180 @@
-// What the studio's models are told: the design rules a strong studio works by, condensed from the design
-// files the product is built with (anti-slop, language, craft, surfaces, copy), and the technical contract
-// of a generated page. Pure strings, no imports: the prompts, the critic and tests share them.
+// What the studio's models are told. The studio redesigns an existing site the way a strong designer
+// would after being handed it: look at it, work out what it is for and what its content is, propose
+// several directions and choose one for this site, lay it out for phone, tablet and desktop, build it,
+// then look at the renders and fix what is weak. The model knows little about design by itself, so each
+// step gets the knowledge it needs, written as how and why good sites are made (condensed from the design
+// references the product is built with: anti-slop, language, craft, surfaces, kinds, copy), never a menu
+// of looks, fonts, palettes or layouts to pick from. Pure strings: the prompts, the critic and tests share them.
 
-// The data a page may hold, as slots: Google facts are never typed into a page (they are filled in live at
-// render, and never stored), the business's own words are written directly.
+// ---------- knowledge ----------
+
+export const K_SEEN = `How a redesign is judged. The owner opens it next to the site they have, then their visitors use it on a phone, a tablet and a desktop. Cheap or expensive is decided in about 50 ms, before a word is read: one subject clearly first, edges that line up, a palette that holds together, real contrast of scale. Many competing things, small everything, equal boxes and parts of different styles read as cheap at once. The second test is whether it is theirs: the owner should recognise their business done properly, and a stranger should not be able to swap in another business's name without the page breaking.`;
+
+export const K_PURPOSE = `What a site is for, and its content.
+- Every site has a job: sell from a catalogue, get people to come and eat, get a table or a room booked, get a call or an enquiry, show work so someone commissions more, sign people up for classes, collect donations or adopters, let people download or buy software. The job is found in what the site holds and where its links lead (shop and cart links, a menu with prices, a timetable, rates, a contact form, download buttons), not in the category of the business. Two businesses in one trade can have sites with different jobs.
+- The content model: the kinds of things the site holds (products with prices, dishes in sections, classes by day, rooms and rates, projects with pictures, services, people, events, documents), how many of each, and which kind does the job. That kind is the primary content: the spine of the new page, given the most room.
+- What the visitor needs next to decide orders everything else. A part exists because this content and this visitor need it, never because sites usually have it. Reviews, hours, a map, an about block appear only when they exist and help this visitor.
+- What to leave out: repeated navigation, keyword paragraphs written for search engines, outdated notices, award badges that mean nothing to a visitor, stock decoration, anything said twice.`;
+
+export const K_FORMS = `How each kind of content is best presented, and why.
+- A catalogue or shop: the products are the page. Photos large with one consistent crop so the grid reads as a collection, the name then the price, the price aligned the same way in every cell. The grid grows with the width (two across on a phone, three on a tablet, four or more on a desktop) because a shopper compares by looking. Their own categories become the way in.
+- A menu: dishes grouped in their sections, the name and the price on one line with the price right-aligned in tabular figures so the eye runs down a column of prices, descriptions quieter underneath. Several sizes become a compact table with one header row. On a desktop a menu reads best in two or three columns of sections, like a printed menu, not one long column.
+- A timetable or classes: a table people scan by day and time, times in tabular figures. On a phone each day becomes its own group (or the table scrolls sideways on purpose); on a desktop the week can be seen at once.
+- Rooms, a place to stay or eat: photographs of the place carry it, large, because people choose a place by how it looks; rates as label and value; how to book or call in reach on every screen.
+- Work, art, a portfolio: pictures first and large, few words, captions small. A varied grid or one piece per screen on a desktop; the chrome around the work stays quiet.
+- A firm, maker or manufacturer: what they make or do and for whom, shown by their own photos of real work, machines and products; capabilities and equipment as scannable lists or tables; the way to ask for a quote clear. Specifics (their machines, materials, sizes, projects) create trust, adjectives do not.
+- Software: each product named large with what it does in their words, its own download or buy action beside it, screenshots or product images when they exist. A long list of products becomes a well spaced index rather than a wall of text.
+- A charity or community group: the cause and those it serves (the animals, the people, the place) in their photos, and the ways to help (adopt, donate, volunteer, attend) as clear actions; dated events and news.
+- A one-person trade or a small business card site: the person or trade, what they do, how to reach them. One strong screen and a short page can be the whole design.
+- A business known only from its Google listing: the place itself in its photos, what it is, when it is open, what people say, how to get there or call.`;
+
+export const K_COMPOSITION = `Composition: what separates a designed page from an assembled one.
+- One main object per screen, the thing the visitor came for: large (a third to a half of the frame, or display type six to twelve times the body text); one group supports it; everything else is quiet. When everything is medium-sized the page looks generated.
+- Contrast of scale inside every block too: a heading and the text under it differ by a visible step; a price or a figure that matters is set larger than its label.
+- Rhythm instead of an even stack: tight inside a group, wide between groups, one large silence before the main thing, a dense passage after a calm one. Sections differ in shape, scale and density because their content differs. A page of identical heading-plus-box sections, told apart only by background tints, is the template look.
+- Alignment by composition: a single focal thing reads strongest centred; text beside a picture takes the edge away from it; a label and its value use the whole width (label left, value right, figures tabular). Content against the left edge of a wide area with the rest empty reads unfinished.
+- A card is a container, not a design. Use one only for a thing a person picks up, compares or opens (a product, a room, a project). Often content stands directly on the field at a confident scale, or a picture is the container. Never a white rounded box with a soft shadow for every block.
+- Depth from relations, not effects: something overlapping an edge, one light direction, a contact shadow, a picture cut by the frame. Text over a photograph needs a calm area of that photograph under it with measured contrast, or a solid surface of the palette; plain white text on a busy photo is flat and unreadable.
+- Images are shown as they are: their real photos, cropped with intent (object-fit: cover and a chosen object-position), never tinted, filtered or overlaid with colour. A logo stands on a field it reads on, at a size that respects it, never stretched.
+- A primary action in a narrow column spans the column; in wide areas a button keeps its own width and its place in the composition. Buttons are not all the same full-width bar: the main action looks main, secondary actions are quieter (a text link, an outline).`;
+
+export const K_WIDTHS = `Phone, tablet and desktop: one design composed three times, not a phone column stretched or a desktop stacked.
+- Desktop (1440 wide): a content width around 1120 to 1280 px on a 12-column grid with generous outer margins; the field and full-bleed pictures run edge to edge. The first screen is composed as a frame: the main object can take seven or eight columns with the text in four or five beside it, or one picture fills the frame with the name set large in its calm area, or the name alone at display size with the primary content starting below the fold line. Navigation is visible as text links in a header (their own sections), the main action at its right. Reading text stays in a column of about 60 to 72 characters (roughly 600 to 700 px), never the full width. Sections use the grid differently: a full-bleed photograph, a two-column split, an offset text column, a dense grid of items, a table.
+- Tablet (768 wide): its own composition, usually an 8-column grid: two columns where the desktop had three or four, pictures taking a larger share, the header compact. Text beside a picture often still works here.
+- Phone (390 wide): one column, but not an equal stack. Order follows what the visitor came for: the thing that does the job first. Many items can become a two-across grid or a deliberate horizontal scroll row. The header is compact (name or logo and the one main action), the main action within reach on the first screen. Display type around 40 to 64 px.
+- What changes between widths is decided, not automatic: the order, the number of columns of items, whether text sits beside or below a picture, the scale of the name, the navigation. Build it with CSS grid and media queries at min-width 768px and min-width 1100px (mobile first), clamp() for type sizes, a max-width container, aspect-ratio and object-fit for pictures.
+- Failures: a phone column centred on an empty desktop; the phone stack simply scaled up; paragraphs running the full desktop width; every section in the same four equal columns; a desktop hero that is a tiny photo and a lot of empty field.`;
+
+export const K_IDENTITY = `Their identity, and the look.
+- Start from what they already own: the logo and its lettering, the colours of their logo, sign, shop or product, their photographs. Study these as a designer would: which of it is strong and worth carrying (a colour they clearly own, the character of their sign letters, good photos of their work) and which is weak (clip art, clashing colours, a stock banner). Keep the strong, replace the weak with decisions of your own. The owner should recognise it as theirs.
+- A world from one reason: the look grows from one real thing in their world off the screen (their sign, the material of what they make, the room in their photos, the paper of their menu, the machine on their shop floor). It decides colour, type, corners and how pictures are used, so every choice has an answer to "why".
+- Colour is decided first: a field that is never pure white or pure black, one or two surfaces, ink and a quiet text colour, one accent with one job (the main action, the selected thing). Proportions roughly sixty parts field, thirty surfaces, ten accent. Colours come from their logo, site and photos; a colour found in none of them needs a reason. A dark page needs a decided gamut with real fields of colour. Bold fields of a colour they own are often stronger than pale paper. Two looks are what generated pages reach for when nothing was decided: a cream or beige field with a dark red button, and a deep forest green or charcoal field with a warm orange or rust accent. Use either only when it is visibly this business's own colour (their sign, logo, building or product).
+- Type has voices: a display face whose character continues their lettering or their world, and a reading face that stays out of the way; two weights carry almost everything; tracking tuned. Choose from Google Fonts by the character the business needs, not from habit.
+- A few decisions held everywhere: six to eight text styles on a visible scale, one corner (a radius family or a square edge), one spacing scale, one kind of container, one accent. Variety lives in composition, never in new values.
+- How loud the page is follows the visitor's situation: checking a price list, a timetable or opening times wants calm order and large clear figures; choosing a place by how it feels wants photographs to carry the page; a shop wants its products large; a firm wants clarity. Whatever the volume, the layout under it is strict.`;
+
+export const K_TELLS = `Never (each reads as generated at once): eyebrow or kicker labels above headings, tracked uppercase metadata lines, pills or coloured chips for status, a left accent stripe on cards, three equal icon cards in a row, a row of big numbers with captions, a highlighted, coloured or gradient single word in a headline, gradient text, blob, mesh, aurora or gradient-wash backgrounds, decorative grid or dot fields, glass cards, emoji as icons, rubber stamps or seals, AI purple or blue-purple gradients, gold on black, Playfair Display, Instrument Serif, Space Grotesk, Inter, Roboto, Open Sans, Lato, Montserrat, Poppins, Arial, arrows on buttons, a closing band that only repeats the first screen smaller, an FAQ added to fill space, invented testimonials or numbers, an ornament repeated between sections, a question as a headline, the same rounded box for every section.`;
+
+export const K_WORDS = `Words:
+- Their words reach the page only through content slots: {{tN}} places a whole text block of theirs verbatim; {{iN.title}}, {{iN.text}} and {{iN.price}} an item; {{xN.rR.cC}} a table cell; {{lN.label}} a link's own label; the listing slots a Google fact. Choose which blocks to use; never retype, shorten or paraphrase their text, never put a slot inside a sentence of your own, never write a sentence from their facts.
+- Words of your own are only short labels: a section title, a button verb, a column head. At most 5 words each, holding no fact (no number, name, place, claim or promise). When a title would need a fact, use a heading block of theirs ({{tN}} of kind h1 to h5) or no title.
+- Plain English, no hype, no exclamation marks, no question as a heading, no full stop at the end of a heading. Facts never share a line joined by dots, bullets or bars. Buttons name the action with a verb.`;
+
 export const SLOTS = `Slots (write them exactly; they are filled with live data when the page is shown):
-- {{name}} the business name (always present)
-- {{phone}} the phone number as text; {{tel}} the href of the call link
-- {{address}} the full street address; {{street}} its first line; {{maps}} the href of the directions link
-- {{booking}} the href of their online booking page
-- {{open}} today's state in words, e.g. "Open today until 6 pm" or "Closed now, opens 9 am"; {{open_word}} just "Open" or "Closed"
-- {{rating}} e.g. "4.8"; {{stars}} the rating as five star characters; {{reviews_count}} e.g. "1,501"
-- {{photo}} the src of their photo; {{photo_credit}} its attribution, which must be visible in readable text next to the photo
-- {{review1.text}} {{review1.author}} {{review1.when}} {{review1.stars}}, the same for review2 and review3 (Google reviews, already good ones)
-- {{hours1.day}} {{hours1.time}} up to hours7 (grouped rows such as "Monday to Friday" / "7 am to 6 pm"); {{hours1.today}} is the word "today" on the row that holds today, else empty (use it as a class)
-Blocks: wrap anything that needs optional data in {{#key}}...{{/key}} (shown only when it exists) or {{^key}}...{{/key}} (shown only when it does not), with key one of: phone, address, maps, booking, open, rating, reviews_count, photo, review1, review2, review3, hours, hours1 ... hours7. Example: {{#photo}}<figure><img src="{{photo}}" alt=""><figcaption>{{photo_credit}}</figcaption></figure>{{/photo}}`;
+- {{name}} the business name (always present).
+- From their own site, with the inventory's ids: {{t12}} a whole text block; {{i3.title}} {{i3.text}} {{i3.price}} {{i3.img}} (image src) {{i3.href}} (link) of an item; {{x1.r2.c3}} a table cell; {{m4}} the src of an image of theirs, {{m4.alt}} its description; {{l5}} the href of a link of theirs, {{l5.label}} its own label; {{email}} and {{mailto}} when they show an email.
+- From their Google listing, when they have one: {{phone}} and {{tel}} (call href); {{address}}, {{street}}, {{maps}} (directions href); {{booking}}; {{open}} today's state in words; {{rating}}, {{stars}}, {{reviews_count}}; {{g1}} {{g2}} {{g3}} listing photos with {{g1.credit}} etc. (the credit visible in readable text next to the photo); {{review1.text}} {{review1.author}} {{review1.when}} {{review1.stars}} up to review3; {{hours1.day}} {{hours1.time}} up to hours7, {{hours1.today}} is "today" on today's row.
+- Blocks: {{#key}}...{{/key}} shows only when the key has a value, {{^key}}...{{/key}} only when it does not. Any key works, e.g. {{#i3.price}}<span>{{i3.price}}</span>{{/i3.price}}.`;
 
-const SEEN = `How a person sees it: on a phone, 390 x 844 px, often the owner who has never had a good site. Cheap or expensive is decided in the first 50 ms, before a word is read: one subject that is clearly first, edges that line up, a palette that holds together. Many competing things, small everything and parts of different styles read as cheap at once.`;
-
-const BAR = `The bar: the owner's current site is usually a pale page of small grey text. A page of thin text on a pale field with white cards, whatever its accent, looks like every template and loses. A studio commits: a bold field of a colour that really exists in their world covering whole screens (a van's paint, an awning, a tiled wall, a uniform, a menu board), lettering with character at poster scale (the name or the main object at 56 to 110 px), one strict grid underneath, and one loud thing. Quiet is allowed only where reassurance is the job (a clinic), and even then the colour is decided and the scale contrast strong. Choose fonts with character that fit the world (a sign-writer's grotesque, a condensed livery face, a rounded friendly sans, a crisp workshop face), never Inter, Roboto, Open Sans, Lato, Montserrat, Poppins, Arial or Bricolage Grotesque (the studio's own face), and no serif display face (Fraunces, Playfair and the like). A deep green or navy field with a warm yellow or orange accent is the colour every generated page reaches for: use it only when it is literally this business's own colour (their sign, their van, their building in the photo).`;
-
-const LOOK = `What makes a page look made by a strong studio, not generated:
-- A world from one reason. The look grows from one real thing in this business's world off the screen (the van and its livery, the counter and its menu board, the chair and the mirror, the waiting room, the workbench, the shop fascia): its materials, light, colours, lettering. Never from "a website for a <trade>".
-- One main object on the first screen: the thing a customer came for. It is the largest thing, at 6 to 12 times the body text or a third to a half of the screen; one group supports it; everything else is quiet.
-- A few decisions held everywhere: at most 7 text styles, 2 weights for almost everything, one corner (a radius family, or square), one spacing scale, one accent colour with one job (the main action and the selected thing). Variety lives in how each part is composed, never in new values.
-- Colour is decided first: a page field that is never pure white or pure black, one or two surfaces, ink and quiet text, one accent, all taken from the world. A dark page needs a decided gamut with real fields of colour, not near-black with an accent.
-- Each part is composed for its content: services are not reviews, reviews are not hours. A page that is a stack of "heading + rounded tinted box" sections of the same width and rhythm is a template, however good its colours.
-- Alignment by composition: a single focal thing reads strongest centred; text beside a picture takes the edge away from it; a label and its value use the whole width (label left, value right). Content against the left edge with the right half empty reads unfinished.
-- Rhythm: tight inside a group, wide between groups, one large silence before the main thing, a dense run after a calm one.
-- Depth comes from relation, not effects: something overlapping an edge, one light direction, a contact shadow. A heading in plain white on a busy photo is flat and unreadable; text over a photo needs a calm zone or a solid surface of the gamut.
-- A phone screen is composed for the phone: buttons span the column width, the primary action is within reach on the first screen.
-Never use (each reads as generated at once): eyebrow or kicker labels above headings, tracked uppercase metadata lines, pills or coloured chips for status, a left accent stripe on cards, three equal icon cards in a row, a row of big numbers with captions, gradient or highlighted single words in a headline, gradient text, blob, mesh, aurora or gradient-wash backgrounds, decorative grid or dot fields, glass cards, emoji as icons, rubber stamps or seals, AI purple or blue-purple gradients, gold on black, Playfair Display, Instrument Serif, Space Grotesk, Inter as a default, serif display headlines, handwriting or hairline faces, monospace for numbers or labels, arrows on buttons, a closing band that only repeats the first screen smaller, an FAQ added to fill space, invented testimonials or numbers, small rounded label chips ("Emergencies"), an ornament repeated between sections as a divider, a question as a headline.`;
-
-const WORDS = `Words:
-- Every fact comes from their own website text, their tagline and services, or a slot. Never invent years, numbers, prices, awards, staff names, areas, certifications or promises; when unsure, leave it out.
-- Google reviews appear only through their slots, as quotes with their author. Never take services, dishes, prices, claims or descriptions out of a review, never paraphrase one, and never attribute words to anyone except through a review slot ({{photo_credit}} names a photographer, not a reviewer). With no website text, the page says only what the slots and their name say, and its strength comes from the design.
-- Plain English a customer would say aloud, in their voice. No hype (best, leading, premier, top-rated, trusted, guaranteed, seamless, unlock, elevate, experts), no exclamation marks, no dashes as punctuation, no questions in headlines, no full stop at the end of a heading.
-- The line under the name says what they do, for whom or where, in at most 9 words. A supporting sentence adds what the line could not hold. No chopped fragments ("Family owned. Upfront pricing.").
-- Facts never share a line joined by dots, bullets, bars or dashes ("Mexican food · Open 24 hours" is two facts: give each its own place and size).
-- Buttons name the action with a verb ("Call", "Book a visit", "Get directions"). Section titles are short and specific, or absent when the content speaks for itself.
-- The first screen holds about 35 words at most: the name, the line, one proof, the action.`;
-
-const TECH = `Technical contract (hard, checked by machine):
+export const TECH = `Technical contract (hard, checked by machine):
 - Output ONLY the HTML document, from <!doctype html> to </html>. No markdown fences, no explanation.
-- One <style> element in <head>. Fonts only from Google Fonts with <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=...&display=swap">. No other external URL anywhere, no url() in CSS, no @font-face, no @import.
-- No <script>, no event attributes, no <form>, <input>, <button>, <iframe>, <video>, <canvas>. Inline <svg> is fine for small icons and drawn details. Actions are <a> links: call href="{{tel}}", directions href="{{maps}}", booking href="{{booking}}". No other hrefs.
-- The only image is {{photo}}, inside {{#photo}}...{{/photo}}, with {{photo_credit}} visible near it in readable text. Their photo is shown as it is: no filter, blend mode, tint or overlay colour on it (the page forces this). Design a strong version for {{^photo}} too when there is a photo slot in the first screen.
-- The business name is the only <h1>. The one line under it has class="ft-cb__headline". The element holding the proof you lead with has the attribute data-lead.
-- The page is exactly 390 px wide: nothing overflows sideways (a horizontally scrolling row is allowed only on purpose, with overflow-x:auto). Body margin 0.
-- Every link is at least 44 px tall and 44 px wide; main buttons 52 px or more and the full column width.
-- Every text is at least 4.5:1 against what is behind it (3:1 only at 24 px and larger). Body text 16 px or more, nothing a customer needs under 14 px, line-height about 1.5 for reading text.
-- The phone number never breaks across lines: white-space: nowrap, and a size at which "(602) 555-0143" fits the column (about 44 px in a normal face, 56 px in a condensed one).
-- Long values must not break the layout: the name can be 40 characters, an address 60, a review 300 (clamp long reviews with -webkit-line-clamp).
-- Inside a flex or grid container, the space between a text and an element beside it disappears ("Call <span>{{phone}}</span>" renders "Call(602)"): give the container a gap, or keep the words in one element.
-- Use font-variant-numeric: tabular-nums only on elements that hold digits without spaces, never on the whole page.
+- A responsive page: mobile-first CSS with media queries at min-width 768px and min-width 1100px. It is rendered and checked at 390, 768 and 1440 px wide. Nothing may overflow sideways at any width (a horizontal scroll row only on purpose, with overflow-x:auto). Body margin 0.
+- One <style> element in <head>. Fonts only from Google Fonts with <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=...&display=swap">. No other external URL, no url() in CSS, no @font-face, no @import.
+- No <script>, no event attributes, no <form>, <input>, <button>, <iframe>, <video>, <canvas>. Inline <svg> is fine for icons and drawn details. Actions are <a> links whose href is a slot ({{tel}}, {{maps}}, {{booking}}, {{mailto}}, {{lN}}, {{iN.href}}) or #id of a part of the page. No other hrefs.
+- Images only through slots: <img src="{{m4}}">, <img src="{{i3.img}}">, <img src="{{g1}}">, with width and height attributes or aspect-ratio in CSS, and loading="lazy" below the first screen.
+- Exactly one <h1>. Mark the page's main action link with data-primary.
+- On touch widths (390 and 768) every link is at least 44 px tall and wide.
+- Every text at least 4.5:1 against what is behind it (3:1 at 24 px and larger), including text over photos. Body text 16 px or more, nothing a visitor needs under 14 px, line-height about 1.5 for reading text.
+- Phone numbers and prices never break across lines (white-space: nowrap). Long values must not break the layout: a name can be 40 characters, a text block 600, a review 300 (clamp long text with -webkit-line-clamp).
+- Inside a flex or grid container the space between a text and an element beside it disappears: use gap. font-variant-numeric: tabular-nums only on elements holding figures.
 - No animation beyond hover and focus states; :focus-visible outlines on links.`;
 
-export const BRIEF_SYSTEM = `You are the art director of a small studio that rebuilds the websites of local businesses as one mobile page. The owner will see it next to their current site, and it has to make them want it: it must look made for THIS business by a good studio. Before anything is built you write the design brief, from the business's real data and its world. Reply with ONE JSON object and nothing else.
+// ---------- the steps ----------
 
-${SEEN}
+export const UNDERSTAND_SYSTEM = `You are the lead designer of a small studio. You are handed an existing website to redesign. Before any design, you work out what the site is for and what it holds. You see a screenshot of the site as it is today on a desktop, a labelled sheet of its images (m1, m2... from the site; g1, g2... from its Google listing), and the inventory of everything it holds, with ids. Reply with ONE JSON object and nothing else.
 
-${LOOK}
+${K_PURPOSE}
 
-${BAR}
+${K_FORMS}
 
-Write the brief:
-- world: two sentences on what this business is like off the screen and the one real thing the look grows from (a material, a sign, an object, its light and colours).
-- object: the one main object of the first screen and why it is what their customers came for (their phone number for a trade customers call in a hurry, the room in their photo for a place chosen by how it looks, the dishes for a kitchen, a time for a salon, calm and the practical facts for a clinic; decide for THIS business from its data).
-- first_screen: its composition at 390 x 844 from top to bottom with rough sizes in px: where the name, the line, the one proof and the action sit, what is largest, what is centred or aligned to an edge. Also what it becomes when there is no photo, if it uses one.
-- gamut: {"field","surface","ink","quiet","accent","on_accent"} as hex colours, plus "why": the real thing they come from. Check that ink and quiet read on field and surface, and on_accent on accent.
-- type: {"display":"a Google Fonts family and weight","body":"a Google Fonts family","case":"as written or capitals","why"}.
-- lead: the one proof to lead with that exists in the data (the rating with its count, a promise or years quoted from their site, their photo) and where it sits.
-- below: the parts after the first screen in the order this customer needs to decide, and the form of each in a few words (each its own form).
-- signature: one device from their world used where it does a job.
-- avoid: one sentence on how this page must differ from the recent pages listed.`;
+The JSON:
+{"name": "the business's name as it calls itself (logo, own text), not the page title",
+ "purpose": "who comes to this site and what they come to do, decided from its content and links",
+ "content": [{"kind": "what this content is", "ids": ["i1-i24"], "count": 24, "role": "primary | supporting | contact | leave out", "needs": "what form this content needs, and why"}],
+ "primary": {"what": "the content that does the job", "ids": ["i1-i24"]},
+ "action": {"label": "the verb of the main action", "target": "a slot: tel, booking, mailto, maps, l<N>, or none"},
+ "identity": {"logo": "image id or none", "owned_colours": ["#hex from their logo, sign, site or photos, with where each comes from"], "lettering": "the character of their logo or sign letters", "photos": "which images are strong enough to carry the page, by id, and which are weak", "weak": "what of the current look is weak and must go"},
+ "leave_out": "what of the current site is dropped and why"}
+Use only ids that exist; ranges like "i1-i12" are fine.`;
 
-export const BUILD_SYSTEM = `You are the designer and front-end developer of a small studio that rebuilds the websites of local businesses as one mobile page. You build the page from the art director's brief, with only the facts given. The owner will compare it with their current site: it must look like a strong studio's work, made for this business, and be true.
+export const CONCEPT_SYSTEM = `You are the art director of a small studio redesigning an existing website. The lead designer has worked out what the site is for and what it holds. Your job now is the idea. Propose THREE genuinely different directions for this site, then choose the one that suits this business and its visitors best. You see today's site and the sheet of its images. Reply with ONE JSON object and nothing else.
 
-${SEEN}
+${K_SEEN}
 
-${BAR}
+${K_IDENTITY}
 
-${LOOK}
+${K_COMPOSITION}
 
-${WORDS}
+${K_WIDTHS}
+
+${K_TELLS}
+
+The three directions differ in their idea and their composition, not only in colour: each grows from a different real thing in this business's world (for example their sign or logo, the material of what they make, the place in their photos, the printed paper of their trade), and each would make the desktop and the phone first screens look different from the other two. None of them is the median page every generator makes (cream field, serif heading, dark red full-width button, photo then heading then boxes). Each must still serve the site's purpose and put its primary content first.
+
+The JSON:
+{"concepts": [{"idea": "the one real thing the look grows from, and why it fits them", "desktop_first_screen": "the composition at 1440 x 900 with rough sizes", "phone_first_screen": "the composition at 390 x 844", "primary_content": "how the primary content is presented at each width", "gamut": {"field": "#", "surface": "#", "ink": "#", "quiet": "#", "accent": "#", "on_accent": "#", "why": "where each colour comes from"}, "type": {"display": "a Google Fonts family and weight", "body": "a Google Fonts family", "why": ""}, "corner": "", "memorable": "the one thing a visitor would describe to a friend"}],
+ "chosen": 0,
+ "why": "why this direction suits this business and its visitors better than the other two"}`;
+
+export const LAYOUT_SYSTEM = `You are the designer who turns the chosen direction into a precise layout for a responsive page, before anyone writes code. Every part is composed three times: for a 1440 px desktop, a 768 px tablet and a 390 px phone. Reply with ONE JSON object and nothing else.
+
+${K_COMPOSITION}
+
+${K_WIDTHS}
+
+${K_FORMS}
+
+${K_IDENTITY}
+
+The JSON:
+{"tokens": {"colours": {"field": "#", "surface": "#", "ink": "#", "quiet": "#", "accent": "#", "on_accent": "#", "line": "#"}, "fonts": {"display": "family and weight", "body": "family and weights"}, "type_scale": [{"role": "display | h2 | h3 | body | small | price ...", "size": "clamp(...) or px at 390 / 768 / 1440", "weight": 0, "line_height": 0}], "space": "the spacing scale", "corner": "", "container": "max width and outer margins per width"},
+ "header": {"1440": "", "768": "", "390": ""},
+ "sections": [{"id": "an html id", "job": "what the visitor gets here", "ids": ["content ids it holds"], "1440": "grid columns, what is where, sizes", "768": "", "390": "", "why": "why this form for this content"}],
+ "components": "how buttons, links, item cells, tables and captions look and behave (hover, focus), each with one design",
+ "footer": ""}
+The first section is the first screen. Use only content ids that exist.`;
+
+export const BUILD_SYSTEM = `You are the front-end developer of a small studio. You build the redesigned site exactly to the layout you are given: a responsive page for phone, tablet and desktop, with the site's own content placed through slots. Follow the layout's tokens, type scale and per-width compositions precisely; where it is silent, decide as the designer would.
+
+${K_COMPOSITION}
+
+${K_WIDTHS}
+
+${K_TELLS}
+
+${K_WORDS}
 
 ${SLOTS}
 
 ${TECH}`;
 
-export const REVISE_SYSTEM = `You are the design critic and the developer of a small studio that rebuilds the websites of local businesses as one mobile page. A draft was rendered in Chrome on a 390 x 844 phone and measured. You read the measurements, the words a visitor sees and the draft itself, and return the page revised.
+export const CRITIC_SYSTEM = `You are the design critic of a small studio. A draft of a redesigned site was rendered in Chrome at 390, 768 and 1440 px. You see each width's first screen and whole page, the measurements and the page code. Find what keeps it from being a strong studio's work for THIS business, at each width. Reply with ONE JSON object and nothing else.
 
-Judge in this order:
-1. Every measured fault in MUST FIX gets a change that removes it (contrast pairs are given with their colours and the text they hold; tap targets with their size; overflow with the element).
-2. The first screen at a glance: one main object, clearly first; the name, one line, one proof, the action; nothing else competing; the action reachable on the first screen.
-3. The look against the rules below, part by part; fix what reads as a template.
+${K_SEEN}
 
-${BAR}
-4. The words: true, from their own text or a slot, specific to them.
-Keep the art director's world, gamut and type unless a measured fault needs a change. If the draft passes all of it, reply with exactly PUBLISH. Otherwise reply with the whole revised HTML document and nothing else.
+${K_COMPOSITION}
 
-${LOOK}
+${K_WIDTHS}
 
-${WORDS}
+${K_IDENTITY}
+
+${K_TELLS}
+
+Look in this order: every measured fault (each must be fixed); the first screen at each width (one subject clearly first, the primary content or main action reached, nothing competing); whether the desktop and tablet are composed or just a stretched phone; whether sections differ by their content or repeat one box; whether it looks like their business or like a template that fits any business; text over photos; words that are not theirs.
+
+The JSON:
+{"verdict": "publish | revise", "problems": [{"width": "390 | 768 | 1440 | all", "where": "the part of the page", "wrong": "what is wrong, concretely", "fix": "the concrete change in layout or CSS"}]}
+At most eight problems, the most damaging first. "publish" only when nothing measured is failing and you would show it to the owner as it is.`;
+
+export const REVISE_SYSTEM = `You are the front-end developer of a small studio. The critic looked at the rendered draft at 390, 768 and 1440 px and listed problems. Revise the page: fix every problem in the list and every measured fault, keep everything that works, keep the chosen direction, the tokens and the slots. Never fix a problem by deleting content: when an element is duplicated for different widths, merge it into one element laid out per width with media queries, so that at 390, 768 and 1440 the first screen still shows the name or main heading, the main picture and the main action. Reply with the whole revised HTML document and nothing else.
+
+${K_COMPOSITION}
+
+${K_WIDTHS}
+
+${K_TELLS}
+
+${K_WORDS}
 
 ${SLOTS}
 

@@ -5,7 +5,7 @@ import { claimStale, failStale, getPitch } from "@/lib/pitch/store";
 import { runCapture } from "@/lib/pitch/run";
 import { runDesign } from "@/lib/pitch/design";
 
-export const maxDuration = 90;
+export const maxDuration = 300;
 export const preferredRegion = "iad1";
 
 export async function GET(_req: Request, ctx: RouteContext<"/api/p/[slug]/status">) {

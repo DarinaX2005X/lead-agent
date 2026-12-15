@@ -1,0 +1,135 @@
+"""
+Typed messages between the Frontage agents, published in each agent's protocol manifest so any other
+agent can hire the scout, the auditor or the studio directly. Same idea as SharedAgentState in the
+official fetch-hackathon-quickstarter, split per job so each specialist has its own contract.
+
+Every request carries a job_id that the reply repeats. on_behalf_of is the requester's own pseudonymous
+id for its end user; the specialists honour it only from partner agents (otherwise the id is derived
+from the requester's address).
+"""
+
+from typing import List, Optional
+
+from uagents import Model, Protocol
+
+
+# ---------- scout: find businesses whose website is losing them customers ----------
+
+class LeadSearchRequest(Model):
+    job_id: str
+    op: str = "search"  # search | more | filter | text
+    niche: Optional[str] = None  # "plumbers"
+    city: Optional[str] = None  # "Phoenix, AZ"
+    offer: str = "website"  # website | seo | booking | reviews | other
+    offer_text: Optional[str] = None  # the seller's own words, "websites"
+    count: int = 5
+    filter: Optional[str] = None  # no_website | no_online_booking | low_rating | not_mobile | old_site
+    text: Optional[str] = None  # op == "text": a free-text request
+    assumed_offer: bool = False
+    on_behalf_of: Optional[str] = None
+
+
+class Lead(Model):
+    n: int
+    place_id: str
+    name: str
+    website: Optional[str] = None
+    host: Optional[str] = None
+    phone: Optional[str] = None
+    rating: Optional[float] = None
+    reviews: Optional[int] = None
+    maps_url: Optional[str] = None
+    reason_id: str
+    reason: str  # one checkable sentence: "Footer still says © 2016"
+    others: List[str] = []
+    opener: str = ""  # a first line for a cold email, built only on the reason
+    image: Optional[str] = None  # the site on a phone-sized screen
+
+
+class LeadSearchResult(Model):
+    job_id: str
+    ok: bool
+    kind: str  # leads | clarify | error
+    text: str  # Markdown, ready for a chat
+    leads: List[Lead] = []
+    niche: Optional[str] = None
+    city: Optional[str] = None
+    offer_text: Optional[str] = None
+    total_found: int = 0
+    total_qualified: int = 0
+    shown_from: int = 0
+    has_more: bool = False
+    elapsed_ms: int = 0
+
+
+# ---------- auditor: score any website with evidence ----------
+
+class AuditRequest(Model):
+    job_id: str
+    url: str
+    on_behalf_of: Optional[str] = None
+
+
+class Finding(Model):
+    id: str
+    severity: float  # 0..1
+    evidence: str
+
+
+class AuditResult(Model):
+    job_id: str
+    ok: bool
+    kind: str  # audit | clarify | error | payment_required
+    text: str
+    url: Optional[str] = None
+    host: Optional[str] = None
+    reachable: bool = False
+    score: Optional[int] = None  # 0-100, higher is healthier
+    grade: Optional[str] = None  # A-F
+    findings: List[Finding] = []
+    https: Optional[bool] = None
+    built_for_phones: Optional[bool] = None
+    copyright_year: Optional[int] = None
+    load_ms: Optional[int] = None
+    image: Optional[str] = None
+
+
+# ---------- studio: proof page with a redesign of one business's site ----------
+
+class RedesignRequest(Model):
+    job_id: str
+    url: Optional[str] = None  # any public website
+    target_json: Optional[str] = None  # or a lead from the scout, as Frontage's planner resolved it
+    business_name: Optional[str] = None
+    on_behalf_of: Optional[str] = None
+
+
+class RedesignUpdate(Model):
+    job_id: str
+    ok: bool
+    stage: str  # started | ready | failed | payment_required | declined
+    kind: str = ""
+    text: str = ""
+    slug: Optional[str] = None
+    link: Optional[str] = None  # the requester's own link to the proof page
+    page_url: Optional[str] = None  # the clean link for the email
+    name: Optional[str] = None
+    host: Optional[str] = None
+    before_image: Optional[str] = None  # today's site on a phone, captured in a real Chrome
+    after_image: Optional[str] = None  # the redesign's first screen
+    readings: List[str] = []
+    email_subject: Optional[str] = None
+    email_body: Optional[str] = None
+    reused: bool = False
+    price_fet: Optional[str] = None
+
+
+# Protocols that carry these messages (handlers are attached in each agent).
+scout_protocol_name = "FrontageLeadScout"
+audit_protocol_name = "FrontageSiteAudit"
+studio_protocol_name = "FrontageRedesignStudio"
+PROTOCOL_VERSION = "0.1.0"
+
+
+def protocol(name: str) -> Protocol:
+    return Protocol(name=name, version=PROTOCOL_VERSION)

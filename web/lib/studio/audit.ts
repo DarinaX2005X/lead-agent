@@ -7,6 +7,8 @@ type Rect = { top: number; bottom: number; height: number } | null;
 
 export type RenderAudit = {
   ok: true;
+  width?: number;
+  views?: Record<string, RenderAudit>; // the same audit at the tablet and desktop widths
   status: number;
   viewport: { width: number; height: number };
   pageHeight: number;
@@ -22,10 +24,11 @@ export type RenderAudit = {
   emptySections: number;
   distinct: { sizes: number; colors: number; backgrounds: number; families: string[]; sizeList: number[] };
   pageText: string;
-  contrast: { pairs: ContrastPair[]; pairCount: number; failing: ContrastPair[]; photoText: number; minRatio: number | null };
+  contrast: { pairs: ContrastPair[]; pairCount: number; failing: ContrastPair[]; photoText: number; photo?: ContrastPair[]; minRatio: number | null };
   consoleErrors: number;
   loadedMs: number;
   screenshot: { type: "image/jpeg"; width: number; height: number; base64: string };
+  full?: { width: number; height: number; base64: string } | null; // the whole page at 1x, for the critic's eye
   browser: string;
   renderedAt: string;
   elapsedMs: number;
@@ -47,8 +50,9 @@ export type AuditNumbers = {
   colors: number;
   foldWords: number;
   foldThings: number;
-  callAboveFold: boolean | null; // null when there is no call button at all
-  proofAboveFold: boolean | null;
+  actionAboveFold: boolean | null; // null when there is no main action
+  height: number;
+  heights: Record<string, number>; // page height at each rendered width
   headlineLines: number | null;
   screens: number;
   renderMs: number;
@@ -85,7 +89,7 @@ const PART: Record<string, string> = {
   h: "a section title",
   foot: "the footer",
 };
-const part = (w: string) => PART[w] ?? PART[w.split(":")[0]] ?? "a text";
+const part = (w: string) => (w.endsWith(":photo") ? `${PART[w.split(":")[0]] ?? "a text"} laid over a photo` : (PART[w] ?? PART[w.split(":")[0]] ?? "a text"));
 
 export function numbersOf(a: RenderAudit): AuditNumbers {
   const H = a.viewport.height;
@@ -102,8 +106,9 @@ export function numbersOf(a: RenderAudit): AuditNumbers {
     colors: a.distinct.colors,
     foldWords: a.fold.words,
     foldThings: a.fold.things,
-    callAboveFold: a.fold.call ? a.fold.call.bottom <= H : null,
-    proofAboveFold: a.fold.proof ? a.fold.proof.top < H - 40 : null,
+    actionAboveFold: a.fold.action ? a.fold.action.bottom <= H : null,
+    height: a.pageHeight,
+    heights: Object.fromEntries([[String(a.width ?? 390), a.pageHeight], ...Object.entries(a.views ?? {}).map(([w, v]) => [w, v.pageHeight])]),
     headlineLines: a.fold.headlineLines,
     screens: Math.round((a.pageHeight / H) * 10) / 10,
     renderMs: a.elapsedMs,
@@ -129,15 +134,12 @@ export function findingsOf(a: RenderAudit): Finding[] {
   for (const c of a.clipped.slice(0, 3)) f.push({ id: `clipped:${c.cls || c.tag}`, level: "fix", weight: 4, text: "Some text is cut off by its box", detail: `"${c.text}" is cut off (${c.tag}.${c.cls})` });
   if (a.images.broken.length) f.push({ id: "images", level: "block", weight: 8 * a.images.broken.length, text: `${a.images.broken.length} image${a.images.broken.length > 1 ? "s do" : " does"} not load`, detail: a.images.broken.join(", ") });
   if (a.emptySections) f.push({ id: "empty", level: "fix", weight: 3 * a.emptySections, text: `${a.emptySections} empty block${a.emptySections > 1 ? "s" : ""}`, detail: "a section or list renders with nothing in it" });
-  if (a.fold.call && a.fold.call.bottom > H)
-    f.push({ id: "call-below", level: "fix", weight: 6, text: `The call button starts ${a.fold.call.top}px down, below the first screen`, detail: `call button top ${a.fold.call.top}px, first screen ends at ${H}px` });
-  else if (!a.fold.call && a.fold.action && a.fold.action.bottom > H)
-    f.push({ id: "action-below", level: "fix", weight: 5, text: "The main button is below the first screen", detail: `first button top ${a.fold.action.top}px, screen ${H}px` });
-  if (a.fold.proof && a.fold.proof.top >= H - 40)
-    f.push({ id: "proof-below", level: "fix", weight: 3, text: "The proof that they are good is below the first screen", detail: `proof top ${a.fold.proof.top}px` });
+  if (a.fold.action && a.fold.action.top >= H)
+    f.push({ id: "action-below", level: "note", weight: 2, text: "The main action is below the first screen", detail: `the data-primary link starts at ${a.fold.action.top}px, the first screen ends at ${H}px` });
+  if (!a.fold.name || a.fold.name.top >= H) f.push({ id: "h1-below", level: "block", weight: 10, text: "The main heading is not on the first screen", detail: a.fold.name ? `<h1> starts at ${a.fold.name.top}px, below the first screen` : "the <h1> is hidden or missing at 390 px" });
   if ((a.fold.headlineLines ?? 0) > 4)
     f.push({ id: "headline-long", level: "fix", weight: 3, text: `The headline runs to ${a.fold.headlineLines} lines`, detail: `<h1> wraps to ${a.fold.headlineLines} lines at its size` });
-  if (a.fold.words > 70)
+  if (a.fold.words > 80)
     f.push({ id: "fold-dense", level: "fix", weight: 3, text: `${a.fold.words} words on the first screen, more than a glance takes in`, detail: `first screen holds ${a.fold.words} words in ${a.fold.things} elements` });
   else if (a.fold.words < 8) f.push({ id: "fold-thin", level: "note", weight: 1, text: "The first screen says very little", detail: `only ${a.fold.words} words on the first screen` });
   if (a.taps.smallCount)
@@ -147,6 +149,27 @@ export function findingsOf(a: RenderAudit): Finding[] {
   else if (tiny.length) f.push({ id: "small-text", level: "note", weight: 1, text: "Some text is set at 13 px", detail: "text at 13 px: keep it to the photo credit and the foot" });
   if (a.distinct.sizes > 11) f.push({ id: "sizes", level: "note", weight: 1, text: `${a.distinct.sizes} different text sizes`, detail: `sizes: ${a.distinct.sizeList.join(", ")}` });
   if (a.distinct.colors > 8) f.push({ id: "colors", level: "note", weight: 1, text: `${a.distinct.colors} different text colours`, detail: "" });
+  return f;
+}
+
+// The tablet and desktop renders: what breaks there (contrast, overflow, cut text, broken words, images,
+// tiny text, small taps on a tablet), named with the width.
+export function viewFindings(a: RenderAudit): Finding[] {
+  const f: Finding[] = [];
+  for (const [w, v] of Object.entries(a.views ?? {})) {
+    const at = `At ${w} px: `;
+    // the first screen at every width says whose site it is: the main heading is visible there
+    if (!v.fold.name || v.fold.name.top >= v.viewport.height) f.push({ id: `w${w}:h1`, level: "block", weight: 10, text: `${at}the main heading is not on the first screen`, detail: `${at}the <h1> is ${v.fold.name ? `${v.fold.name.top}px down, below the first screen` : "hidden or missing"}; the first screen at every width shows the name or the main heading` });
+    for (const p of v.contrast.failing.slice(0, 3))
+      f.push({ id: `w${w}:contrast:${p.where}`, level: "block", weight: 8, text: `${at}text in ${part(p.where)} is ${p.ratio}:1 against its background, below ${p.need}:1`, detail: `${at}"${p.sample}" (${p.fg} on ${p.bg}, ${p.minSize}px): ${p.ratio}:1, needs ${p.need}:1` });
+    const wide = Math.max(0, v.pageWidth - v.viewport.width, ...v.overflow.map((o) => o.px));
+    if (wide > 1) f.push({ id: `w${w}:overflow`, level: "block", weight: 8, text: `${at}the page is ${wide}px wider than the screen`, detail: `${at}overflowing: ${v.overflow.map((o) => `${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
+    for (const b of v.brokenWords.slice(0, 2)) f.push({ id: `w${w}:broken:${b.in}`, level: "fix", weight: 4, text: `${at}a word breaks across two lines`, detail: `${at}"${b.word}" breaks across two lines in <${b.in}>` });
+    for (const c of v.clipped.slice(0, 2)) f.push({ id: `w${w}:clipped:${c.cls || c.tag}`, level: "fix", weight: 3, text: `${at}some text is cut off`, detail: `${at}"${c.text}" is cut off (${c.tag}.${c.cls})` });
+    if (v.images.broken.length) f.push({ id: `w${w}:images`, level: "fix", weight: 4, text: `${at}${v.images.broken.length} image(s) do not load`, detail: `${at}${v.images.broken.join(", ")}` });
+    if (w === "768" && v.taps.smallCount) f.push({ id: `w${w}:taps`, level: "note", weight: 1, text: `${at}${v.taps.smallCount} tap targets under 44px`, detail: `${at}${v.taps.small.map((t) => `"${t.text}" ${t.w}x${t.h}`).join(", ")}` });
+    if (v.distinct.sizeList.some((px) => px < 13)) f.push({ id: `w${w}:small-text`, level: "fix", weight: 2, text: `${at}some text is under 13 px`, detail: `${at}text set at ${v.distinct.sizeList.filter((px) => px < 14).join(", ")} px` });
+  }
   return f;
 }
 

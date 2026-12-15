@@ -84,7 +84,19 @@ alter table pitches add column if not exists couldbe_status text not null defaul
 alter table pitches add column if not exists couldbe_started_at timestamptz;             -- lease for the design worker
 alter table pitches add column if not exists showcase boolean not null default false;      -- shown on the landing: removal is a request we honour, not an instant delete
 alter table pitches add column if not exists removal_requested_at timestamptz;           -- a visitor asked to take a showcase page down
+alter table pitches add column if not exists inventory jsonb;                            -- the business's own site as the studio read it (lib/site/inventory.ts): its text, items, images, links
+alter table pitches alter column place_id drop not null;                                 -- a pitch made from a bare URL has no Google listing
 create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);
+create index if not exists pitches_sender_url_idx on pitches (sender_id, site_url, created_at desc);
+
+-- Today's site at the tablet and desktop widths (first screen, JPEG), from the studio's reading of the
+-- site; the phone capture stays in pitch_shots. The business's own public site, as visitors see it.
+create table if not exists site_views (
+  slug text not null references pitches(slug) on delete cascade,
+  width int not null,
+  bytes bytea not null,
+  primary key (slug, width)
+);
 
 -- The freelancer's own name and contact, given by them in chat to sign their pages and emails.
 create table if not exists senders (

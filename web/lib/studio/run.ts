@@ -1,52 +1,76 @@
-// The could-be studio: a small agent loop that designs and builds one business's page after the chat
-// reply. A design brief from the business's own world (asi1) -> the page written as HTML and CSS with
-// slots for every Google fact (asi1) -> sanitized, checked and stored -> rendered in the real Chrome
-// inside the Luxor sandbox and measured -> the critic reads the measurements, the rendered words and the
-// page, and revises it (asi1) -> rendered and measured again; up to three drafts, then the draft with the
-// fewest measured faults is published. Bounded by a deadline; every step is saved as it happens, so the
-// proof page shows honest progress and a dead worker is resumed. Never throws: if no page could be built,
-// the safe page drawn by CouldBe's own renderer is published.
+// The could-be studio: redesigns one business's site the way a strong designer would after being handed
+// it, as a responsive page for phone, tablet and desktop. Each step has one job, gets the design knowledge
+// that job needs (./rules.ts), and is checked before the next one starts:
+// 1. read: the real Chrome in the Luxor sandbox reads their site (text, items with prices, tables,
+//    images, links, colours, type), screenshots it at desktop and tablet width and lays its photos (and
+//    the Google listing's) on one labelled sheet; the reading is stored on the pitch as their inventory.
+// 2. understand (asi1, looking at the site and the sheet): what the site is for, its content model, the
+//    primary content, what of their identity is strong.
+// 3. concepts (asi1): three genuinely different directions for this site, and the one chosen for it.
+// 4. layout (asi1): the chosen direction as tokens and a composition per width for every section.
+// 5. build (asi1): the page as HTML and CSS, their content placed only through slots.
+// 6. render in that Chrome at 390, 768 and 1440 and measure (contrast, also over photos; overflow; taps).
+// 7. critic (asi1, looking at the renders at all three widths): publish, or a list of concrete problems.
+// 8. revise (asi1): the page with every problem fixed; rendered and judged again; up to three drafts.
+// The best measured draft is published with its height at each width. Every step is saved as it ends; a
+// run that needs more time than one request pauses and is continued by the next request (runDesign), so
+// the proof page shows honest progress and a dead worker is resumed. Never throws.
 import "server-only";
 import { parseJsonLoose } from "@/lib/llm";
 import { fallbackCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec, CouldBeSpecInput } from "@/lib/couldbe/spec";
-import { toTemplate, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
-import { scrubPlaces, slotsOf } from "@/lib/couldbe/slots";
-import { getPitch, getSigner } from "@/lib/pitch/store";
-import { photoUrl, placeDetailsForRun } from "@/lib/pitch/place";
-import { blocking, findingsOf, numbersOf, scoreOf, type Finding } from "./audit";
-import { couldBeDataFor } from "./data";
+import { pageDocument, toTemplate, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
+import { scrubPlaces } from "@/lib/couldbe/slots";
+import { getPitch, getSigner, saveInventory, saveViews, type PitchRow } from "@/lib/pitch/store";
+import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
+import { composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
+import { gatherSite } from "@/lib/site/gather";
+import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
+import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
 import { lintPage } from "./lint";
-import { chatText, htmlOf } from "./llm";
-import { briefUser, buildUser, reviseUser } from "./prompts";
+import { chatText, htmlOf, type Seen } from "./llm";
+import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
-import { BRIEF_SYSTEM, BUILD_SYSTEM, REVISE_SYSTEM } from "./rules";
-import { draftPath, rawDraftPath } from "./token";
+import { BUILD_SYSTEM, CONCEPT_SYSTEM, CRITIC_SYSTEM, LAYOUT_SYSTEM, REVISE_SYSTEM, UNDERSTAND_SYSTEM } from "./rules";
 import { openRun, recentLooks, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
 import type { StudioStage, StudioStep } from "./progress";
 
-export const STUDIO_BUDGET_MS = 86_000; // inside the 100 s design lease (claimDesign)
+export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const RUN_MAX_AGE_MS = 4 * 60_000; // a run older than this is finished with what it has
-// asi1 at low reasoning effort does the judgement and the writing; asi1-mini answers alongside as the
-// backup, so a slow asi1 never leaves a step without an answer.
+const MAX_CALLS = 5; // requests one design may take before it publishes what it has
+const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
+const WIDTHS = [390, 768, 1440];
 const MODEL = { think: "asi1", quick: "asi1-mini" };
+
+export type Plan = { understand?: Record<string, unknown>; concepts?: unknown[]; concept?: Record<string, unknown>; chosenWhy?: string; layout?: Record<string, unknown> };
 
 type Ctx = {
   slug: string;
-  input: CouldBeSpecInput;
+  pitch: PitchRow;
+  place: PlaceDetails | null;
+  input: StudioInput;
+  fallbackInput: CouldBeSpecInput;
   base: string;
   deadline: number;
   run: StudioRun;
   slots: SlotData;
-  source: string; // their own words, for the lint's grounding check
+  renderSlots: SlotData; // the same, with their site's images at their own addresses (the Luxor Chrome loads them through its egress guard)
+  source: string; // their own words, for the lint's grounding checks
+  seen: { site: string | null; sheet: string | null }; // what the models look at (JPEG base64), in memory only
   lastFindings: Finding[];
-  lastText: { fold: string; page: string } | null;
+  lastText: string | null;
+  lastShots: Seen[];
   shots: Map<number, Buffer>;
   looks: Look[];
 };
 
+class Pause extends Error {}
 const left = (c: Ctx) => c.deadline - Date.now();
+// a step starts only when it can finish in this request; otherwise the run pauses for the next one
+const need = (c: Ctx, ms: number) => {
+  if (left(c) < ms) throw new Pause();
+};
+const plan = (c: Ctx): Plan => (c.run.state.brief ?? {}) as Plan;
 
 async function save(c: Ctx): Promise<void> {
   await saveState(c.slug, c.run.state).catch((e) => console.error("studio save failed", c.slug, (e as Error).message));
@@ -71,28 +95,37 @@ async function step<T>(c: Ctx, stage: StudioStage, round: number, label: string,
   return out ? out.value : null;
 }
 
-// asi1 and asi1-mini both answer; asi1's answer is taken when it arrives in time and is usable.
-async function ask<T>(c: Ctx, s: StudioStep, system: string, user: string, opts: { capMs: number; reserveMs: number; maxTokens: number; parse: (text: string) => T | null }): Promise<{ value: T; model: string } | null> {
-  const budget = Math.min(opts.capMs, left(c) - opts.reserveMs);
-  if (budget < 3000) return null;
-  const run = (model: string, ms: number) =>
-    chatText({ system, user, model, maxTokens: opts.maxTokens, timeoutMs: ms })
+type AskOpts<T> = { capMs: number; maxTokens: number; images?: Seen[]; effort?: "low" | "medium" | "high"; temperature?: number; parse: (text: string) => T | null };
+// asi1 does the work; asi1-mini answers alongside as the backup, so a slow asi1 never leaves a step empty.
+async function ask<T>(c: Ctx, s: StudioStep, system: string, user: string, o: AskOpts<T>): Promise<{ value: T; model: string } | null> {
+  const budget = Math.min(o.capMs, left(c) - 4000);
+  if (budget < 5000) return null;
+  const run = (model: string) =>
+    chatText({ system, user, model, maxTokens: o.maxTokens, timeoutMs: budget, images: o.images, effort: o.effort, temperature: o.temperature })
       .then((t) => {
-        const v = opts.parse(t);
-        if (v == null) console.log("studio", c.slug, s.stage, model, "unusable answer", t.length);
+        const v = o.parse(t);
+        if (v == null) console.log("studio", c.slug, s.stage, model, "unusable answer", t.length, t.slice(0, 200).replace(/\s+/g, " "));
         return v;
       })
       .catch((e) => {
         console.log("studio", c.slug, s.stage, model, (e as Error).message);
         return null;
       });
-  const quick = run(MODEL.quick, Math.max(3000, Math.min(budget, 30_000)));
-  const think = await run(MODEL.think, budget);
+  const quick = run(MODEL.quick);
+  const think = await run(MODEL.think);
   if (think != null) return { value: think, model: MODEL.think };
   const q = await quick;
   return q != null ? { value: q, model: MODEL.quick } : null;
 }
 
+const json = (t: string): Record<string, unknown> | null => {
+  try {
+    const o = parseJsonLoose<Record<string, unknown>>(t);
+    return o && typeof o === "object" ? o : null;
+  } catch {
+    return null;
+  }
+};
 const hex = (v: unknown, d: string) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : d);
 function rgbDist(a: string, b: string): number {
   const p = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -101,7 +134,7 @@ function rgbDist(a: string, b: string): number {
 }
 const fontName = (v: unknown) => (typeof v === "string" ? v.replace(/\b(\d{3}|bold|regular|black|extra|semi|medium|light|italic|weight|variable)\b.*$/i, "").replace(/[^A-Za-z0-9 ]/g, " ").replace(/\s+/g, " ").trim() : "");
 
-// Google values the brief repeats are replaced by their slots before it is stored.
+// Google values a model repeats are replaced by their slots before anything is stored.
 function scrubDeep(v: unknown, slots: SlotData): unknown {
   if (typeof v === "string") return scrubPlaces(`>${v}<`, slots).html.slice(1, -1);
   if (Array.isArray(v)) return v.map((x) => scrubDeep(x, slots));
@@ -109,61 +142,232 @@ function scrubDeep(v: unknown, slots: SlotData): unknown {
   return v;
 }
 
-function lookOf(c: Ctx, brief: Record<string, unknown>): Look {
-  const g = (brief.gamut ?? {}) as Record<string, unknown>;
-  const t = (brief.type ?? {}) as Record<string, unknown>;
-  const object = typeof brief.object === "string" ? brief.object : typeof brief.first_screen === "string" ? brief.first_screen : "";
-  return {
-    kind: c.input.primaryType?.replace(/_/g, " ") ?? null,
-    field: hex(g.field, "#ffffff"),
-    accent: hex(g.accent, "#000000"),
-    display: fontName(t.display) || "unknown",
-    object: object.replace(/\s+/g, " ").slice(0, 160),
-  };
+function lookOf(concept: Record<string, unknown>): Look {
+  const g = (concept.gamut ?? {}) as Record<string, unknown>;
+  const t = (concept.type ?? {}) as Record<string, unknown>;
+  const object = typeof concept.idea === "string" ? concept.idea : "";
+  return { kind: null, field: hex(g.field, "#ffffff"), accent: hex(g.accent, "#000000"), display: fontName(t.display) || "unknown", object: object.replace(/\s+/g, " ").slice(0, 160) };
 }
-// A brief that repeats a recent page's lettering and colours is sent back once.
+// The two fields generated pages fall back on (cream paper, deep green or charcoal) are kept only when
+// the business owns a colour close to them; otherwise the direction is sent back once.
+function hsl(h: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  let hue = 0;
+  if (d) hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(hue * 60 + 360) % 360, s, l];
+}
+function medianField(field: string, owned: string[]): string | null {
+  const [h, s, l] = hsl(field);
+  const kind = l > 0.82 && h >= 25 && h <= 60 && s < 0.7 ? "a cream or beige field" : l < 0.3 && ((h >= 80 && h <= 175 && s > 0.12) || s < 0.12) ? "a deep green or charcoal field" : null;
+  if (!kind) return null;
+  return owned.some((o) => /^#[0-9a-f]{6}$/i.test(o) && rgbDist(o.toLowerCase(), field) < 60) ? null : kind;
+}
+function ownedColours(c: Ctx): string[] {
+  const id = (plan(c).understand?.identity ?? {}) as Record<string, unknown>;
+  const said = Array.isArray(id.owned_colours) ? id.owned_colours.map((x) => String(x).match(/#[0-9a-f]{6}/i)?.[0] ?? "") : [];
+  const inv = c.input.inventory;
+  return [...said, ...(inv?.colors.background.map((b) => b.c) ?? []), ...(inv?.colors.buttons ?? [])].filter(Boolean);
+}
+
+// A direction that repeats a recent page's lettering and colours is sent back once.
 function repeats(look: Look, looks: Look[]): Look | null {
   return (
-    looks.slice(0, 6).find((l) => l.display.toLowerCase() === look.display.toLowerCase() && (rgbDist(l.accent, look.accent) < 70 || rgbDist(l.field, look.field) < 50)) ??
-    looks.slice(0, 3).find((l) => rgbDist(l.field, look.field) < 45 && rgbDist(l.accent, look.accent) < 90) ??
+    looks.slice(0, 8).find((l) => l.display.toLowerCase() === look.display.toLowerCase() && (rgbDist(l.accent, look.accent) < 70 || rgbDist(l.field, look.field) < 50)) ??
+    looks.slice(0, 5).find((l) => rgbDist(l.field, look.field) < 40 && rgbDist(l.accent, look.accent) < 80) ??
     null
   );
 }
 
-// ---------- 1. the design brief ----------
-async function brief(c: Ctx): Promise<Record<string, unknown> | null> {
-  const parse = (t: string) => {
-    try {
-      const o = parseJsonLoose<Record<string, unknown>>(t);
-      return o && typeof o === "object" && o.gamut && o.type ? o : null;
-    } catch {
-      return null;
-    }
-  };
-  return step<Record<string, unknown>>(
+const images = (c: Ctx, which: ("site" | "sheet")[]): Seen[] => {
+  const out: Seen[] = [];
+  if (which.includes("site") && c.seen.site) out.push({ label: "Their website today, on a 1440 px desktop screen (the top of the home page):", jpeg: c.seen.site });
+  if (which.includes("sheet") && c.seen.sheet) out.push({ label: "The image sheet: every image found on their site (m1, m2...) and their Google listing photos (g1, g2...), labelled with its id and size:", jpeg: c.seen.sheet });
+  return out;
+};
+
+// ids a model names, kept only when they exist in the inventory (or are listing photos)
+function existing(c: Ctx, ids: unknown): string[] {
+  const all = expandIds(ids);
+  return all.filter((id) => id in c.slots || `${id}.title` in c.slots || `${id}.text` in c.slots || `${id}.r1.c1` in c.slots || `${id}.r1.c2` in c.slots);
+}
+
+// ---------- 1. read their site ----------
+async function read(c: Ctx): Promise<boolean> {
+  const listing = ([1, 2, 3, 4, 5, 6].map((n) => c.slots[`g${n}`]).filter(Boolean) as string[]).slice(0, 4);
+  const url = c.pitch.kind === "no_site" || !c.pitch.site_url ? null : c.pitch.site_url;
+  if (!url && !listing.length) return false;
+  need(c, 30_000);
+  const stored = parseInventory(c.pitch.inventory);
+  const ok = await step<true>(
     c,
-    "direct",
+    "read",
     0,
-    "Writing a design brief from their world",
+    url ? "Reading their site: its pages, photos and what it holds" : "Looking at the photos on their Google listing",
+    async () => {
+      const g = await gatherSite(url, listing, Math.min(45_000, left(c) - 10_000));
+      if (!g.ok) {
+        console.log("studio gather failed", c.slug, g.error);
+        return null;
+      }
+      c.seen = { site: g.screenshot ?? null, sheet: g.sheet?.base64 ?? null };
+      if (g.today) await saveViews(c.slug, g.today).catch((e) => console.error("views save failed", c.slug, (e as Error).message));
+      const inv = stored ?? (url ? composeInventory(g) : null);
+      if (inv && !stored) {
+        await saveInventory(c.slug, inv).catch((e) => console.error("inventory save failed", c.slug, (e as Error).message));
+        c.pitch.inventory = inv;
+      }
+      if (!url) return { value: true, done: `Looked at ${listing.length} photo${listing.length > 1 ? "s" : ""} from their Google listing` };
+      if (!inv) return { value: true, done: "Their site opened, but it holds almost no text to read" };
+      if (stored) return { value: true, done: "Looked at their site again" };
+      const pages = inv.pages.length;
+      const what = [inv.items.length ? `${inv.items.length} items` : "", inv.tables.length ? `${inv.tables.length} table${inv.tables.length > 1 ? "s" : ""}` : "", `${inv.images.length} images`].filter(Boolean).join(", ");
+      return { value: true, done: `Read ${pages} page${pages > 1 ? "s" : ""} of their site: ${what}` };
+    },
+    url ? "Their site could not be read in full this time; designing from what the first visit found" : "Their listing photos could not be opened this time",
+  );
+  return Boolean(ok);
+}
+
+// ---------- 2. what the site is for ----------
+async function understand(c: Ctx): Promise<void> {
+  need(c, 95_000);
+  const checked = (t: string) => {
+    const o = json(t);
+    if (!o || typeof o.purpose !== "string") return null;
+    const primary = (o.primary ?? {}) as Record<string, unknown>;
+    const ids = existing(c, primary.ids);
+    if (c.input.inventory && !ids.length) {
+      // the primary content named only in words: take the ids of the content it called primary
+      const prim = Array.isArray(o.content) ? (o.content as Record<string, unknown>[]).find((x) => x && /primary/i.test(String(x.role))) : null;
+      ids.push(...existing(c, prim?.ids));
+      if (!ids.length) return null;
+    }
+    o.primary = { ...primary, ids };
+    if (Array.isArray(o.content)) o.content = o.content.map((x) => (x && typeof x === "object" ? { ...(x as object), ids: existing(c, (x as Record<string, unknown>).ids) } : x));
+    return o;
+  };
+  const u = await step<Record<string, unknown>>(
+    c,
+    "understand",
+    0,
+    "Working out what their site is for and what it holds",
     async (s) => {
-      let r = await ask(c, s, BRIEF_SYSTEM, briefUser(c.input, c.slots, c.looks), { capMs: 20_000, reserveMs: 55_000, maxTokens: 2500, parse });
+      const r = await ask(c, s, UNDERSTAND_SYSTEM, understandUser(c.input), { capMs: 90_000, maxTokens: 9000, effort: "high", temperature: 0.3, images: images(c, ["site", "sheet"]), parse: checked });
       if (!r) return null;
-      const same = repeats(lookOf(c, r.value), c.looks);
-      if (same && left(c) > 70_000) {
-        const again = await ask(c, s, BRIEF_SYSTEM, briefUser(c.input, c.slots, c.looks, `Your first brief repeated a recent page (lettering ${same.display}, field ${same.field}, accent ${same.accent}). Decide again from this business's own world: another field colour, another accent and other lettering.`), { capMs: 15_000, reserveMs: 55_000, maxTokens: 2500, parse });
+      s.model = r.model;
+      const o = scrubDeep(r.value, c.slots) as Record<string, unknown>;
+      await nameFrom(c, o.name);
+      const what = String(((o.primary ?? {}) as Record<string, unknown>).what ?? o.purpose).replace(/\s+/g, " ").trim();
+      return { value: o, done: `Their site is for: ${what.charAt(0).toLowerCase() + what.slice(1, 110)}` };
+    },
+    "Could not read the site's purpose in time; planning from its content directly",
+  );
+  c.run.state.brief = { ...plan(c), understand: u ?? { purpose: "", primary: { ids: [] } } };
+  await save(c);
+}
+
+// Without a listing, the business is called what it calls itself, as read from the logo and text; kept
+// only when every word of it is in their own words or their address.
+async function nameFrom(c: Ctx, name: unknown): Promise<void> {
+  const inv = parseInventory(c.pitch.inventory);
+  if (c.place || !inv || typeof name !== "string") return;
+  const n = name.replace(/\s+/g, " ").trim();
+  if (n.length < 2 || n.length > 60 || n === inv.name) return;
+  const known = (c.source + " " + inv.host.replace(/[.-]/g, " ") + " " + inv.images.filter((i) => i.logo).map((i) => i.alt).join(" ")).toLowerCase();
+  const words = n.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  if (!words.length || words.some((w) => w.length > 2 && !known.includes(w))) return;
+  inv.name = n;
+  c.pitch.inventory = inv;
+  c.slots.name = c.renderSlots.name = c.input.name = n;
+  await saveInventory(c.slug, inv).catch(() => {});
+}
+
+// ---------- 3. three directions, one chosen ----------
+async function concepts(c: Ctx): Promise<void> {
+  need(c, 140_000);
+  const checked = (t: string) => {
+    const o = json(t);
+    const list = Array.isArray(o?.concepts) ? (o!.concepts as Record<string, unknown>[]).filter((x) => x && typeof x === "object" && x.gamut && x.type) : [];
+    if (list.length < 2) return null;
+    const n = Number(o!.chosen);
+    return { list, chosen: Number.isInteger(n) && n >= 0 && n < list.length ? n : 0, why: typeof o!.why === "string" ? o!.why : "" };
+  };
+  const r = await step<{ list: Record<string, unknown>[]; chosen: number; why: string }>(
+    c,
+    "concept",
+    0,
+    "Sketching three directions for their site and choosing one",
+    async (s) => {
+      const seen = images(c, ["site", "sheet"]);
+      let r = await ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand, c.looks), { capMs: 130_000, maxTokens: 12000, effort: "medium", temperature: 0.9, images: seen, parse: checked });
+      if (!r) return null;
+      const look = lookOf(r.value.list[r.value.chosen]);
+      const same = repeats(look, c.looks);
+      const median = medianField(look.field, ownedColours(c));
+      if ((same || median) && left(c) > 120_000) {
+        const why = same
+          ? `Your chosen direction repeated a page the studio made recently (lettering ${same.display}, field ${same.field}, accent ${same.accent}).`
+          : `Your chosen direction sits on ${median} (${look.field}), the look generated pages fall back on, and this business does not own that colour.`;
+        const again = await ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand, c.looks, `${why} Propose again: other colours and other lettering, grown from this business's own identity and photos.`), { capMs: 100_000, maxTokens: 12000, effort: "medium", temperature: 0.9, images: seen, parse: checked });
         if (again) r = again;
       }
       s.model = r.model;
-      const b = scrubDeep(r.value, c.slots) as Record<string, unknown>;
-      c.run.state.look = lookOf(c, b);
-      return { value: b, done: `Wrote the design brief: ${c.run.state.look.display} lettering and colours from their world` };
+      const v = scrubDeep(r.value, c.slots) as { list: Record<string, unknown>[]; chosen: number; why: string };
+      const idea = String(v.list[v.chosen].idea ?? "").replace(/\s+/g, " ").trim();
+      return { value: v, done: `Chose one of ${v.list.length} directions: ${idea.charAt(0).toLowerCase() + idea.slice(1, 110)}` };
     },
-    "The brief did not arrive in time; the page is built from their details alone",
+    "The directions did not arrive in time; laying out from what the site is for",
   );
+  if (r) {
+    c.run.state.look = lookOf(r.list[r.chosen]);
+    c.run.state.brief = { ...plan(c), concepts: r.list, concept: r.list[r.chosen], chosenWhy: r.why };
+  } else c.run.state.brief = { ...plan(c), concept: {} };
+  await save(c);
 }
 
-// ---------- 2. the page ----------
-function templateFrom(c: Ctx, text: string): { tpl: PageTemplate; scrubbed: number; dropped: string[] } | null {
+// ---------- 4. the layout at three widths ----------
+async function layout(c: Ctx): Promise<void> {
+  need(c, 95_000);
+  const checked = (t: string) => {
+    const o = json(t);
+    if (!o || !Array.isArray(o.sections) || !o.sections.length || !o.tokens) return null;
+    // per-width keys as the model may name them ("desktop", "1440px") become 1440 / 768 / 390
+    const width = (x: Record<string, unknown>) => {
+      const out: Record<string, unknown> = { ...x };
+      for (const [k, v] of Object.entries(x)) {
+        const w = /1440|desktop/i.test(k) ? "1440" : /768|tablet/i.test(k) ? "768" : /390|phone|mobile/i.test(k) ? "390" : null;
+        if (w && !out[w]) out[w] = v;
+      }
+      return out;
+    };
+    const secs = (o.sections as Record<string, unknown>[]).filter((x) => x && typeof x === "object").map(width);
+    if (!secs.length || secs.some((x) => !x["1440"] || !x["390"])) return null; // every part composed per width
+    o.sections = secs.map((x) => ({ ...x, ids: existing(c, x.ids) }));
+    if (o.header && typeof o.header === "object") o.header = width(o.header as Record<string, unknown>);
+    return o;
+  };
+  const r = await step<Record<string, unknown>>(
+    c,
+    "layout",
+    0,
+    "Laying the page out for phone, tablet and desktop",
+    async (s) => {
+      const r = await ask(c, s, LAYOUT_SYSTEM, layoutUser(c.input, plan(c).understand, plan(c).concept), { capMs: 90_000, maxTokens: 12000, effort: "medium", temperature: 0.5, images: images(c, ["sheet"]), parse: checked });
+      if (!r) return null;
+      s.model = r.model;
+      const n = (r.value.sections as unknown[]).length;
+      return { value: scrubDeep(r.value, c.slots) as Record<string, unknown>, done: `Laid out ${n} part${n > 1 ? "s" : ""} of the page at three widths` };
+    },
+    "The layout did not arrive in time; building from the direction",
+  );
+  c.run.state.brief = { ...plan(c), layout: r ?? {} };
+  await save(c);
+}
+
+// ---------- 5. the page ----------
+function templateFrom(c: Ctx, text: string): { tpl: PageTemplate; dropped: string[] } | null {
   const html = htmlOf(text);
   if (!html) return null;
   const scrub = scrubPlaces(html, c.slots);
@@ -172,217 +376,265 @@ function templateFrom(c: Ctx, text: string): { tpl: PageTemplate; scrubbed: numb
   tpl.body = tpl.body.replace(/>([^<]+)</g, (_m, t: string) => ">" + t.replace(/\s+[–—]\s+/g, ", ").replace(/\s+-\s+/g, ", ") + "<");
   // a short label before an inline element keeps its space inside a flex button ("Call <span>" -> "Call(480)")
   tpl.body = tpl.body.replace(/>(\s*[\w’']{1,14}) <(span|b|strong|em|small)\b/g, ">$1&nbsp;<$2");
-  if (tpl.body.length < 400 || !/<h1[\s>]/.test(tpl.body)) return null;
-  if (tpl.body.length + tpl.css.length > 60_000) return null;
-  return { tpl, scrubbed: scrub.replaced, dropped };
+  // a page without its <h1> is still a page: the lint sends it back; only a stub or an overlong page is refused
+  if (tpl.body.length < 400 || tpl.body.length + tpl.css.length > 90_000) {
+    console.log("studio template refused", c.slug, tpl.body.length, tpl.css.length, dropped.join(","));
+    return null;
+  }
+  // a page with no media query is a phone column, not a responsive site
+  if (!/@media[^{]*min-width/i.test(tpl.css)) console.log("studio template has no width queries", c.slug);
+  return { tpl, dropped };
 }
 
 function draftSpec(c: Ctx, tpl: PageTemplate): CouldBeSpec {
-  return { ...fallbackCouldBeSpec(c.input), page: tpl };
+  return { ...fallbackCouldBeSpec(c.fallbackInput), page: tpl };
 }
 
-async function build(c: Ctx, b: Record<string, unknown> | null): Promise<Draft | null> {
+async function build(c: Ctx): Promise<Draft | null> {
+  need(c, 130_000);
   return step<Draft>(
     c,
     "copy",
     1,
-    "Building the page from the brief",
+    "Building the page with their own words and photos",
     async (s) => {
-      const r = await ask(c, s, BUILD_SYSTEM, buildUser(c.input, c.slots, b ?? { note: "no brief: decide the world, the colours and the lettering yourself, from this business" }), {
-        capMs: 34_000,
-        reserveMs: 24_000,
-        maxTokens: 9000,
-        parse: (t) => templateFrom(c, t),
-      });
+      const r = await ask(c, s, BUILD_SYSTEM, buildUser(c.input, plan(c)), { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.4, images: images(c, ["sheet"]), parse: (t) => templateFrom(c, t) });
       if (!r) return null;
       s.model = r.model;
       if (r.value.dropped.length) console.log("studio sanitized", c.slug, r.value.dropped.join(","));
-      const draft: Draft = { n: 1, spec: draftSpec(c, r.value.tpl), by: "model", model: r.model, changed: [] };
-      return { value: draft, done: "Built the page from the brief, in their own words" };
+      return { value: { n: 1, spec: draftSpec(c, r.value.tpl), by: "model", model: r.model, changed: [] }, done: "Built the page for phone, tablet and desktop, with their own words and photos" };
     },
     "The page could not be built in time; showing the safe page",
   );
 }
 
-// ---------- 3. render in the Luxor Chrome + measured audit + the code checks ----------
+// ---------- 6. render at three widths + measured audit + the code checks ----------
 async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
+  need(c, 50_000);
   const ok = await step<true>(
     c,
     "render",
     draft.n,
-    `Rendering draft ${draft.n} in Chrome on a phone`,
+    `Rendering draft ${draft.n} in Chrome on a phone, a tablet and a desktop`,
     async () => {
-      const path = draft.spec.page ? rawDraftPath(c.slug, String(draft.n)) : draftPath(c.slug, String(draft.n));
-      const r = await renderDraft(c.base + path, Math.min(25_000, left(c) - 2500));
+      if (!draft.spec.page) return null;
+      const r = await renderDraft({ html: pageDocument(draft.spec.page, c.renderSlots), widths: WIDTHS }, Math.min(55_000, left(c) - 3000));
       if (!r.ok) {
         console.log("studio render failed", c.slug, draft.n, r.error, "detail" in r ? r.detail : "");
         return null;
       }
-      const findings = [...findingsOf(r), ...(draft.spec.page ? lintPage(draft.spec.page, c.slots, c.source) : [])];
+      const primary = existing(c, ((plan(c).understand?.primary ?? {}) as Record<string, unknown>).ids).slice(0, 40);
+      const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary)];
+      if (!/@media[^{]*min-width/i.test(draft.spec.page.css)) findings.push({ id: "lint:responsive", level: "fix", weight: 8, text: "The page has no tablet or desktop layout", detail: "the CSS has no min-width media query: the tablet and desktop get a stretched phone column; compose them" });
       draft.numbers = numbersOf(r);
       draft.findings = findings.map(({ detail: _d, ...f }) => (void _d, f));
       draft.score = scoreOf(findings);
       draft.rendered = true;
       c.lastFindings = findings;
-      c.lastText = { fold: r.fold.text, page: r.pageText };
+      c.lastText = r.pageText;
+      const views = [r, ...Object.values(r.views ?? {})].sort((a, b) => (a.width ?? 390) - (b.width ?? 390));
+      c.lastShots = views.flatMap((v) => [
+        { label: `Draft ${draft.n} at ${v.width ?? 390} px, the first screen:`, jpeg: v.screenshot.base64 },
+        ...(v.full ? [{ label: `Draft ${draft.n} at ${v.width ?? 390} px, the whole page:`, jpeg: v.full.base64 }] : []),
+      ]);
       const jpeg = Buffer.from(r.screenshot.base64, "base64");
       c.shots.set(draft.n, jpeg);
       await saveShot(c.slug, jpeg)
         .then(() => (c.run.state.shotDraft = draft.n))
         .catch(() => {});
-      return { value: true, done: `Rendered draft ${draft.n} in Chrome at 390 px in ${Math.round(r.elapsedMs / 100) / 10} s` };
+      return { value: true, done: `Rendered draft ${draft.n} in Chrome at 390, 768 and 1440 px in ${Math.round(r.elapsedMs / 100) / 10} s` };
     },
-    `Could not open draft ${draft.n} on the phone this time`,
+    `Could not open draft ${draft.n} in the browser this time`,
   );
   return Boolean(ok);
 }
 
-// ---------- 4. the critic revises ----------
-async function review(c: Ctx, draft: Draft): Promise<Draft | null> {
+// ---------- 7. the critic looks at all three widths ----------
+type Critique = { verdict: "publish" | "revise"; problems: Record<string, unknown>[] };
+async function critique(c: Ctx, draft: Draft): Promise<Critique | null> {
+  need(c, 85_000);
   const must = blocking(c.lastFindings);
-  const measured = must.length ? `${must.length} thing${must.length > 1 ? "s" : ""} to fix` : "passes every measured check";
-  if (!draft.spec.page) return null;
-  let next: Draft | null = null;
-  await step<true>(
+  const measured = must.length ? `${must.length} measured thing${must.length > 1 ? "s" : ""} to fix` : "passes every measured check";
+  return step<Critique>(
     c,
     "review",
     draft.n,
-    `Checking draft ${draft.n}: contrast, layout, buttons and the rules`,
+    `Looking at draft ${draft.n} on all three screens as the owner would`,
     async (s) => {
-      const user = reviseUser({
-        input: c.input,
-        slots: c.slots,
-        brief: c.run.state.brief ?? null,
-        n: draft.n,
-        numbers: draft.numbers,
-        must: must.map((f) => f.detail),
-        notes: c.lastFindings.filter((f) => f.level === "note").map((f) => f.detail),
-        fold: c.lastText?.fold ?? "",
-        page: c.lastText?.page ?? "",
-        tpl: draft.spec.page!,
-      });
-      const r = await ask(c, s, REVISE_SYSTEM, user, {
-        capMs: 34_000,
-        reserveMs: 12_000,
+      const user = criticUser({ input: c.input, plan: { understand: plan(c).understand, concept: plan(c).concept }, n: draft.n, numbers: draft.numbers, must: must.map((f) => f.detail), notes: c.lastFindings.filter((f) => f.level === "note").map((f) => f.detail), page: c.lastText ?? "", tpl: draft.spec.page! });
+      const r = await ask(c, s, CRITIC_SYSTEM, user, {
+        capMs: 75_000,
         maxTokens: 9000,
-        parse: (t) => (/^\s*PUBLISH\b/.test(t) && !/<h1/i.test(t) ? ("publish" as const) : templateFrom(c, t)),
+        effort: "medium",
+        temperature: 0.3,
+        images: c.lastShots.filter((x) => /first screen/.test(x.label) || /at (390|1440) px, the whole page/.test(x.label)),
+        parse: (t) => {
+          const o = json(t);
+          if (!o || !Array.isArray(o.problems)) return null;
+          return { verdict: o.verdict === "publish" && !must.length ? "publish" : "revise", problems: (o.problems as Record<string, unknown>[]).filter((p) => p && typeof p === "object").slice(0, 10) } as Critique;
+        },
       });
       if (!r) return null;
       s.model = r.model;
-      if (r.value === "publish") {
-        draft.verdict = "publish";
-        if (!must.length) return { value: true, done: `Draft ${draft.n} ${measured}; the critic would publish it` };
-        return { value: true, done: `Draft ${draft.n} ${measured}; the critic kept it` };
-      }
-      draft.verdict = "revise";
-      next = { n: draft.n + 1, spec: draftSpec(c, r.value.tpl), by: "critic", model: r.model, changed: ["page"] };
-      return { value: true, done: `Draft ${draft.n} ${measured}; the critic revised the page` };
+      draft.verdict = r.value.verdict;
+      draft.critique = r.value;
+      draft.problems = r.value.problems.map((p) => `${p.width ?? "all"}: ${String(p.wrong ?? "").slice(0, 160)}`);
+      if (r.value.verdict === "publish") return { value: r.value, done: `Draft ${draft.n} ${measured}; the critic would show it to the owner` };
+      return { value: r.value, done: `Draft ${draft.n} ${measured}; the critic found ${r.value.problems.length + must.length} things to change` };
     },
     `Draft ${draft.n} ${measured}; the critic did not answer in time`,
   );
-  return next;
 }
 
-// ---------- 5. publish the best measured draft ----------
+// ---------- 8. revise ----------
+async function revise(c: Ctx, draft: Draft, cr: Critique): Promise<Draft | null> {
+  need(c, 130_000);
+  const must = c.lastFindings.length ? blocking(c.lastFindings) : (draft.findings ?? []).filter((f) => f.level !== "note").map((f) => ({ ...f, detail: f.text }));
+  return step<Draft>(
+    c,
+    "revise",
+    draft.n,
+    `Revising draft ${draft.n}`,
+    async (s) => {
+      const user = reviseUser({ input: c.input, plan: { concept: plan(c).concept, layout: plan(c).layout }, n: draft.n, problems: cr.problems, must: must.map((f) => f.detail), tpl: draft.spec.page! });
+      const r = await ask(c, s, REVISE_SYSTEM, user, { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.3, images: c.lastShots.filter((x) => /first screen/.test(x.label)), parse: (t) => templateFrom(c, t) });
+      if (!r) return null;
+      s.model = r.model;
+      return { value: { n: draft.n + 1, spec: draftSpec(c, r.value.tpl), by: "critic", model: r.model, changed: ["page"] }, done: `Revised the page into draft ${draft.n + 1}` };
+    },
+    `The revision of draft ${draft.n} did not arrive in time`,
+  );
+}
+
+// ---------- publish the best measured draft ----------
 function best(drafts: Draft[]): Draft {
   const pages = drafts.filter((d) => d.spec.page);
   const measured = pages.filter((d) => d.rendered && typeof d.score === "number");
   if (!measured.length) return pages[pages.length - 1] ?? drafts[drafts.length - 1];
-  // measured faults decide; notes (one more text size, a small link) do not outweigh a revision
+  // measured faults decide; a later draft wins a tie (it carries the critic's fixes)
   const faults = (d: Draft) => (d.findings ?? []).filter((f) => f.level !== "note").reduce((s, f) => s + f.weight, 0);
   return measured.reduce((a, b) => (faults(b) <= faults(a) ? b : a));
 }
 
 async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" }> {
   const st = c.run.state;
-  if (!st.drafts.length) st.drafts.push({ n: 1, spec: fallbackCouldBeSpec(c.input), by: "fallback", changed: [] });
+  if (!st.drafts.length) st.drafts.push({ n: 1, spec: fallbackCouldBeSpec(c.fallbackInput), by: "fallback", changed: [] });
   const pick = best(st.drafts);
   const checks = st.drafts.filter((d) => d.rendered).length;
   const shot = c.shots.get(pick.n);
   if (shot && st.shotDraft !== pick.n) await saveShot(c.slug, shot).then(() => (st.shotDraft = pick.n)).catch(() => {});
   const source = pick.spec.page ? "model" : "fallback";
   st.final = { n: pick.n, source, rendered: Boolean(pick.rendered), checks, at: new Date().toISOString() };
-  st.steps.push({
-    stage: "publish",
-    round: pick.n,
-    label: pick.rendered ? `Showing draft ${pick.n}, the one that measured best` : "Showing the page",
-    state: "done",
-    at: new Date().toISOString(),
-  });
+  st.steps.push({ stage: "publish", round: pick.n, label: pick.rendered ? `Showing draft ${pick.n}, the one that measured best` : "Showing the page", state: "done", at: new Date().toISOString() });
   await save(c);
-  return { spec: structuredClone(pick.spec), source };
+  const spec = structuredClone(pick.spec);
+  const n = pick.numbers as { height?: number; heights?: Record<string, number> } | undefined;
+  if (spec.page && n?.height) spec.page.height = n.height;
+  if (spec.page && n?.heights) spec.page.heights = n.heights;
+  return { spec, source };
 }
 
-// Their own words the page may quote: the lint checks every number on the page against these.
-function sourceOf(input: CouldBeSpecInput): string {
-  return [input.siteText, input.siteTitle, input.tagline, input.cta, input.services.join(" . "), input.name].filter(Boolean).join(" . ");
-}
+export type StudioOutcome = { spec: CouldBeSpec; source: "model" | "fallback" } | { paused: true };
 
-export async function runStudio(args: { slug: string; input: CouldBeSpecInput; listing?: string; base: string; host?: string | null; budgetMs?: number }): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" }> {
+export async function runStudio(args: { slug: string; base: string; budgetMs?: number }): Promise<StudioOutcome> {
   const started = Date.now();
+  const p = await getPitch(args.slug);
+  if (!p) throw new Error("no pitch");
+  const place = await placeDetailsForRun(p.place_id).catch(() => null);
+  const fallbackInput = specInputFor(p, place);
+  const name = businessName(p, place);
   const c: Ctx = {
     slug: args.slug,
-    input: args.input,
+    pitch: p,
+    place,
+    input: { name, url: p.site_url || null, inventory: null, siteText: p.site_text, listingType: place?.primaryType ?? null, city: cityOf(place), slots: {}, photos: 0 },
+    fallbackInput,
     base: args.base,
     deadline: started + (args.budgetMs ?? STUDIO_BUDGET_MS),
     run: { state: { steps: [], drafts: [] }, startedAt: started, updatedAt: started },
-    slots: { name: args.input.name },
-    source: sourceOf(args.input),
+    slots: { name },
+    renderSlots: { name },
+    source: "",
+    seen: { site: null, sheet: null },
     lastFindings: [],
     lastText: null,
+    lastShots: [],
     shots: new Map(),
     looks: [],
   };
+  const refresh = async () => {
+    const signer = await getSigner(p.sender_id).catch(() => null);
+    const data = await pageDataFor(c.pitch, place, signer?.name ?? null, c.base);
+    c.slots = data.slots ?? {};
+    const inv: Inventory | null = parseInventory(c.pitch.inventory);
+    const own = new Map((inv?.images ?? []).map((i) => [i.id, i.src]));
+    c.renderSlots = { ...c.slots, ...inventorySlots(inv, (id) => own.get(id) ?? "") };
+    c.input = { ...c.input, name: c.slots.name ?? c.input.name, inventory: inv, slots: c.slots, photos: [1, 2, 3, 4, 5, 6].filter((n) => c.slots[`g${n}`]).length };
+    c.source = [inventorySource(inv), p.site_text, p.site_title, c.input.name, ...Object.entries(c.slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
+  };
   try {
-    const p = await getPitch(args.slug).catch(() => null);
-    const place = p ? await placeDetailsForRun(p.place_id).catch(() => null) : null;
-    const [photo, signer] = await Promise.all([photoUrl(place?.photoName ?? null).catch(() => null), p ? getSigner(p.sender_id).catch(() => null) : null]);
-    if (p) c.slots = slotsOf(couldBeDataFor(p, place, photo, signer?.name ?? null));
+    await refresh();
     [c.run, c.looks] = await Promise.all([openRun(args.slug), recentLooks(args.slug).catch(() => [])]);
     const st = c.run.state;
-    // a step a dead worker left running is done again
-    st.steps = st.steps.filter((s) => s.state !== "now");
+    st.steps = st.steps.filter((s) => s.state !== "now"); // a step a dead worker left running is done again
     if (st.final) {
       const d = st.drafts.find((x) => x.n === st.final!.n) ?? st.drafts[st.drafts.length - 1];
       if (d) return { spec: structuredClone(d.spec), source: st.final.source };
     }
-    if (Date.now() - c.run.startedAt > RUN_MAX_AGE_MS) return await publish(c);
+    st.calls = (st.calls ?? 0) + 1;
+    if (Date.now() - c.run.startedAt > RUN_MAX_AGE_MS || st.calls > MAX_CALLS) return await publish(c);
+    await save(c);
 
-    if (!st.brief) {
-      const b = await brief(c);
-      if (b) st.brief = b;
-      await save(c);
-    }
-    if (!st.drafts.length) {
-      const d = await build(c, st.brief ?? null);
-      if (!d) return await publish(c);
-      st.drafts.push(d);
-      await save(c);
-    }
-    for (;;) {
-      const d = st.drafts[st.drafts.length - 1];
-      if (!d.rendered) {
-        if (left(c) < 9000) break;
-        if (!(await renderAndAudit(c, d))) break;
+    try {
+      // the models look at the site and its photos; a continued run looks again (images are never stored)
+      if (await read(c)) await refresh();
+      const pl = plan(c);
+      if (!pl.understand) await understand(c);
+      if (!plan(c).concept) await concepts(c);
+      if (!plan(c).layout) await layout(c);
+      if (!st.drafts.length) {
+        const d = await build(c);
+        if (!d) return await publish(c);
+        st.drafts.push(d);
+        await save(c);
       }
-      if (st.drafts.length >= MAX_DRAFTS || left(c) < 24_000) break;
-      if (!c.lastText) break; // resumed after a render: no rendered text in memory to judge, publish what is measured
-      if (d.verdict === "publish") break;
-      const next = await review(c, d);
-      if (!next) break;
-      st.drafts.push(next);
-      await save(c);
+      for (;;) {
+        const d = st.drafts[st.drafts.length - 1];
+        if (!d.rendered) {
+          if (!(await renderAndAudit(c, d))) break;
+        }
+        if (st.drafts.length >= MAX_DRAFTS || d.verdict === "publish") break;
+        if (!c.lastShots.length && !d.critique) {
+          // continued after a render: render again so the critic has the pictures to look at
+          d.rendered = false;
+          continue;
+        }
+        const cr = d.critique ?? (await critique(c, d));
+        if (!cr) break;
+        if (cr.verdict === "publish") break;
+        const next = await revise(c, d, cr);
+        if (!next) break;
+        st.drafts.push(next);
+        await save(c);
+      }
+      return await publish(c);
+    } catch (e) {
+      if (e instanceof Pause) {
+        await save(c);
+        console.log("studio paused", args.slug, `call ${st.calls}`, `${Date.now() - started} ms`);
+        return { paused: true };
+      }
+      throw e;
     }
-    return await publish(c);
   } catch (e) {
     console.error("studio failed", args.slug, (e as Error).message);
     const st = c.run.state;
-    if (st.drafts.length) return publish(c).catch(() => ({ spec: fallbackCouldBeSpec(args.input), source: "fallback" as const }));
-    return { spec: fallbackCouldBeSpec(args.input), source: "fallback" };
+    if (st.drafts.length) return publish(c).catch(() => ({ spec: fallbackCouldBeSpec(fallbackInput), source: "fallback" as const }));
+    return { spec: fallbackCouldBeSpec(fallbackInput), source: "fallback" };
   } finally {
     const st = c.run.state;
     console.log(
-      "studio done",
+      "studio call",
       args.slug,
       `${Date.now() - started} ms`,
       st.steps.map((s) => `${s.stage}${s.round || ""}:${s.state}:${s.ms ?? 0}ms${s.model ? `:${s.model}` : ""}`).join(" "),

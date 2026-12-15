@@ -9,6 +9,7 @@ import { searchPlaces, type Place } from "@/lib/places";
 import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
+import { directoryOf } from "@/lib/leads/directories";
 
 export type StoredLead = Omit<Lead, "name" | "address" | "phone" | "website" | "rating" | "reviewCount" | "mapsUrl" | "primaryType">;
 
@@ -36,8 +37,11 @@ function siteKey(url: string): string {
 
 function placeSignals(p: Place): Signal[] {
   const out: Signal[] = [];
+  const directory = directoryOf(p.website);
   if (!p.website)
     out.push({ id: "no_website", severity: 1, evidence: "No website at all on its Google listing", offers: ["website", "seo", "booking"] });
+  else if (directory)
+    out.push({ id: "no_website", severity: 0.95, evidence: `Its Google listing links to a ${directory} page instead of a website of its own`, offers: ["website", "seo", "booking"] });
   if (p.rating !== null && p.reviewCount !== null && p.reviewCount >= 5 && p.rating < 4.0)
     out.push({ id: "low_rating", severity: p.rating < 3.5 ? 0.85 : 0.65, evidence: `Rated ${p.rating.toFixed(1)}★ from ${p.reviewCount} Google reviews`, offers: ["reviews"] });
   if (p.reviewCount !== null && p.reviewCount < 15)
@@ -94,8 +98,9 @@ export async function runSearch(args: {
   const scored = await Promise.all(
     places.map(async (p) => {
       const signals = [...placeSignals(p)];
-      if (p.website) {
-        const page = await fetchPage(p.website, { timeoutMs: siteTimeout });
+      // a directory profile is not the business's own site: nothing on it is theirs to judge
+      if (p.website && !directoryOf(p.website)) {
+        const page = await fetchPage(p.website, { timeoutMs: siteTimeout, maxBytes: 1_500_000 });
         const site = scoreSite({ url: p.website, finalUrl: page.finalUrl, html: page.html, fetchError: page.error, httpStatus: page.status });
         signals.push(...site.signals);
       }

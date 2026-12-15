@@ -1,33 +1,36 @@
 // Checks on a generated page's code before and beside the measured render: what the rules forbid and a
-// browser cannot measure (a banned face, a dot separator, a left stripe, an invented number, a missing
-// attribution). Pure. Findings go to the critic with the measured ones; none quotes Google content.
+// browser cannot measure (a banned face, a dot separator, a left stripe, words that are not theirs, an
+// invented number, a missing photo credit, content the plan made primary left out). Pure. Findings go
+// to the critic with the measured ones; none quotes Google content.
 import type { PageTemplate, SlotData } from "@/lib/couldbe/html";
 import type { Finding } from "./audit";
 
-const BANNED_FACES = /\b(bricolage|inter|roboto|open sans|lato|montserrat|poppins|arial|helvetica|playfair|instrument serif|space grotesk|dm serif|cormorant|libre baskerville|lora|merriweather|eb garamond|bodoni|abril fatface|prata|gloock|young serif|fraunces|dancing script|pacifico|great vibes|caveat|lobster)\b/i;
+const BANNED_FACES = /\b(bricolage|inter|roboto|open sans|lato|montserrat|poppins|arial|helvetica|playfair|instrument serif|space grotesk|dancing script|pacifico|great vibes|lobster)\b/i;
 const HYPE = /\b(best|#1|number one|leading|premier|world[- ]class|unmatched|unbeatable|top[- ]rated|trusted|guarantee[ds]?|revolutionary|seamless|effortless|magic(al)?|cutting[- ]edge|state[- ]of[- ]the[- ]art|one[- ]stop|elevate|unlock|journey|look no further|second to none|experts?)\b/i;
 const NUM_WORDS = /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|dozen)\b/gi;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#]+/g, " ").trim();
-function textOf(body: string): string[] {
+
+// The text a model wrote itself: every text node with its slots taken out.
+function ownText(body: string): string[] {
   return (body.replace(/<svg[\s\S]*?<\/svg>/gi, " ").match(/>([^<]+)</g) ?? [])
     .map((m) => m.slice(1, -1).replace(/\{\{[^}]+\}\}/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim())
-    .filter((t) => t.length > 1);
+    .filter((t) => t.length > 1 && /[a-z]/i.test(t));
 }
 
-export function lintPage(tpl: PageTemplate, slots: SlotData, source: string): Finding[] {
+export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, primaryIds: string[] = []): Finding[] {
   const f: Finding[] = [];
   const add = (id: string, level: Finding["level"], weight: number, text: string, detail = text) => f.push({ id, level, weight, text, detail });
   const css = tpl.css;
+  const body = tpl.body;
   const families = [...tpl.fonts.join(" ").matchAll(/family=([^:&]+)/g)].map((m) => decodeURIComponent(m[1].replace(/\+/g, " ")));
   const declared = [...css.matchAll(/font-family\s*:\s*([^;}]+)/gi)].map((m) => m[1]);
   const banned = [...families, ...declared.map((d) => d.split(",")[0])].find((x) => BANNED_FACES.test(x));
-  if (banned) add("lint:face", "fix", 4, `The page uses ${banned.replace(/["']/g, "").trim()}, a face the studio does not use`, `font "${banned.trim()}" is on the list of faces that read as default or generated; choose a face with character from the business's world`);
-  if (declared.some((d) => /(^|[,\s])serif\b/i.test(d) && !/sans-serif/i.test(d.split(",").slice(-1)[0]))) add("lint:serif", "fix", 3, "A serif display face", "a heading uses a serif display face; the studio sets display type in a sans with character");
+  if (banned) add("lint:face", "fix", 4, `The page uses ${banned.replace(/["']/g, "").trim()}, a face that reads as default`, `font "${banned.trim()}" reads as default or generated; choose a face in the spirit of their own lettering or their world`);
   if (!families.length) add("lint:nofont", "note", 1, "No web font", "no Google Fonts link: the page falls back to the phone's system face");
   if (/border-left\s*:\s*[2-9]px|border-left-width\s*:\s*[2-9]px/i.test(css)) add("lint:stripe", "fix", 3, "A coloured stripe on the left edge of a block", "a block has a border-left stripe: drop it, separate blocks by space or value");
   if (/background-clip\s*:\s*text|-webkit-text-fill-color\s*:\s*transparent/i.test(css)) add("lint:gradient-text", "fix", 3, "Gradient text", "text filled with a gradient");
-  if (/font-variant-numeric\s*:\s*tabular-nums/i.test(css) && /(^|[},\s])(html|body|:root|\*)\s*[{,]/i.test(css.split("tabular-nums")[0].split("}").slice(-1)[0] + "{")) add("lint:tnum", "fix", 2, "Tabular figures on the whole page", "font-variant-numeric: tabular-nums set on html/body: in some faces it eats the space before a number; set it only on elements holding digits");
+  if (/(^|[},\s])(html|body|:root|\*)\s*\{[^}]*tabular-nums/i.test(css)) add("lint:tnum", "fix", 2, "Tabular figures on the whole page", "font-variant-numeric: tabular-nums set on html/body: set it only on elements holding figures");
   for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
     const b = m[2];
     if (/text-transform\s*:\s*uppercase/i.test(b) && /letter-spacing\s*:\s*(0?\.(0[8-9]|[1-9])\d*em|[2-9](\.\d+)?px)/i.test(b) && /font-size\s*:\s*(1[0-4](\.\d+)?px|0?\.[5-8]\d*r?em)/i.test(b)) {
@@ -35,24 +38,49 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string): Fi
       break;
     }
   }
-  if (/\{\{\s*photo\s*\}\}/.test(tpl.body) && !/\{\{\s*photo_credit\s*\}\}/.test(tpl.body)) add("lint:credit", "block", 10, "The photo has no attribution", "{{photo_credit}} must be visible next to the photo: it is the photographer's required credit");
-  if (slots.photo && !/\{\{\s*photo\s*\}\}/.test(tpl.body)) add("lint:nophoto", "note", 2, "Their photo is not used", "they have a photo ({{photo}}) and the page does not show it");
-  if (slots.tel && !tpl.body.includes('href="{{tel}}"')) add("lint:nocall", "block", 8, "No call link", 'they have a phone number and there is no link with href="{{tel}}"');
-  if (slots.booking && !tpl.body.includes('href="{{booking}}"')) add("lint:nobook", "fix", 4, "No booking link", 'they take bookings online and there is no link with href="{{booking}}"');
-  const h1 = (tpl.body.match(/<h1[\s>]/g) ?? []).length;
-  if (h1 !== 1) add("lint:h1", "fix", 2, h1 ? "More than one main heading" : "No main heading", "the business name must be the only <h1>");
+  // listing photos need their photographer's credit beside them
+  if (/\{\{\s*photo\s*\}\}/.test(body) && !/\{\{\s*(photo_credit|g1\.credit)\s*\}\}/.test(body)) add("lint:credit", "block", 10, "A listing photo has no attribution", "{{photo_credit}} must be visible next to the photo: it is the photographer's required credit");
+  for (const m of body.matchAll(/\{\{\s*(g\d)\s*\}\}/g)) {
+    if (!new RegExp(`\\{\\{\\s*${m[1]}\\.credit\\s*\\}\\}`).test(body)) {
+      add(`lint:credit:${m[1]}`, "block", 10, "A listing photo has no attribution", `{{${m[1]}.credit}} must be visible next to the photo {{${m[1]}}}`);
+      break;
+    }
+  }
+  // slots that do not exist render as nothing
+  const missing = [...new Set([...body.matchAll(/\{\{\s*([a-z]\d+(?:\.[\w.]+)?)\s*\}\}/g)].map((m) => m[1]).filter((k) => !(k in slots) && !/^(review|hours)\d/.test(k)))];
+  if (missing.length) add("lint:noslot", "fix", 4, "Some content slots do not exist", `these slots have no content and render empty: ${missing.slice(0, 10).join(", ")}; use ids from the inventory`);
+  // the content the plan made primary must be on the page
+  if (primaryIds.length) {
+    const used = primaryIds.filter((id) => new RegExp(`\\{\\{\\s*[#^]?${id.replace(".", "\\.")}(\\.|\\s*\\}\\})`).test(body));
+    if (used.length < Math.min(primaryIds.length, 3) * 0.67) add("lint:primary", "fix", 5, "The primary content of the site is mostly missing", `the plan makes ${primaryIds.slice(0, 12).join(", ")} the spine of the page; only ${used.length} of them are on it`);
+  }
+  if (!/data-primary/.test(body)) add("lint:primary-action", "note", 1, "No main action marked", "mark the page's main action link with data-primary");
+  const h1 = (body.match(/<h1[\s>]/g) ?? []).length;
+  if (h1 !== 1) add("lint:h1", "fix", 2, h1 ? "More than one main heading" : "No main heading", "the page needs exactly one <h1>");
 
-  const texts = textOf(tpl.body);
+  const texts = ownText(body);
   const all = texts.join(" \n ");
   const src = source + " " + norm(source);
   if (/[·•|]\s|\s[·•|]/.test(all)) add("lint:dots", "fix", 6, "Facts strung together with dots or bars", "a line joins facts with · • or |: give each fact its own place");
-  const heads = (tpl.body.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g) ?? []).map((h) => h.replace(/<[^>]+>/g, "").trim());
+  const heads = (body.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g) ?? []).map((h) => h.replace(/<[^>]+>/g, "").trim());
   if (heads.some((h) => /\?$/.test(h))) add("lint:question", "fix", 3, "A heading asks a question", "a heading ends with a question mark: say it as a statement");
-  if (/\{\{\s*phone\s*\}\}/.test(tpl.body) && !/white-space\s*:\s*nowrap/i.test(css + tpl.body)) add("lint:phone-wrap", "fix", 4, "The phone number can break across lines", "the element holding {{phone}} needs white-space: nowrap and a size at which the number fits the column");
+  if (/\{\{\s*phone\s*\}\}/.test(body) && !/white-space\s*:\s*nowrap/i.test(css + body)) add("lint:phone-wrap", "fix", 4, "The phone number can break across lines", "the element holding {{phone}} needs white-space: nowrap");
   if (/!/.test(all)) add("lint:bang", "fix", 2, "An exclamation mark", "exclamation marks are not used");
   if (/\p{Extended_Pictographic}/u.test(all.replace(/[★☆✓✔©®™]/g, ""))) add("lint:emoji", "fix", 3, "Emoji in the page", "emoji used as icons or decoration");
   const hype = all.match(HYPE);
   if (hype && !norm(source).includes(norm(hype[0]))) add("lint:hype", "fix", 3, "A hype word their own site does not use", `"${hype[0]}" is not in their own text`);
+  // words that are not theirs: a label of your own is short; anything longer must be their own wording
+  // (its runs of three words found in their text), not their facts recombined into a new sentence
+  const words = (t: string) => t.toLowerCase().match(/[a-z0-9$£€.%']+/g) ?? [];
+  const tri = (w: string[]) => w.slice(0, -2).map((_, i) => w.slice(i, i + 3).join(" "));
+  const srcTri = new Set(tri(words(source)));
+  const long = texts.filter((t) => {
+    const w = words(t);
+    if (w.length <= 6) return false;
+    const g = tri(w);
+    return g.filter((x) => srcTri.has(x)).length / g.length < 0.75;
+  });
+  if (long.length) add("lint:copy", "fix", 6, "Sentences on the page that are not their own words", `sentences written for the page instead of taken from their site: ${long.slice(0, 3).map((t) => `"${t.slice(0, 80)}"`).join("; ")}; place their own block with {{tN}} or keep labels to 5 words`);
   const bad: string[] = [];
   for (const t of texts) {
     for (const n of t.match(/\d[\d,.:]*/g) ?? []) {

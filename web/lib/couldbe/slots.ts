@@ -15,6 +15,7 @@ export type SlotSource = {
   reviews?: { author: string; when: string; rating: number; text: string }[];
   hours?: { day: string; time: string; today?: boolean }[];
   photo?: { src: string; credit: string } | null;
+  photos?: { src: string; credit: string }[]; // listing photos, the first is also {{photo}}
 };
 
 const httpUrl = (u: string | null | undefined): string | null => {
@@ -33,7 +34,8 @@ const stars = (r: number) => {
 
 export function slotsOf(d: SlotSource): SlotData {
   const digits = (d.phone ?? "").replace(/[^\d+]/g, "");
-  const photo = d.photo && d.photo.src.startsWith("https://") ? d.photo : null;
+  const photos = (d.photos?.length ? d.photos : d.photo ? [d.photo] : []).filter((p) => p.src.startsWith("https://"));
+  const photo = photos[0] ?? null;
   const out: SlotData = {
     name: d.name,
     phone: digits.length >= 3 ? d.phone : null,
@@ -51,6 +53,10 @@ export function slotsOf(d: SlotSource): SlotData {
     photo_credit: photo?.credit ?? null,
     hours: d.hours?.length ? "yes" : null,
   };
+  photos.slice(0, 6).forEach((p, i) => {
+    out[`g${i + 1}`] = p.src;
+    out[`g${i + 1}.credit`] = p.credit;
+  });
   (d.reviews ?? []).slice(0, 3).forEach((r, i) => {
     const k = `review${i + 1}`;
     out[k] = "yes";
@@ -79,8 +85,8 @@ export function slotList(s: SlotData): string {
     `{{booking}} ${s.booking ? "exists: they take bookings online" : "none: they book by phone"}`,
     `{{open}} = ${q("open")}`,
     `{{rating}} = ${q("rating")}; {{reviews_count}} = ${q("reviews_count")}`,
-    `{{photo}} ${s.photo ? "exists: a photo from their Google listing (landscape, about 4:3); {{photo_credit}} = " + q("photo_credit") : "none: they have no photo, design without one"}`,
   ];
+  for (let i = 1; i <= 6; i++) if (s[`g${i}`]) lines.push(`{{g${i}}} a listing photo; {{g${i}.credit}} = ${q(`g${i}.credit`)}`);
   for (let i = 1; i <= 3; i++) if (s[`review${i}`]) lines.push(`review${i}: ${s[`review${i}.stars`]} ${s[`review${i}.when`]}, by ${s[`review${i}.author`]}: "${s[`review${i}.text`]}" (${String(s[`review${i}.text`]).length} characters)`);
   for (let i = 1; i <= 7; i++) if (s[`hours${i}`]) lines.push(`hours${i}: ${s[`hours${i}.day`]} / ${s[`hours${i}.time`]}${s[`hours${i}.today`] ? " (today)" : ""}`);
   return lines.join("\n");

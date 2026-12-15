@@ -1,0 +1,715 @@
+"""
+Frontage: gets freelance web designers and small studios their next clients, inside ASI:One.
+
+The designer talks only to Frontage. Frontage plans each turn and hires three specialist agents over
+Fetch agent messages, each a separate Agentverse agent that anyone can hire on its own:
+  - Frontage Scout    finds businesses in a niche and city whose website is losing them customers
+  - Frontage Auditor  scores any website 0-100 with evidence
+  - Frontage Studio   makes the proof page: the site today on a phone next to a redesign
+Frontage pays the studio per proof page in FET (Agent Payment Protocol, checked on-chain by the studio),
+and sells the designer a pitch pack after the free proof pages, by card (Stripe, test mode) or in FET.
+
+Pattern: orchestrator + specialists from the official fetch-hackathon-quickstarter (the user's session
+travels with each job so the specialist's answer reaches the same chat), Interactive Cards from the
+ASI:One cards guide, seller-side Stripe from stripe-horoscope-agent and FET from fet-example.
+
+Every turn answers within seconds: the planner's reply, or what is happening now while a specialist
+works. Results arrive as a second message. A specialist that does not answer in time is retried once
+and then replaced by the same job run directly, so a request never goes unanswered.
+"""
+
+import asyncio
+import json
+import os
+import re
+import time
+from typing import Optional
+
+from uagents import Agent, Context, Model, Protocol
+from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, chat_protocol_spec
+from uagents_core.contrib.protocols.payment import (
+    CancelPayment,
+    CommitPayment,
+    CompletePayment,
+    Funds,
+    RejectPayment,
+    RequestPayment,
+    payment_protocol_spec,
+)
+
+import cards
+import jobbook
+import payments
+from wire import audit_from, result_from, update_from
+from common import (
+    BrainError,
+    ack,
+    brain_async,
+    card_message,
+    chat_text,
+    load,
+    parse_selection,
+    save,
+    secret,
+    send_in_session,
+    sender_id,
+    session_of,
+    text_message,
+    track_shipmas_user,
+)
+from models import (
+    AuditRequest,
+    AuditResult,
+    LeadSearchRequest,
+    LeadSearchResult,
+    RedesignRequest,
+    RedesignUpdate,
+    audit_protocol_name,
+    protocol,
+    scout_protocol_name,
+    studio_protocol_name,
+)
+
+if os.getenv("AGENT_SEED"):
+    agent = Agent(name="frontage", seed=os.environ["AGENT_SEED"], port=int(os.getenv("AGENT_PORT", "8101")), mailbox=True, publish_agent_details=True)
+else:
+    agent = Agent()
+
+chat = Protocol(spec=chat_protocol_spec)
+scout_jobs = protocol(scout_protocol_name)
+audit_jobs = protocol(audit_protocol_name)
+studio_jobs = protocol(studio_protocol_name)
+seller = Protocol(spec=payment_protocol_spec, role="seller")  # the designer pays Frontage
+buyer = Protocol(spec=payment_protocol_spec, role="buyer")  # Frontage pays the studio
+
+SPECIALIST_WAIT_S = 20  # after this a job is retried once, then run directly
+STUDIO_WAIT_S = 40
+
+
+def free_pitches() -> int:
+    return int(secret("FREE_PITCHES", "3") or 3)
+
+
+def pack_pitches() -> int:
+    return int(secret("PACK_PITCHES", "10") or 10)
+
+
+def pack_fet() -> str:
+    return secret("PACK_PRICE_FET", "5")
+
+
+def max_invoice_fet() -> float:
+    return float(secret("MAX_INVOICE_FET", "1") or 1)
+
+
+def wallet() -> str:
+    return str(agent.wallet.address())
+
+
+def specialist(kind: str) -> str:
+    return secret({"scout": "SCOUT_ADDRESS", "auditor": "AUDITOR_ADDRESS", "studio": "STUDIO_ADDRESS"}[kind])
+
+
+# ---------- the designer's account ----------
+
+def account(ctx: Context, user: str) -> dict:
+    return load(ctx, f"u:{user}", {}) or {}
+
+
+def save_account(ctx: Context, user: str, a: dict) -> None:
+    save(ctx, f"u:{user}", a)
+
+
+def pitches_left(a: dict) -> tuple:
+    return jobbook.pitches_left(a, free_pitches())
+
+
+def cost_line(a: dict) -> str:
+    free, paid = pitches_left(a)
+    if free > 0:
+        return f"Free ({free} of {free_pitches()} free proof pages left)"
+    if paid > 0:
+        return f"1 from your pitch pack ({paid} left)"
+    return f"Needs a pitch pack: {pack_pitches()} proof pages for ${secret('PACK_PRICE_USD', '19.00')} or {pack_fet()} {payments.network_label()}"
+
+
+# ---------- jobs handed to specialists ----------
+
+async def hire(ctx: Context, user: str, session: Optional[str], kind: str, request, extra: Optional[dict] = None) -> None:
+    req = request.model_dump() if hasattr(request, "model_dump") else request.dict()
+    jobbook.record(ctx.storage, request.job_id, user=user, session=session, kind=kind, specialist=specialist(kind), req=req, extra={"sid": sender_id(user), **(extra or {})})
+    active = load(ctx, "jobs_active", [])
+    save(ctx, "jobs_active", (active + [request.job_id])[-60:])
+    await ctx.send(specialist(kind), request)
+    ctx.logger.info(f"hired {kind} job={request.job_id}")
+
+
+async def to_user(ctx: Context, job: dict, message) -> None:
+    await send_in_session(ctx, job["user"], message, job.get("session"))
+
+
+def with_news(job: dict, text: str) -> str:
+    return f"{job['news']}\n\n{text}" if job.get("news") else text
+
+
+# ---------- chat with the designer ----------
+
+# Card actions with names nobody types in a sentence, so a retold tap is recognised and plain words
+# ("audit joes.com", "cancel that") still go to the planner.
+TAP_ACTIONS = ("confirm_pitch", "pick_lead", "buy_pack", "no_pack")
+
+
+def prose_selection(text: str) -> Optional[dict]:
+    """A card tap retold by the ASI:One planner in prose still names the action and the ids."""
+    t = text.lower()
+    action = next((a for a in TAP_ACTIONS if a in t), None)
+    lead = re.search(r"\blead-(\d+)\b", t)
+    if not action and not lead:
+        return None
+    sel = {"action": action or "pick_lead"}
+    if lead:
+        sel["lead"] = sel["ref"] = f"lead-{lead.group(1)}"
+    u = re.search(r"https?://[^\s\"'<>)]+", text)
+    if u:
+        sel["url"] = u.group(0).rstrip(".,;")
+        sel.setdefault("ref", sel["url"])
+    return sel
+
+
+async def say(ctx: Context, sender: str, text: str, card: Optional[tuple] = None) -> None:
+    if card:
+        await ctx.send(sender, card_message(text, card[0], card[1]))
+    else:
+        await ctx.send(sender, text_message(text))
+
+
+async def plan(ctx: Context, sender: str, text: str, selection: Optional[dict] = None) -> None:
+    body = {"senderId": sender_id(sender), "text": text[:2000] or "search", "sessionId": (session_of(ctx) or "")[:100] or None}
+    if selection:
+        body["selection"] = selection
+    body = {k: v for k, v in body.items() if v is not None}
+    try:
+        r = await brain_async("/api/agent/plan", body, timeout=12, retries=1)
+    except BrainError:
+        await say(ctx, sender, "I couldn't reach my planning service just now. Please send that again in a moment; nothing was lost.")
+        return
+    if r.get("kind") != "dispatch":
+        card = r.get("card") or {}
+        if card.get("kind") == "intake":
+            await say(ctx, sender, r.get("text") or "", ("custom", cards.intake_form(card.get("offer"), card.get("niche"), card.get("city"))))
+        else:
+            await say(ctx, sender, r.get("text") or "Sorry, I have no answer for that.")
+        return
+    await dispatch(ctx, sender, r["dispatch"], r.get("news"))
+
+
+async def dispatch(ctx: Context, sender: str, d: dict, news: Optional[str] = None) -> None:
+    session = session_of(ctx)
+    user = sender_id(sender)
+    to, job = d.get("to"), d.get("job") or {}
+    extra = {"news": news} if news else {}
+    if to == "scout":
+        req = LeadSearchRequest(
+            job_id=jobbook.new_id("scout"),
+            op=job.get("op", "search"),
+            niche=job.get("niche"),
+            city=job.get("city"),
+            offer=job.get("offer") or "website",
+            offer_text=job.get("offerText"),
+            count=int(job.get("count") or 5),
+            filter=job.get("filter"),
+            assumed_offer=bool(job.get("assumedOffer")),
+            on_behalf_of=user,
+        )
+        await say(ctx, sender, d.get("say") or "Searching now.")
+        await hire(ctx, sender, session, "scout", req, extra)
+    elif to == "auditor":
+        req = AuditRequest(job_id=jobbook.new_id("audit"), url=job.get("url", ""), on_behalf_of=user)
+        await say(ctx, sender, d.get("say") or "Checking the site now.")
+        await hire(ctx, sender, session, "auditor", req, extra)
+    elif to == "studio":
+        target = job.get("target")
+        name = job.get("name") or (f"lead #{target.get('leadN')}" if target and target.get("leadN") else None)
+        await start_pitch(ctx, sender, {"url": job.get("url"), "target": target, "name": name, "say": d.get("say")}, news)
+
+
+async def start_pitch(ctx: Context, sender: str, p: dict, news: Optional[str] = None) -> None:
+    """A proof page costs one free page or one pack credit; with neither, the pack is offered first."""
+    a = account(ctx, sender)
+    how = jobbook.take_pitch(a, free_pitches())
+    if not how:
+        a["pending"] = p
+        save_account(ctx, sender, a)
+        await offer_pack(ctx, sender)
+        return
+    save_account(ctx, sender, a)
+    req = RedesignRequest(
+        job_id=jobbook.new_id("studio"),
+        url=p.get("url"),
+        target_json=json.dumps(p["target"]) if p.get("target") else None,
+        business_name=p.get("name"),
+        on_behalf_of=sender_id(sender),
+    )
+    await say(ctx, sender, p.get("say") or "Starting the proof page now: the link comes in a few seconds.")
+    await hire(ctx, sender, session_of(ctx), "studio", req, {"charged": how, "news": news} if news else {"charged": how})
+
+
+async def offer_pack(ctx: Context, sender: str) -> None:
+    stripe_ok = secret("STRIPE_ENABLED", "true") == "true"
+    await say(
+        ctx,
+        sender,
+        f"You've used your {free_pitches()} free proof pages. A pitch pack adds {pack_pitches()} more. Lead search, site scores and pitch tracking stay free.",
+        ("review", cards.buy_pack(secret("PACK_PRICE_USD", "19.00"), pack_fet(), payments.network_label(), pack_pitches(), stripe_ok)),
+    )
+
+
+async def request_pack_payment(ctx: Context, sender: str) -> None:
+    """RequestPayment with two rails: card through Stripe (test mode) and FET on the ledger."""
+    reference = jobbook.new_id("pack")
+    funds = []
+    meta = {"service": "frontage_pitch_pack", "pitches": str(pack_pitches()), "provider_agent_wallet": wallet(), "fet_network": payments.network_meta(), "memo": reference}
+    hosted_url = None
+    try:
+        c = await brain_async("/api/agent/checkout", {"op": "create", "senderId": sender_id(sender), "pack": "pitch10", "reference": reference}, timeout=10, retries=1)
+    except BrainError:
+        c = {"ok": False}
+    if c.get("ok"):
+        funds.append(Funds(currency="USD", amount=c["pack"]["amount"], payment_method="stripe"))
+        meta["stripe"] = {k: str(v) for k, v in c["embedded"].items()}
+        hosted_url = c["hosted"]["url"]
+        a = account(ctx, sender)
+        a["checkouts"] = ([{"id": c["embedded"]["id"], "reference": reference}, {"id": c["hosted"]["id"], "reference": reference}] + [x for x in a.get("checkouts") or [] if isinstance(x, dict)])[:6]
+        save_account(ctx, sender, a)
+    funds.append(payments.fet_funds(pack_fet()))
+    save(ctx, f"pack:{reference}", {"user": sender, "at": time.time()})
+    # the payment request goes first so ASI:One shows its payment card straight away
+    await ctx.send(
+        sender,
+        RequestPayment(
+            accepted_funds=funds,
+            recipient=wallet(),
+            deadline_seconds=1800,
+            reference=reference,
+            description=f"Frontage pitch pack: {pack_pitches()} proof pages with redesigns",
+            metadata=meta,
+        ),
+    )
+    lines = [f"Here is the payment for the pitch pack ({pack_pitches()} proof pages)."]
+    if hosted_url:
+        lines.append(f"Pay by card in the payment card above, or on this Stripe page: {hosted_url} (test mode: card 4242 4242 4242 4242, any future date, any CVC), then say **paid**.")
+    lines.append(f"Or pay {pack_fet()} {payments.network_label()} from the payment card, or to my wallet `{wallet()}` with `{reference}` as the memo.")
+    await say(ctx, sender, " ".join(lines))
+
+
+async def check_card_payment(ctx: Context, sender: str) -> None:
+    """"paid" after the plain Stripe link: ask Stripe about this sender's open pack checkouts."""
+    a = account(ctx, sender)
+    checks = [c for c in (a.get("checkouts") or []) if isinstance(c, dict) and not (load(ctx, f"pack:{c.get('reference')}") or {}).get("paid")]
+    r = {}
+    if checks:
+        try:
+            r = await brain_async("/api/agent/checkout", {"op": "verify", "senderId": sender_id(sender), "checks": checks}, timeout=10)
+        except BrainError:
+            r = {}
+    paid_id = r.get("id") if r.get("paid") else None
+    ref = next((c["reference"] for c in checks if c.get("id") == paid_id), None)
+    pack = load(ctx, f"pack:{ref}") if ref else None
+    if not (paid_id and pack and pack.get("user") == sender and not pack.get("paid") and payments.claim_tx(ctx.storage, paid_id, ref)):
+        await say(ctx, sender, "I don't see a completed payment yet. If you paid on the Stripe page, give it a few seconds and say **paid** again.")
+        return
+    pack["paid"] = paid_id
+    save(ctx, f"pack:{ref}", pack)
+    await pack_paid(ctx, sender, "card, checked with Stripe")
+
+
+async def pack_paid(ctx: Context, sender: str, how: str) -> None:
+    a = account(ctx, sender)
+    a["credits"] = int(a.get("credits", 0)) + pack_pitches()
+    pending = a.pop("pending", None)
+    save_account(ctx, sender, a)
+    ctx.logger.info(f"pitch pack paid by {how}")
+    await say(ctx, sender, f"Payment confirmed ({how}). {pack_pitches()} proof pages are on your account.")
+    if pending:
+        await start_pitch(ctx, sender, pending)
+
+
+async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> bool:
+    action = sel.get("action")
+    a = account(ctx, sender)
+    if action == "search":
+        url = (sel.get("url") or "").strip()
+        if url and not (sel.get("niche") or "").strip():
+            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"Checking {url} now: I'm loading it the way a visitor's browser does."})
+        else:
+            await plan(ctx, sender, text, {"action": "search", "offer": sel.get("offer"), "niche": sel.get("niche"), "city": sel.get("city")})
+        return True
+    if action == "audit":
+        url = (sel.get("url") or "").strip()
+        if not url:
+            await say(ctx, sender, "Which website should I score? Paste its address, like joesplumbing.com.")
+        else:
+            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"Checking {url} now: I'm loading it the way a visitor's browser does."})
+        return True
+    if action == "intake":
+        await say(ctx, sender, "Tell me what you sell and where, and I'll find businesses whose sites are letting them down.", ("custom", cards.intake_form()))
+        return True
+    if action == "pick_lead":
+        m = re.match(r"lead-(\d+)$", str(sel.get("lead") or sel.get("ref") or ""))
+        lead = (a.get("leads") or {}).get(m.group(1)) if m else None
+        if not lead:
+            await plan(ctx, sender, f"pitch {m.group(1)}" if m else text)
+            return True
+        await say(
+            ctx,
+            sender,
+            f"{lead['name']}: {lead['reason']}. Shall I make the proof page?",
+            ("review", cards.confirm_pitch(lead["name"], lead.get("host") or "no website", lead.get("reason"), cost_line(a), f"lead-{lead['n']}")),
+        )
+        return True
+    if action == "confirm_pitch":
+        ref = str(sel.get("ref") or sel.get("lead") or "")
+        m = re.match(r"lead-(\d+)$", ref)
+        await plan(ctx, sender, f"pitch {m.group(1)}" if m else f"redesign {ref or sel.get('url', '')}")
+        return True
+    if action == "redesign":
+        url = sel.get("url") or sel.get("ref")
+        if url:
+            await start_pitch(ctx, sender, {"url": url, "say": f"Starting the proof page for {url}: I'm opening it on a phone in a real Chrome browser. The link comes in a few seconds; the redesign takes a few minutes and I'll send it when it's ready."})
+            return True
+        return False
+    if action == "buy_pack":
+        await request_pack_payment(ctx, sender)
+        return True
+    if action == "no_pack":
+        a.pop("pending", None)
+        save_account(ctx, sender, a)
+        await say(ctx, sender, "No problem. Lead search and site scores stay free: name another niche or city, or paste a website to score.")
+        return True
+    if action == "cancel":
+        await say(ctx, sender, "Okay, I didn't make it. Pick another lead, or say **more** for the next ones.")
+        return True
+    if action == "status":
+        await plan(ctx, sender, "how are my pitches?")
+        return True
+    return False
+
+
+@chat.on_message(ChatMessage)
+async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    await ack(ctx, sender, msg)
+    text = chat_text(msg)
+    if not text:
+        return
+    track_shipmas_user(ctx, sender)
+    sel = parse_selection(text) or prose_selection(text)
+    if sel and await handle_selection(ctx, sender, sel, text):
+        return
+    if re.fullmatch(r"\s*(i\s+)?(have\s+)?(just\s+)?paid[.!]?\s*|\s*done paying\s*", text, re.I):
+        await check_card_payment(ctx, sender)
+        return
+    await plan(ctx, sender, text)
+
+
+@chat.on_message(ChatAcknowledgement)
+async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
+    pass
+
+
+# ---------- results from the specialists ----------
+
+def remember_leads(ctx: Context, user: str, leads: list) -> None:
+    a = account(ctx, user)
+    a["leads"] = {str(l.n): {"n": l.n, "name": l.name, "host": l.host, "reason": l.reason} for l in leads}
+    save_account(ctx, user, a)
+
+
+@scout_jobs.on_message(LeadSearchResult)
+async def on_leads(ctx: Context, sender: str, r: LeadSearchResult):
+    job = jobbook.accept(ctx.storage, r.job_id, sender)  # only the scout this job went to, only once
+    if job:
+        await deliver_leads(ctx, job, r)
+
+
+async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
+    ctx.logger.info(f"scout result {r.job_id} kind={r.kind} leads={len(r.leads)} ms={r.elapsed_ms}")
+    if r.leads:
+        remember_leads(ctx, job["user"], r.leads)
+        free, _ = pitches_left(account(ctx, job["user"]))
+        await to_user(ctx, job, card_message(with_news(job, r.text), "carousel", cards.leads_carousel(r, free)))
+    elif r.kind == "clarify":
+        await to_user(ctx, job, card_message(with_news(job, r.text), "custom", cards.intake_form()))
+    else:
+        await to_user(ctx, job, text_message(with_news(job, r.text)))
+
+
+@audit_jobs.on_message(AuditResult)
+async def on_audit(ctx: Context, sender: str, r: AuditResult):
+    if r.kind == "payment_required":
+        return
+    job = jobbook.accept(ctx.storage, r.job_id, sender)
+    if job:
+        await deliver_audit(ctx, job, r)
+
+
+async def deliver_audit(ctx: Context, job: dict, r: AuditResult) -> None:
+    ctx.logger.info(f"audit result {r.job_id} {r.host} score={r.score}")
+    if r.kind != "audit":
+        await to_user(ctx, job, text_message(with_news(job, r.text)))
+        return
+    tail = "\n\nTap **Make the proof page with a redesign** to show the owner their site today next to a better one."
+    await to_user(ctx, job, card_message(with_news(job, r.text + tail), "detail", cards.audit_detail(r)))
+
+
+@studio_jobs.on_message(RedesignUpdate)
+async def on_redesign(ctx: Context, sender: str, u: RedesignUpdate):
+    # only the studio this job went to; "started" once, and one terminal update (ready or failed)
+    job = jobbook.accept(ctx.storage, u.job_id, sender, u.stage)
+    if job:
+        await deliver_redesign(ctx, u.job_id, job, u)
+
+
+def refund(ctx: Context, job_id: str, user: str) -> None:
+    a = account(ctx, user)
+    if jobbook.refund_once(ctx.storage, job_id, a):
+        save_account(ctx, user, a)
+
+
+async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpdate) -> None:
+    """For an update already accepted by jobbook.accept for its stage."""
+    ctx.logger.info(f"studio update {job_id} stage={u.stage} slug={u.slug}")
+    if u.stage == "started":
+        if u.slug:
+            job = load(ctx, f"job:{job_id}") or job
+            job["slug"] = u.slug
+            save(ctx, f"job:{job_id}", job)
+        if u.reused or not u.slug:  # the same page as before, or nothing made: the page is not charged
+            refund(ctx, job_id, job["user"])
+        if u.slug:
+            await to_user(ctx, job, card_message(with_news(job, u.text), "custom", cards.pitch_card(u, done=False)))
+        else:
+            await to_user(ctx, job, text_message(with_news(job, u.text)))
+    elif u.stage == "ready":
+        text = f"**The redesign for {u.name or u.host or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version. Send the owner the email above; I'll tell you when they open it or answer."
+        await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True)))
+    elif u.stage == "failed":
+        if not job.get("slug") and not u.slug:
+            refund(ctx, job_id, job["user"])
+        await to_user(ctx, job, text_message(u.text or "The proof page didn't work out this time. Please try again in a moment."))
+
+
+# ---------- Frontage pays the studio (buyer side) ----------
+
+@buyer.on_message(RequestPayment)
+async def on_invoice(ctx: Context, sender: str, req: RequestPayment):
+    """The studio invoices each proof page it made for Frontage. Pay only the studio, only for a job we
+    hired it for, only once, only up to MAX_INVOICE_FET, and only in FET on the configured network."""
+    job = load(ctx, f"job:{req.reference}") if req.reference else None
+    funds = next((f for f in req.accepted_funds if f.payment_method == "fet_direct" and f.currency == "FET"), None)
+    wallet_to = (req.metadata or {}).get("provider_agent_wallet") or req.recipient
+    problem = None
+    if sender != specialist("studio"):
+        problem = "not our studio"
+    elif not job or job.get("to") != "studio":
+        problem = "no such job"
+    elif job.get("paid_tx"):
+        problem = "already paid"
+    elif not funds or float(funds.amount) > max_invoice_fet():
+        problem = "amount or currency not accepted"
+    if problem:
+        ctx.logger.info(f"invoice {req.reference} refused: {problem}")
+        await ctx.send(sender, RejectPayment(reason=problem))
+        return
+    try:
+        tx = await asyncio.to_thread(payments.pay_fet, agent.wallet, str(wallet_to), funds.amount, req.reference)
+    except Exception as e:
+        ctx.logger.error(f"invoice {req.reference} payment failed: {e}")
+        await ctx.send(sender, RejectPayment(reason="payment could not be sent; will retry on the next invoice"))
+        return
+    job["paid_tx"] = tx
+    save(ctx, f"job:{req.reference}", job)
+    ctx.logger.info(f"paid studio {funds.amount} FET for {req.reference} tx={tx}")
+    await ctx.send(sender, payments.commit_for(req, tx, wallet()))
+
+
+@buyer.on_message(CompletePayment)
+async def on_invoice_done(ctx: Context, sender: str, msg: CompletePayment):
+    ctx.logger.info(f"studio confirmed payment {str(msg.transaction_id)[:16]}")
+
+
+@buyer.on_message(CancelPayment)
+async def on_invoice_cancel(ctx: Context, sender: str, msg: CancelPayment):
+    ctx.logger.warning(f"studio cancelled payment {str(msg.transaction_id)[:16]}: {msg.reason}")
+
+
+# ---------- the designer pays Frontage (seller side) ----------
+
+@seller.on_message(CommitPayment)
+async def on_pack_commit(ctx: Context, sender: str, msg: CommitPayment):
+    """The designer paid for a pitch pack: by card (the Stripe Checkout session must be paid, made for
+    this pack request and this sender) or in FET (the transfer must carry this request's reference as
+    memo, be newer than the request and reach our wallet). Each payment unlocks one pack, once."""
+    pack = load(ctx, f"pack:{msg.reference}") if msg.reference else None
+    if not pack or pack.get("user") != sender or pack.get("paid"):
+        await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No pitch pack is waiting for this payment."))
+        return
+    if payments.tx_spent(ctx.storage, msg.transaction_id):
+        await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="This payment was already used."))
+        return
+    ok, how = False, ""
+    if msg.funds.payment_method == "stripe":
+        try:
+            r = await brain_async("/api/agent/checkout", {"op": "verify", "senderId": sender_id(sender), "checks": [{"id": msg.transaction_id, "reference": msg.reference}]}, timeout=10)
+            ok, how = bool(r.get("paid")), "card, checked with Stripe"
+        except BrainError:
+            ok, how = False, "Stripe could not be reached"
+    elif msg.funds.payment_method == "fet_direct":
+        buyer_wallet = (msg.metadata or {}).get("buyer_fet_wallet") or (msg.metadata or {}).get("buyer_fet_address")
+        ok, why = await asyncio.to_thread(payments.verify_fet, msg.transaction_id, pack_fet(), wallet(), msg.reference, float(pack.get("at") or 0), str(buyer_wallet) if buyer_wallet else None)
+        how = "FET, checked on-chain" if ok else why
+    if ok and not payments.claim_tx(ctx.storage, msg.transaction_id, msg.reference):
+        ok, how = False, "this payment was already used"
+    if not ok:
+        await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified{': ' + how if how else ''}."))
+        await say(ctx, sender, "I couldn't confirm that payment, so nothing was added. If you paid by card, finish the checkout and say **paid**.")
+        return
+    pack["paid"] = msg.transaction_id
+    save(ctx, f"pack:{msg.reference}", pack)
+    await ctx.send(sender, CompletePayment(transaction_id=msg.transaction_id))
+    await pack_paid(ctx, sender, how)
+
+
+@seller.on_message(RejectPayment)
+async def on_pack_reject(ctx: Context, sender: str, msg: RejectPayment):
+    a = account(ctx, sender)
+    a.pop("pending", None)
+    save_account(ctx, sender, a)
+    await say(ctx, sender, "No problem, nothing was charged. Lead search and site scores stay free.")
+
+
+# ---------- reliability: specialists that do not answer ----------
+#
+# The timer only notices late jobs and nudges Frontage itself with a message; the retry or the direct
+# run happens in that message's own handler, which reads the job afresh. A long call inside the timer
+# could act on a job state read before the specialist's answer arrived.
+
+class Nudge(Model):
+    job_id: str
+    action: str  # retry | direct | watch
+
+
+async def run_directly(ctx: Context, job_id: str, job: dict) -> None:
+    """The same job without the specialist agent, so the designer still gets an answer."""
+    req = job.get("req") or {}
+    try:
+        if job["to"] == "scout":
+            body = {"senderId": job["sid"], "job": {"op": req.get("op"), "niche": req.get("niche"), "city": req.get("city"), "offer": req.get("offer"), "offerText": req.get("offer_text"), "count": req.get("count"), "filter": req.get("filter")}}
+            r = await brain_async("/api/agent/scout", body, timeout=17, retries=0)
+            await deliver_leads(ctx, job, result_from(job_id, r))
+        elif job["to"] == "auditor":
+            r = await brain_async("/api/agent/audit", {"url": req.get("url")}, timeout=15, retries=0)
+            await deliver_audit(ctx, job, audit_from(job_id, r))
+        elif job["to"] == "studio":
+            body = {"senderId": job["sid"], "waitMs": 8000}
+            if req.get("url"):
+                body["url"] = req["url"]
+            else:
+                body["target"] = json.loads(req.get("target_json") or "{}")
+            r = await brain_async("/api/agent/studio", body, timeout=15, retries=0)
+            stage = "started" if r.get("slug") else "failed"
+            accepted = jobbook.accept(ctx.storage, job_id, job["expect_from"], stage)  # as if from the studio, once
+            if accepted:
+                await deliver_redesign(ctx, job_id, accepted, update_from(job_id, r, stage))
+            if r.get("slug"):
+                j = load(ctx, f"job:{job_id}") or job
+                j["watch"] = True
+                save(ctx, f"job:{job_id}", j)
+    except BrainError:
+        await to_user(ctx, job, text_message("That took longer than it should and my service is not answering right now. Please send the same request again in a minute."))
+
+
+@agent.on_message(Nudge)
+async def on_nudge(ctx: Context, sender: str, n: Nudge):
+    if sender != str(ctx.agent.address):
+        return
+    job = load(ctx, f"job:{n.job_id}")
+    if not job or not job.get("expect_from"):
+        return
+    if n.action == "retry" and not job.get("done"):
+        cls = {"scout": LeadSearchRequest, "auditor": AuditRequest}.get(job["to"])
+        if cls:
+            await ctx.send(job["expect_from"], cls(**job["req"]))
+            ctx.logger.warning(f"{job['to']} did not answer job {n.job_id}; asked again")
+    elif n.action == "direct" and not job.get("done") and not job.get("started"):
+        ctx.logger.warning(f"{job['to']} did not answer job {n.job_id}; running it directly")
+        if job["to"] != "studio":
+            job["done"] = True
+            save(ctx, f"job:{n.job_id}", job)
+        await run_directly(ctx, n.job_id, job)
+    elif n.action == "watch" and job.get("watch") and not job.get("terminal"):
+        try:
+            r = await brain_async("/api/agent/studio", {"senderId": job["sid"], "op": "status", "slug": job.get("slug")}, timeout=8, retries=0)
+        except BrainError:
+            return
+        if r.get("design") == "ready":
+            accepted = jobbook.accept(ctx.storage, n.job_id, job["expect_from"], "ready")
+            if accepted:
+                await deliver_redesign(ctx, n.job_id, accepted, update_from(n.job_id, r, "ready"))
+
+
+@agent.on_interval(period=10.0)
+async def watchdog(ctx: Context):
+    """Quick pass, no network calls: which jobs are late, and what to do about each."""
+    me = str(ctx.agent.address)
+    keep = []
+    for job_id in load(ctx, "jobs_active", []):
+        job = load(ctx, f"job:{job_id}")
+        if not job or not job.get("expect_from"):
+            continue
+        age = time.time() - float(job.get("sent") or 0)
+        if job.get("watch"):
+            if job.get("terminal") or age > 15 * 60:
+                continue
+            if time.time() - float(job.get("nudged") or 0) > 25:
+                job["nudged"] = time.time()
+                save(ctx, f"job:{job_id}", job)
+                await ctx.send(me, Nudge(job_id=job_id, action="watch"))
+            keep.append(job_id)
+            continue
+        if job.get("done") or job.get("started"):
+            continue
+        wait = STUDIO_WAIT_S if job.get("to") == "studio" else SPECIALIST_WAIT_S
+        if age < wait:
+            keep.append(job_id)
+            continue
+        if job.get("tries", 1) < 2 and job.get("to") != "studio":
+            job["tries"] = 2
+            job["sent"] = time.time() - wait / 2  # half a wait more for the retry
+            save(ctx, f"job:{job_id}", job)
+            await ctx.send(me, Nudge(job_id=job_id, action="retry"))
+            keep.append(job_id)
+        elif not job.get("direct"):
+            job["direct"] = True
+            save(ctx, f"job:{job_id}", job)
+            await ctx.send(me, Nudge(job_id=job_id, action="direct"))
+            keep.append(job_id)  # stays listed so a direct studio run can be watched
+        elif age < 20 * 60:
+            keep.append(job_id)
+    save(ctx, "jobs_active", keep)
+
+
+@agent.on_interval(period=600.0)
+async def keep_wallet_funded(ctx: Context):
+    if payments.network() == "testnet" and await asyncio.to_thread(payments.top_up_from_faucet, wallet()):
+        ctx.logger.info("wallet topped up from the testnet faucet")
+
+
+agent.include(chat, publish_manifest=True)
+agent.include(scout_jobs, publish_manifest=True)
+agent.include(audit_jobs, publish_manifest=True)
+agent.include(studio_jobs, publish_manifest=True)
+agent.include(seller, publish_manifest=True)
+agent.include(buyer, publish_manifest=True)
+
+if __name__ == "__main__":
+    agent.run()

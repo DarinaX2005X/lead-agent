@@ -16,7 +16,8 @@ import type { Offer, Signal, SignalId, SiteInput, SiteSignals } from "@/lib/cont
 
 export type { Offer, Signal, SignalId, SiteInput, SiteSignals };
 
-const MAX_HTML = 200_000;
+// Big builder pages (Wix, Elementor) put 0.5-1 MB of scripts and styles before the title or the footer.
+const MAX_HTML = 1_500_000;
 const MAX_TAG = 2000;
 const MAX_TAGS = 20_000;
 
@@ -39,7 +40,6 @@ const providers: Provider[] = [
   { name: "SimplyBook", hosts: ["simplybook.me"], words: ["simplybook"] },
 ];
 const builderNames = ["wix", "squarespace", "godaddy", "weebly", "yola"];
-const FETCH_ERRORS = ["timeout", "unreachable", "dns_failed", "http_error", "not_html", "blocked"];
 const GENERIC_TITLES = ["home", "homepage", "welcome", "untitled", "index"];
 
 function addSignal(signals: Signal[], id: SignalId, severity: number, evidence: string, offers: Offer[]): void {
@@ -126,10 +126,18 @@ function textFrom(html: string): string {
     const lt = html.indexOf("<", i);
     if (lt === -1) { out.push(html.slice(i)); break; }
     out.push(html.slice(i, lt));
-    if (gt < lt) gt = html.indexOf(">", lt);
+    // once there is no ">" left, stop looking for one (else "<<<<..." would rescan to the end each time)
+    if (gt !== -1 && gt < lt) gt = html.indexOf(">", lt);
     if (gt !== -1 && gt - lt <= MAX_TAG) { out.push(" "); i = gt + 1; } else { out.push("<"); i = lt + 1; }
   }
-  return out.join("").replace(/&copy;|&#169;|&#xA9;/gi, "©").replace(/\s+/g, " ").trim();
+  return out
+    .join("")
+    .replace(/&copy;|&#169;|&#xA9;/gi, "©")
+    // "© 2004 &ndash; 2026" is a current footer: the dash and spaces must read as such
+    .replace(/&ndash;|&#8211;|&#x2013;|&mdash;|&#8212;|&#x2014;/gi, "–")
+    .replace(/&nbsp;|&#160;|&#xA0;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // Content between the first <name ...> and its closing tag (or the end), capped.
@@ -157,12 +165,26 @@ function currentYear(now: Date | undefined): number {
   return now instanceof Date && Number.isFinite(now.getTime()) ? now.getUTCFullYear() : new Date().getUTCFullYear();
 }
 
-function isBlocked(input: SiteInput, title: string, visible: string): boolean {
-  if (input.fetchError || (typeof input.httpStatus === "number" && input.httpStatus >= 400)) return true;
+// When the homepage HTML cannot be read as the business's page. Only what any visitor would meet too is a
+// fault: an address that does not resolve, a parked domain, a server error, a page-not-found. A timeout, a
+// refused connection, a 403 or a bot wall tells us about our own visit, not the site: "not inspected",
+// with no claim at all (null fault), so it can never become a lead's reason or an email's first line.
+type Wall = { fault: { severity: number; evidence: string } | null };
+function wall(input: SiteInput, title: string, visible: string, host: string): Wall | null {
+  const status = typeof input.httpStatus === "number" && Number.isFinite(input.httpStatus) ? Math.trunc(input.httpStatus) : null;
   const head = `${title.slice(0, 200)} ${visible.slice(0, 600)}`.toLowerCase();
-  if (/just a moment|access denied|403 forbidden|captcha|sucuri|wordfence|parked domain|domain is parked|domain parked|default hosting|this site can.t be reached/.test(head)) return true;
-  // A real page may mention Cloudflare or "coming soon" in passing: those words only mark a wall on a near-empty page.
-  return visible.length < 150 && /cloudflare|coming soon/.test(visible.toLowerCase());
+  const challenge = /just a moment|access denied|403 forbidden|captcha|sucuri|wordfence|this site can.t be reached|attention required/.test(head) ||
+    (visible.length < 150 && /cloudflare|coming soon/.test(visible.toLowerCase()));
+  if (input.fetchError === "dns_failed")
+    return { fault: { severity: 0.95, evidence: `The address ${host} does not resolve, so the website link on Google leads to an error page.` } };
+  if (/parked domain|domain is parked|domain parked|default hosting|buy this domain|domain (?:is )?for sale/.test(head))
+    return { fault: { severity: 0.9, evidence: `The address ${host} shows a domain parking page instead of the business.` } };
+  if (status !== null && status >= 500 && status < 600 && !challenge)
+    return { fault: { severity: 0.8, evidence: `The homepage answers with a server error, HTTP ${status}, instead of the business's page.` } };
+  if ((status === 404 || status === 410) && !challenge)
+    return { fault: { severity: 0.8, evidence: `The website link on its listing opens a page-not-found error, HTTP ${status}.` } };
+  if (input.fetchError || (status !== null && status >= 400) || challenge || input.html === null) return { fault: null };
+  return null;
 }
 
 function copyrightYear(clean: string, lowerClean: string, visible: string): number | null {
@@ -186,22 +208,17 @@ export function scoreSite(input: SiteInput): SiteSignals {
     const visible = textFrom(clean);
     const title = (elementContent(clean, lowerClean, "title", 500) ?? "").replace(/<[^>]{0,200}>/g, " ").replace(/\s+/g, " ").trim();
 
-    if (safe.html === null || isBlocked(safe, title, visible)) {
-      const severity = safe.fetchError === "dns_failed" ? 0.95 : safe.fetchError === "timeout" ? 0.7 : 0.55;
-      const reason = safe.fetchError && FETCH_ERRORS.includes(safe.fetchError)
-        ? safe.fetchError.replace(/_/g, " ")
-        : typeof safe.httpStatus === "number" && safe.httpStatus >= 400 && safe.httpStatus < 600
-          ? `HTTP ${Math.trunc(safe.httpStatus)}`
-          : "the page is blocked or unavailable";
-      addSignal(signals, "site_unreachable", severity, `Could not inspect the site: ${reason}.`, ["website"]);
+    const blocked = wall(safe, title, visible, hostOf(typeof safe.finalUrl === "string" && safe.finalUrl ? safe.finalUrl : url));
+    if (blocked) {
+      if (blocked.fault) addSignal(signals, "site_unreachable", blocked.fault.severity, blocked.fault.evidence, ["website", "seo"]);
       return { url, reachable: false, https: null, copyrightYear: null, viewportMeta: null, bookingProvider: null, generator: null, signals };
     }
 
     const inspectedUrl = typeof safe.finalUrl === "string" && safe.finalUrl ? safe.finalUrl : url;
     const https = /^https:/i.test(inspectedUrl);
     if (!rawHtml.trim()) {
-      addSignal(signals, "no_website", 0.9, "The response contained no website HTML.", ["website", "seo"]);
-      return { url, reachable: true, https, copyrightYear: null, viewportMeta: false, bookingProvider: null, generator: null, signals };
+      // an empty answer is not something a visitor can be shown: not inspected, no claim
+      return { url, reachable: false, https: null, copyrightYear: null, viewportMeta: null, bookingProvider: null, generator: null, signals };
     }
 
     const tags = scanTags(clean).map((body) => ({ name: tagName(body), body }));
@@ -215,6 +232,10 @@ export function scoreSite(input: SiteInput): SiteSignals {
     const metaContent = (metaName: string): string | undefined =>
       metas.find((a) => (a.get("name") ?? "").trim().toLowerCase() === metaName && a.has("content"))?.get("content");
 
+    // A page we only got part of: what is missing may simply be past the cut, so only what is present
+    // counts. The head is complete once </head> or <body appears; the page once </body> or </html> does.
+    const headComplete = lowerClean.includes("</head>") || lowerClean.includes("<body");
+    const pageComplete = lowerClean.includes("</body>") || lowerClean.includes("</html>");
     const viewport = metaContent("viewport") !== undefined;
     const generatorRaw = metaContent("generator")?.trim() ?? "";
     const generator = generatorRaw ? generatorRaw.slice(0, 80) : null;
@@ -243,33 +264,36 @@ export function scoreSite(input: SiteInput): SiteSignals {
     const nowYear = currentYear(safe.now);
 
     if (!https) addSignal(signals, "no_https", 0.6, `The site on ${hostOf(inspectedUrl)} loads over plain http, so browsers mark it "Not secure".`, ["website", "seo"]);
-    if (!viewport) addSignal(signals, "no_viewport_meta", 0.85, "No responsive viewport meta tag was found.", ["website", "seo"]);
-    if (year !== null && nowYear - year >= 3) {
+    if (!viewport && headComplete) addSignal(signals, "no_viewport_meta", 0.85, "The page has no mobile viewport tag, so phones show the desktop layout shrunk to fit the screen.", ["website", "seo"]);
+    if (year !== null && nowYear - year >= 3 && pageComplete) {
       const age = nowYear - year;
       addSignal(signals, "stale_copyright", Math.min(0.85, 0.55 + (Math.min(age, 10) - 3) * 0.30 / 7), `The footer still says © ${year}.`, ["website", "seo"]);
     }
     if (booking) addSignal(signals, "has_online_booking", 0, `A ${booking.name} booking widget was found.`, []);
-    else addSignal(signals, "no_online_booking", 0.6, "No supported online booking widget was found in an embed or booking link.", ["booking"]);
+    else if (pageComplete) addSignal(signals, "no_online_booking", 0.6, "There is no online booking on the homepage, no booking widget and no booking link.", ["booking"]);
 
     const genericTitle = GENERIC_TITLES.includes(title.toLowerCase());
-    if (!title || genericTitle) {
-      addSignal(signals, "no_title", 0.6, genericTitle ? `The page title is just "${title.toLowerCase()}", so Google shows nothing useful.` : "No page title was found.", ["website", "seo"]);
+    if ((!title && headComplete) || genericTitle) {
+      addSignal(signals, "no_title", 0.6, genericTitle ? `The page title is just "${title.toLowerCase()}", so Google shows nothing useful.` : "The page has no title, so Google and the browser tab show only the bare address.", ["website", "seo"]);
     }
-    if (!description) addSignal(signals, "no_meta_description", 0.45, "No non-empty meta description was found.", ["seo"]);
-    if (builder) addSignal(signals, "builder_template", 0.35, `The page identifies the ${builder} site builder.`, ["website", "seo"]);
+    if (!description && headComplete) addSignal(signals, "no_meta_description", 0.45, "The page has no meta description, so Google writes its own snippet from whatever text it finds.", ["seo"]);
+    if (builder) addSignal(signals, "builder_template", 0.2, `The site is built on the ${builder.charAt(0).toUpperCase() + builder.slice(1)} site builder.`, ["website", "seo"]);
 
     const names = tags.map((t) => t.name);
     const tableLayout = names.filter((n) => n === "table").length >= 6 && !names.some((n) => n === "nav" || n === "header" || n === "footer" || n === "section");
-    let legacySeverity = 0;
-    if (names.some((n) => n === "font" || n === "frameset" || n === "marquee") || tableLayout) legacySeverity = 0.65;
+    // what was found, in words a designer can confirm with "view source"
+    let legacy: { severity: number; evidence: string } | null = null;
+    const oldTag = (["font", "frameset", "marquee"] as const).find((n) => names.includes(n));
+    if (oldTag) legacy = { severity: 0.65, evidence: `The page still uses ${oldTag} tags, markup from the 1990s that modern sites dropped long ago.` };
+    else if (tableLayout) legacy = { severity: 0.65, evidence: "The page is laid out with tables, a way of building sites from before 2010." };
     const flashTag = tags.some((t) => (t.name === "object" || t.name === "embed") && /swf|shockwave|flash/i.test(t.body.slice(0, MAX_TAG)));
-    if (flashTag || /\.swf(?:$|[?#\s])/i.test(assetText)) legacySeverity = Math.max(legacySeverity, 0.75);
-    const wp = /wordpress\s{0,3}(\d{1,3})/i.exec(generator ?? "");
-    if (wp && Number(wp[1]) < 6) legacySeverity = 0.8;
-    if (legacySeverity) addSignal(signals, "flash_or_legacy", legacySeverity, "Legacy markup or an outdated platform was found.", ["website", "seo"]);
+    if (flashTag || /\.swf(?:$|[?#\s])/i.test(assetText)) legacy = { severity: 0.75, evidence: "The page still embeds Flash, which no browser has played since 2021." };
+    const wp = /wordpress\s{0,3}(\d{1,3})\.(\d{1,2})/i.exec(generator ?? "");
+    if (wp && Number(wp[1]) < 5) legacy = { severity: 0.8, evidence: `The site runs WordPress ${Number(wp[1])}.${Number(wp[2])}, a version from 2018 or earlier that no longer gets updates.` };
+    if (legacy) addSignal(signals, "flash_or_legacy", legacy.severity, legacy.evidence, ["website", "seo"]);
 
     const tel = tags.some((t) => t.name === "a" && /^\s{0,10}tel\s{0,3}:/i.test(attrs(t.body).get("href") ?? ""));
-    if (!tel && /\+?\d[\d().\s-]{6,30}\d/.test(visible)) addSignal(signals, "no_click_to_call", 0.4, "A phone number appears, but no click-to-call tel link was found.", ["website"]);
+    if (!tel && pageComplete && /\+?\d[\d().\s-]{6,30}\d/.test(visible)) addSignal(signals, "no_click_to_call", 0.4, "The phone number on the page is plain text, so on a phone it cannot be tapped to call.", ["website"]);
 
     signals.sort((a, b) => b.severity - a.severity);
     return { url, reachable: true, https, copyrightYear: year, viewportMeta: viewport, bookingProvider: booking?.name ?? null, generator, signals };

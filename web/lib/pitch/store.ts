@@ -13,7 +13,7 @@ export type PitchRow = {
   sender_id: string;
   search_id: string | null;
   lead_n: number | null;
-  place_id: string;
+  place_id: string | null;
   site_url: string;
   site_title: string | null;
   offer: Offer;
@@ -29,6 +29,7 @@ export type PitchRow = {
   makeover: Makeover | null;
   booking_url: string | null;
   site_text: string | null;
+  inventory: unknown;
   couldbe: unknown;
   couldbe_source: "model" | "fallback" | null;
   couldbe_status: "building" | "ready";
@@ -61,12 +62,20 @@ export async function recentPitchFor(senderId: string, placeId: string): Promise
   return rows[0] ?? null;
 }
 
+export async function recentPitchForUrl(senderId: string, siteUrl: string): Promise<PitchRow | null> {
+  const rows = (await sql()`
+    select * from pitches where sender_id = ${senderId} and place_id is null and site_url = ${siteUrl} and removed_at is null
+      and created_at > now() - interval '24 hours' and status <> 'failed'
+    order by created_at desc limit 1`) as PitchRow[];
+  return rows[0] ?? null;
+}
+
 export async function insertPitch(p: {
   slug: string;
   senderId: string;
   searchId: string | null;
   leadN: number | null;
-  placeId: string;
+  placeId: string | null;
   siteUrl: string;
   offer: Offer;
   kind: "site" | "no_site";
@@ -153,9 +162,48 @@ export async function claimDesign(slug: string): Promise<PitchRow | null> {
   const rows = (await sql()`
     update pitches set couldbe_started_at = now()
     where slug = ${slug} and status <> 'capturing' and couldbe_status = 'building' and removed_at is null
-      and (couldbe_started_at is null or couldbe_started_at < now() - interval '100 seconds')
+      and (couldbe_started_at is null or couldbe_started_at < now() - interval '290 seconds')
     returning *`) as PitchRow[];
   return rows[0] ?? null;
+}
+
+// The business's own site as the studio read it (lib/site/inventory.ts): its own public content.
+export async function saveInventory(slug: string, inventory: unknown): Promise<void> {
+  await sql()`update pitches set inventory = ${JSON.stringify(inventory)}::jsonb where slug = ${slug}`;
+}
+
+// Today's site at the tablet and desktop widths (the phone capture is in pitch_shots).
+export async function saveViews(slug: string, views: Record<string, string | null | undefined>): Promise<void> {
+  for (const [w, b64] of Object.entries(views)) {
+    if (!b64 || !/^(768|1440)$/.test(w)) continue;
+    await sql()`insert into site_views (slug, width, bytes) values (${slug}, ${Number(w)}, ${Buffer.from(b64, "base64")})
+      on conflict (slug, width) do update set bytes = excluded.bytes`;
+  }
+}
+
+export async function getView(slug: string, width: number): Promise<Buffer | null> {
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
+  const rows = (await sql()`select v.bytes from site_views v join pitches p on p.slug = v.slug where v.slug = ${slug} and v.width = ${width} and p.removed_at is null`) as { bytes: Buffer | Uint8Array | string }[];
+  const b = rows[0]?.bytes;
+  if (!b) return null;
+  return typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
+}
+
+export async function viewWidths(slug: string): Promise<number[]> {
+  const rows = (await sql()`select width from site_views where slug = ${slug}`.catch(() => [])) as { width: number }[];
+  return rows.map((r) => r.width);
+}
+
+// A design made again (a newer studio): the page goes back to building, its studio record starts over.
+export async function resetDesign(slug: string): Promise<void> {
+  await sql()`update pitches set couldbe_status = 'building', couldbe_started_at = null, couldbe = null where slug = ${slug}`;
+  await sql()`delete from studio_runs where slug = ${slug}`;
+  await sql()`update pitches set inventory = null where slug = ${slug}`;
+}
+
+// The studio pauses between requests: it lets go of the lease so the next request can take it at once.
+export async function releaseDesign(slug: string): Promise<void> {
+  await sql()`update pitches set couldbe_started_at = null where slug = ${slug} and couldbe_status = 'building'`;
 }
 
 export async function saveDesign(slug: string, spec: unknown, source: "model" | "fallback"): Promise<void> {

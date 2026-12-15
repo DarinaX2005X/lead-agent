@@ -11,7 +11,7 @@
 export const FONT_CSS_HOST = "https://fonts.googleapis.com/";
 export const FONT_FILE_HOST = "https://fonts.gstatic.com";
 export const PHOTO_HOSTS = ["https://lh3.googleusercontent.com", "https://lh4.googleusercontent.com", "https://lh5.googleusercontent.com", "https://lh6.googleusercontent.com"];
-export const MAX_TEMPLATE = 60_000; // characters
+export const MAX_TEMPLATE = 90_000; // characters
 
 // ---------- the tokenizer ----------
 type Tok = { t: "text"; v: string } | { t: "open"; name: string; attrs: [string, string][]; self: boolean } | { t: "close"; name: string } | { t: "raw"; name: string; v: string };
@@ -127,13 +127,22 @@ const SVG_ATTRS = new Set(["viewbox", "xmlns", "fill", "stroke", "stroke-width",
 
 export type UrlRule = (kind: "href" | "src", url: string) => string | null;
 
-// Slot-aware rule for a stored template: links may only be the call, map and booking slots, the image
-// only the photo slot.
+// Slot-aware rule for a stored template: a link may only be one of the business's own addresses (call,
+// map, booking, email, a page or action link of their own site, an item's link), an image only one of
+// their photos (a listing photo, an image of their site through our photo route, an item's image).
+const SRC_SLOT_RE = /^\{\{\s*(photo|g\d{1,2}|m\d{1,3}|i\d{1,3}\.img)\s*\}\}$/;
+const HREF_SLOT_RE = /^\{\{\s*(tel|maps|booking|mailto|l\d{1,3}|i\d{1,3}\.href)\s*\}\}$/;
 export const templateUrls: UrlRule = (kind, raw) => {
   const u = raw.trim();
-  if (kind === "src") return /\{\{\s*photo\s*\}\}/.test(u) ? "{{photo}}" : null;
+  if (kind === "src") {
+    const m = SRC_SLOT_RE.exec(u);
+    return m ? `{{${m[1]}}}` : /\{\{\s*photo\s*\}\}/.test(u) ? "{{photo}}" : null;
+  }
+  const m = HREF_SLOT_RE.exec(u);
+  if (m) return `{{${m[1]}}}`;
   for (const k of ["tel", "maps", "booking"]) if (u.includes(`{{${k}}}`)) return `{{${k}}}`;
   if (/^tel:/i.test(u) || u.includes("{{phone}}")) return "{{tel}}";
+  if (/^mailto:/i.test(u) || u.includes("{{email}}")) return "{{mailto}}";
   if (/^#[\w-]*$/.test(u)) return u;
   return null;
 };
@@ -307,7 +316,7 @@ export function sanitize(html: string, urls: UrlRule): Clean {
       }
       if (name === "a" && attrs.some((a) => a.startsWith("href="))) {
         const href = attrs.find((a) => a.startsWith("href="))!.slice(6, -1);
-        attrs.push(/^\{\{tel\}\}$|^tel:/.test(href) ? 'target="_top"' : /^#/.test(href) ? "" : 'target="_blank" rel="noopener noreferrer nofollow"');
+        attrs.push(/^\{\{(tel|mailto)\}\}$|^(tel|mailto):/.test(href) ? 'target="_top"' : /^#/.test(href) ? "" : 'target="_blank" rel="noopener noreferrer nofollow"');
       }
       const tag = isSvg ? (SVG_CASE[name] ?? name) : name;
       const selfClose = tk.self || VOID.has(name);
@@ -341,7 +350,8 @@ export function sanitize(html: string, urls: UrlRule): Clean {
 }
 
 // A stored template: sanitized with slot URLs, as one string ([fonts] + <style> + body).
-export type PageTemplate = { body: string; css: string; fonts: string[] };
+// height: as measured in Chrome at 390 px; heights: at each rendered width ("390", "768", "1440")
+export type PageTemplate = { body: string; css: string; fonts: string[]; height?: number; heights?: Record<string, number> };
 export function toTemplate(html: string): { tpl: PageTemplate; dropped: string[] } {
   const c = sanitize(html, templateUrls);
   return { tpl: { body: c.body, css: c.css, fonts: c.fonts }, dropped: c.dropped };
@@ -351,7 +361,9 @@ export function parseTemplate(v: unknown): PageTemplate | null {
   const o = v as Record<string, unknown>;
   if (typeof o.body !== "string" || typeof o.css !== "string" || !Array.isArray(o.fonts)) return null;
   if (o.body.length + o.css.length > MAX_TEMPLATE || o.body.length < 200) return null;
-  return { body: o.body, css: o.css, fonts: o.fonts.filter((f): f is string => typeof f === "string" && f.startsWith(FONT_CSS_HOST)).slice(0, 3) };
+  const height = typeof o.height === "number" && o.height > 0 && o.height < 40000 ? Math.round(o.height) : undefined;
+  const hs = o.heights && typeof o.heights === "object" ? Object.fromEntries(Object.entries(o.heights as Record<string, unknown>).filter(([k, v]) => /^(390|768|1440)$/.test(k) && typeof v === "number" && v > 0 && v < 40000).map(([k, v]) => [k, Math.round(v as number)])) : null;
+  return { body: o.body, css: o.css, fonts: o.fonts.filter((f): f is string => typeof f === "string" && f.startsWith(FONT_CSS_HOST)).slice(0, 3), ...(height ? { height } : {}), ...(hs && Object.keys(hs).length ? { heights: hs } : {}) };
 }
 
 // ---------- the slots ----------
@@ -373,12 +385,19 @@ export function fill(text: string, data: SlotData): string {
   return s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key: string) => esc(data[key] ?? ""));
 }
 
+// Keys whose values are addresses a filled page may use (see lib/site/inventory.ts HREF_SLOT/SRC_SLOT).
+const HREF_KEY = /^(tel|maps|booking|mailto|l\d+|i\d+\.href)$/;
+const SRC_KEY = /^(photo|g\d+|m\d+|i\d+\.img)$/;
+const valuesOf = (data: SlotData, re: RegExp) => new Set(Object.entries(data).filter(([k, v]) => re.test(k) && typeof v === "string" && v).map(([, v]) => v as string));
+
 // The URL rule for a filled page: only the exact addresses of this business.
 export function filledUrls(data: SlotData): UrlRule {
+  const hrefs = valuesOf(data, HREF_KEY);
+  const srcs = valuesOf(data, SRC_KEY);
   return (kind, raw) => {
     const u = decodeEntities(raw.trim());
-    if (kind === "src") return data.photo && u === data.photo ? u : null;
-    if (u === data.tel || u === data.maps || u === data.booking) return u;
+    if (kind === "src") return srcs.has(u) && /^https?:\/\//.test(u) ? u : null;
+    if (hrefs.has(u) && /^(https?:|tel:|mailto:)/i.test(u)) return u;
     if (/^#[\w-]*$/.test(u)) return u;
     return null;
   };
@@ -394,11 +413,17 @@ export function renderPage(tpl: PageTemplate, data: SlotData): { body: string; c
 // as a top-level custom-protocol navigation, the map and booking pages in a new tab.
 export const PAGE_SANDBOX = "allow-popups allow-popups-to-escape-sandbox allow-top-navigation-to-custom-protocols";
 
-export function pageCsp(photo: string | null | undefined): string {
-  let img = "'none'";
-  try {
-    if (photo) img = new URL(photo).origin;
-  } catch {}
+// Images load only from the origins of this page's own image slots (listing photos, our photo route).
+export function pageCsp(data: SlotData | string | null | undefined): string {
+  const srcs = typeof data === "string" ? [data] : data ? [...valuesOf(data, SRC_KEY)] : [];
+  const origins = new Set<string>();
+  for (const s of srcs) {
+    try {
+      const u = new URL(s);
+      if (u.protocol === "https:" || u.protocol === "http:") origins.add(u.origin);
+    } catch {}
+  }
+  const img = origins.size ? [...origins].join(" ") : "'none'";
   return `default-src 'none'; style-src 'unsafe-inline' ${FONT_CSS_HOST}; font-src ${FONT_FILE_HOST}; img-src ${img}; base-uri 'none'; form-action 'none'`;
 }
 
@@ -406,5 +431,5 @@ export function pageCsp(photo: string | null | undefined): string {
 // own (with the same CSP as a header, plus sandbox) to the Luxor Chrome that renders and measures it.
 export function pageDocument(tpl: PageTemplate, data: SlotData): string {
   const p = renderPage(tpl, data);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(pageCsp(data.photo))}"><meta name="viewport" content="width=390, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%;filter:none!important;mix-blend-mode:normal!important;opacity:1!important}\n${p.css}</style></head><body class="ft-cb">${p.body}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${esc(pageCsp(data))}"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer">${p.fonts.map((f) => `<link rel="stylesheet" href="${esc(f)}">`).join("")}<style>html,body{margin:0}body{-webkit-text-size-adjust:100%}img{max-width:100%;filter:none!important;mix-blend-mode:normal!important;opacity:1!important}\n${p.css}</style></head><body class="ft-cb">${p.body}</body></html>`;
 }

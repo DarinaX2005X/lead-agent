@@ -21,7 +21,7 @@ describe("scoreSite", () => {
   it("accepts viewport variants but rejects commented-out tags", () => {
     assert.equal(scoreSite({ url: "https://example.com", html: fixture("viewport_variants"), now }).viewportMeta, true);
     assert.ok(ids(fixture("no_viewport_meta")).includes("no_viewport_meta"));
-    assert.ok(ids("<!-- <meta name=\"viewport\" content=\"width=device-width\"> -->").includes("no_viewport_meta"));
+    assert.ok(ids("<html><head><!-- <meta name=\"viewport\" content=\"width=device-width\"> --></head><body></body></html>").includes("no_viewport_meta"));
   });
 
   it("finds the latest static footer year and ignores JavaScript years", () => {
@@ -61,14 +61,62 @@ describe("scoreSite", () => {
     assert.ok(ids(fixture("flash_or_legacy")).includes("flash_or_legacy"));
   });
 
-  it("returns only site_unreachable for fetch failures and bot walls", () => {
-    for (const name of ["cloudflare_challenge", "access_denied", "parked_domain"]) {
+  it("claims nothing when our own visit failed: timeouts, refusals, 403s and bot walls", () => {
+    for (const name of ["cloudflare_challenge", "access_denied"]) {
       const result = scoreSite({ url: "https://example.com", html: fixture(name), now });
       assert.equal(result.reachable, false, name);
       assert.equal(result.viewportMeta, null, name);
-      assert.deepEqual(result.signals.map((signal) => signal.id), ["site_unreachable"], name);
+      assert.deepEqual(result.signals, [], name);
     }
-    assert.equal(scoreSite({ url: "https://example.com", html: null, fetchError: "dns_failed", now }).signals[0].severity, 0.95);
+    for (const fetchError of ["timeout", "unreachable", "blocked", "not_html", "http_error"] as const) {
+      const r = scoreSite({ url: "https://example.com", html: null, fetchError, now });
+      assert.equal(r.reachable, false, fetchError);
+      assert.deepEqual(r.signals, [], fetchError);
+    }
+    assert.deepEqual(scoreSite({ url: "https://example.com", html: "<html><body>Forbidden</body></html>", httpStatus: 403, now }).signals, []);
+    assert.deepEqual(scoreSite({ url: "https://example.com", html: "", now }).signals, []);
+  });
+
+  it("reports what any visitor meets too: a dead address, a parked domain, a server error, a missing page", () => {
+    const dns = scoreSite({ url: "https://gone.example", html: null, fetchError: "dns_failed", now });
+    assert.equal(dns.signals[0].id, "site_unreachable");
+    assert.equal(dns.signals[0].severity, 0.95);
+    assert.match(dns.signals[0].evidence, /gone\.example does not resolve/);
+    const parked = scoreSite({ url: "https://example.com", html: fixture("parked_domain"), now });
+    assert.deepEqual(parked.signals.map((s) => s.id), ["site_unreachable"]);
+    assert.match(parked.signals[0].evidence, /parking page/);
+    const down = scoreSite({ url: "https://example.com", html: "<html><body>Internal Server Error</body></html>", httpStatus: 500, now });
+    assert.match(down.signals[0].evidence, /HTTP 500/);
+    const missing = scoreSite({ url: "https://example.com", html: null, fetchError: "http_error", httpStatus: 404, now });
+    assert.match(missing.signals[0].evidence, /page-not-found error, HTTP 404/);
+    // a challenge page served with a 503 is a bot wall, not a broken server
+    assert.deepEqual(scoreSite({ url: "https://example.com", html: fixture("cloudflare_challenge"), httpStatus: 503, now }).signals, []);
+  });
+
+  it("claims no absence on a page that was cut off before its head or footer ended", () => {
+    const cut = `<html><head><script>${"x".repeat(5000)}`;
+    const r = scoreSite({ url: "https://example.com", html: cut, now });
+    for (const id of ["no_title", "no_viewport_meta", "no_meta_description", "no_online_booking", "no_click_to_call", "stale_copyright"])
+      assert.ok(!r.signals.some((s) => s.id === id), id);
+    const noFooterEnd = scoreSite({ url: "https://example.com", html: "<html><head><title>Acme</title><meta name='viewport' content='width=device-width'></head><body><p>Call 555-123-4567</p><div>© 2012 Acme", now });
+    assert.ok(!noFooterEnd.signals.some((s) => s.id === "stale_copyright" || s.id === "no_click_to_call"));
+  });
+
+  it("reads a year range written with HTML entities as current", () => {
+    const r = scoreSite({ url: "https://example.com", html: "<html><head><title>Acme</title></head><body><footer>&copy; Copyright 2004 &ndash; 2025 Acme Roofing</footer></body></html>", now });
+    assert.equal(r.copyrightYear, 2025);
+    assert.ok(!r.signals.some((s) => s.id === "stale_copyright"));
+  });
+
+  it("says what old markup it found, and a site builder alone never qualifies a lead", () => {
+    const legacy = scoreSite({ url: "https://example.com", html: fixture("flash_or_legacy"), now }).signals.find((s) => s.id === "flash_or_legacy");
+    assert.ok(legacy && /font tags|tables|Flash|WordPress \d/.test(legacy.evidence), legacy?.evidence);
+    const wp = scoreSite({ url: "https://example.com", html: '<html><head><title>Acme</title><meta name="generator" content="WordPress 4.9.8"></head><body>x</body></html>', now });
+    assert.match(wp.signals.find((s) => s.id === "flash_or_legacy")?.evidence ?? "", /WordPress 4\.9/);
+    const wp5 = scoreSite({ url: "https://example.com", html: '<html><head><title>Acme</title><meta name="generator" content="WordPress 5.9"></head><body>x</body></html>', now });
+    assert.ok(!wp5.signals.some((s) => s.id === "flash_or_legacy"));
+    const builder = scoreSite({ url: "https://example.com", html: fixture("builder_template"), now }).signals.find((s) => s.id === "builder_template");
+    assert.ok(builder && builder.severity < 0.3);
   });
 
   // Added after probing Shelled's first version with realistic pages (see header of ../index.ts).

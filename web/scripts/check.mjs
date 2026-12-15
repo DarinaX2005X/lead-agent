@@ -159,7 +159,8 @@ else {
       const t0 = Date.now();
       let des = null;
       let sawSteps = false;
-      while (Date.now() - t0 < 130_000) {
+      // the studio reads the site, plans, builds for three screens and revises: minutes, not seconds
+      while (Date.now() - t0 < 720_000) {
         des = await fetch(`${base}/api/p/${slug}/design`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         if (des?.design === "building" && des.view?.steps?.some((x) => x.state === "done")) sawSteps = true;
         if (des?.design === "ready") break;
@@ -175,7 +176,7 @@ else {
         const cs = await fetch(`${base}/p/${slug}/could-be/shot.jpg`).catch(() => ({ status: 0, headers: new Headers() }));
         cs.status === 200 && /image\/jpeg/.test(cs.headers.get("content-type") || "") ? pass("could-be as Luxor Chrome rendered it 200") : fail("could-be render shot", `status ${cs.status}`);
         const again = await fetch(`${base}/p/${slug}`).then((r) => r.text()).catch(() => "");
-        /rendered in Chrome at phone size on a real computer/.test(again) ? pass("proof page says how the could-be was made") : fail("proof page could-be note", "line missing");
+        /rendered in Chrome (at phone size )?on a real computer/.test(again) ? pass("proof page says how the could-be was made") : fail("proof page could-be note", "line missing");
       }
       const open = await fetch(`${base}/p/${slug}/could-be?d=1`).then((r) => r.text()).catch(() => "");
       !/class="ft-cb"/.test(open) ? pass("a could-be draft without a signed link is not shown") : fail("could-be draft link", "rendered without a signature");

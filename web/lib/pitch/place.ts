@@ -21,6 +21,7 @@ export type PlaceDetails = {
   reviews: { author: string; when: string; rating: number; text: string }[];
   photoName: string | null;
   photoCredit: string | null;
+  photos: { name: string; credit: string }[]; // up to four listing photos, the first is photoName
 };
 
 const FIELDS = [
@@ -123,8 +124,8 @@ function openText(cur: Raw["currentOpeningHours"], offsetMin: number | undefined
   return { now: false, text: `Closed now, opens ${when}` };
 }
 
-async function fetchDetails(placeId: string, timeoutMs: number): Promise<PlaceDetails | null> {
-  if (!env.googleMapsKey || !/^[\w-]{10,300}$/.test(placeId)) return null;
+async function fetchDetails(placeId: string | null, timeoutMs: number): Promise<PlaceDetails | null> {
+  if (!placeId || !env.googleMapsKey || !/^[\w-]{10,300}$/.test(placeId)) return null;
   if (!(await takeQuota("places:details", DETAILS_DAILY_CAP))) return null;
   const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=en`, {
     signal: AbortSignal.timeout(timeoutMs),
@@ -160,18 +161,23 @@ async function fetchDetails(placeId: string, timeoutMs: number): Promise<PlaceDe
       })),
     photoName: photo?.name ?? null,
     photoCredit: photo ? `Photo: ${photo.authorAttributions?.[0]?.displayName?.trim() || "a Google user"} on Google Maps` : null,
+    photos: (p.photos ?? [])
+      .filter((x) => x.name)
+      .slice(0, 4)
+      .map((x) => ({ name: x.name!, credit: `Photo: ${x.authorAttributions?.[0]?.displayName?.trim() || "a Google user"} on Google Maps` })),
   };
 }
 
 // One Places call per request, shared by the page, its metadata and the share image.
-export const placeDetails = cache((placeId: string, timeoutMs = 3000) => fetchDetails(placeId, timeoutMs));
+export const placeDetails = cache((placeId: string | null, timeoutMs = 3000) => fetchDetails(placeId, timeoutMs));
 
 // The studio opens one pitch's page several times (a render per draft) and reads the same details for
 // the design: one Places call per pitch for the run. Kept in this instance's memory only, for the length
 // of a run (ten minutes), never written to the database.
 const RUN_TTL_MS = 10 * 60_000;
 const runCache = new Map<string, { at: number; value: Promise<PlaceDetails | null> }>();
-export function placeDetailsForRun(placeId: string, timeoutMs = 3000): Promise<PlaceDetails | null> {
+export function placeDetailsForRun(placeId: string | null, timeoutMs = 3000): Promise<PlaceDetails | null> {
+  if (!placeId) return Promise.resolve(null);
   const now = Date.now();
   for (const [k, v] of runCache) if (now - v.at > RUN_TTL_MS) runCache.delete(k);
   const hit = runCache.get(placeId);
@@ -195,6 +201,13 @@ export const photoUrl = cache(async (photoName: string | null): Promise<string |
   const j = (await res.json().catch(() => null)) as { photoUri?: string } | null;
   return j?.photoUri && j.photoUri.startsWith("https://") ? j.photoUri : null;
 });
+
+// Up to four listing photos with their credits, as short-lived URLs (fetched live, never stored).
+export async function photoList(place: PlaceDetails | null, max = 4): Promise<{ src: string; credit: string }[]> {
+  if (!place?.photos?.length) return [];
+  const urls = await Promise.all(place.photos.slice(0, max).map((p) => photoUrl(p.name).catch(() => null)));
+  return place.photos.slice(0, max).flatMap((p, i) => (urls[i] ? [{ src: urls[i]!, credit: p.credit }] : []));
+}
 
 // Text Search for one business by name near the city of the last search ("pitch Joe's Plumbing").
 export async function findByName(name: string, city: string | null, senderId: string): Promise<{ placeId: string; name: string } | null> {

@@ -9,7 +9,7 @@ import { getPitch } from "@/lib/pitch/store";
 import { studioProgress } from "@/lib/studio/store";
 import { studioView } from "@/lib/studio/progress";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 export const preferredRegion = "iad1";
 
 export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/design">) {

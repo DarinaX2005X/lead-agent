@@ -1,4 +1,4 @@
-// The studio's working record per pitch, in Neon (lib/studio/schema.sql). Every step is saved as it
+// The studio's working record per pitch, in Neon (table studio_runs in lib/db/schema.sql). Every step is saved as it
 // finishes, so the proof page shows real progress and a worker that dies is resumed where it stopped.
 import "server-only";
 import { db } from "@/lib/db";
@@ -19,6 +19,8 @@ export type Draft = {
   findings?: Omit<Finding, "detail">[];
   score?: number;
   verdict?: "publish" | "revise";
+  critique?: { verdict: "publish" | "revise"; problems: Record<string, unknown>[] }; // the critic's list, kept so a continued run can revise
+  problems?: string[];
   rendered?: boolean;
 };
 
@@ -29,6 +31,7 @@ export type StudioState = {
   drafts: Draft[];
   final?: { n: number; source: "model" | "fallback"; rendered: boolean; checks: number; at: string };
   shotDraft?: number; // the draft whose rendered first screen is in `shot`
+  calls?: number; // requests the run has taken so far
 };
 
 export type StudioRun = { state: StudioState; startedAt: number; updatedAt: number };
@@ -90,11 +93,14 @@ export async function studioProgress(slug: string): Promise<{ view: StudioView; 
   const run = await getRun(slug).catch(() => null);
   if (!run) return null;
   const f = run.state.final;
-  return { view: studioView(run.state.steps, Boolean(f)), note: f ? studioNote(f) : null };
+  const d = f ? run.state.drafts.find((x) => x.n === f.n) : null;
+  const wide = Boolean((d?.numbers as { heights?: Record<string, number> } | undefined)?.heights?.["1440"]);
+  return { view: studioView(run.state.steps, Boolean(f)), note: f ? studioNote(f, wide) : null };
 }
 
-export function studioNote(f: NonNullable<StudioState["final"]>): string | null {
+export function studioNote(f: NonNullable<StudioState["final"]>, wide = false): string | null {
   if (!f.rendered) return null;
   const times = f.checks === 1 ? "once" : f.checks === 2 ? "twice" : `${f.checks} times`;
+  if (wide) return `Designed and built for you from your own details, then rendered in Chrome on a real computer at phone, tablet and desktop sizes and checked ${times} for contrast, layout and button sizes before it was shown here.`;
   return `Designed and built for you from your own details, then rendered in Chrome at phone size on a real computer and checked ${times} for contrast, layout and button sizes before it was shown here.`;
 }
