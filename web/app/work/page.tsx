@@ -10,6 +10,7 @@
 // - the site header and footer replace the page's own (the owner found no way back from /work);
 // - the home link is next/link (the repo's lint rule rejects a plain <a> to "/").
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Suspense } from "react";
 import { loadWork } from "./data";
 import WorkGallery from "@/components/work/WorkGallery";
@@ -47,6 +48,8 @@ export default function WorkPage() {
         </div>
       </main>
       <Footer />
+      {/* the Merry Shipmas web user counter: only on the marketing pages (/ and /work), never on /p, /e or API routes */}
+      <Script src="https://app.merryshipmas.com/u.js" data-project="frontage" strategy="afterInteractive" />
     </div>
   );
 }

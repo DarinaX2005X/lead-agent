@@ -2,6 +2,7 @@
 // the real browser behind each pitch, more real proof pages, the owner's answer, and the way in.
 // Sections and their data live in components/landing; values come from the kit's tokens.
 import type { Metadata } from "next";
+import Script from "next/script";
 import { loadLanding } from "@/components/landing/data";
 import { Header } from "@/components/landing/Header";
 import { Hero } from "@/components/landing/Hero";
@@ -56,6 +57,8 @@ export default async function Home() {
       </main>
       <Footer />
       <LandingLife />
+      {/* the Merry Shipmas web user counter: only on the marketing pages (/ and /work), never on /p, /e or API routes */}
+      <Script src="https://app.merryshipmas.com/u.js" data-project="frontage" strategy="afterInteractive" />
     </div>
   );
 }
