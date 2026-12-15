@@ -27,7 +27,7 @@ import { blockedHome, composeInventory, expandIds, inventorySlots, inventorySour
 import { gatherSite, measurePalettes } from "@/lib/site/gather";
 import type { Palette } from "@/lib/site/inventory";
 import { fetchImage } from "@/lib/safe-fetch";
-import { brandFaults, brandFrom, brandOnPage, brandText, tooClose } from "./brand";
+import { brandFaults, brandFrom, brandOnPage, brandText, darkFlip, lightGamut, tooClose } from "./brand";
 import { knowledgeFor, sheets } from "./library";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
@@ -42,7 +42,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|brand:lost/; // faults that block publishing
+const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|brand:lost|brand:dark|squeeze/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -415,6 +415,11 @@ async function system(c: Ctx): Promise<void> {
           why = faults(again.value);
         }
       }
+      // a light site never gets a dark system: what the model still answers dark is set light in their own hue
+      if (why.some((w) => w.startsWith("DARK FIELD"))) {
+        r = { ...r, value: { ...r.value, colours: lightGamut(c.run.state.brand ?? null, (r.value.colours ?? {}) as Record<string, string>) } };
+        why = faults(r.value);
+      }
       s.model = r.model;
       const g = (r.value.colours ?? {}) as Record<string, string>;
       const t = (r.value.type ?? {}) as Record<string, unknown>;
@@ -618,6 +623,8 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
       const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
       const lost = brandOnPage(c.run.state.brand ?? null, [r.palette, ...Object.values(r.views ?? {}).map((v) => v.palette)]);
       if (lost) findings.push({ id: "brand:lost", level: "block", weight: 8, text: "Their brand colours are gone", detail: `${lost}: carry at least one of their own colours (as the accent, a surface or the field), lifted, so the owner recognises their business` });
+      const dark = darkFlip(c.run.state.brand ?? null, [r, ...Object.values(r.views ?? {})].map((v) => ({ width: v.width ?? 390, palette: v.palette })));
+      if (dark) findings.push({ id: "brand:dark", level: "block", weight: 10, text: "A light site turned into a dark page", detail: dark });
       if (!/@media[^{]*min-width/i.test(draft.spec.page.css)) findings.push({ id: "lint:responsive", level: "fix", weight: 8, text: "The page has no tablet or desktop layout", detail: "the CSS has no min-width media query: the tablet and desktop get a stretched phone column; compose them" });
       draft.numbers = numbersOf(r);
       draft.findings = findings.map(({ detail: _d, ...f }) => (void _d, f));

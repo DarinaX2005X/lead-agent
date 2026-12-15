@@ -2,7 +2,7 @@
 // Run from app/web: `npx tsx --test lib/studio/__tests__/brand.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { brandFaults, brandOnPage, tooClose, type Brand } from "../brand";
+import { brandFaults, brandOnPage, brandText, contrastOf, darkFlip, lightGamut, lightSite, tooClose, type Brand } from "../brand";
 import { keywordName, listingName, neutralName, shortName, stuffedName } from "../names";
 
 const aloha: Brand = { source: "site", light: 0.92, field: "#ffffff", colours: [{ c: "#eb552a", share: 0.06, from: "logo" }, { c: "#1988bb", share: 0.02, from: "header" }] };
@@ -71,3 +71,34 @@ describe("search phrases are not names", () => {
   });
 });
 
+// the brands the studio really measured: a white site full of photos measures about 0.65, not 0.9
+const brimhall: Brand = { source: "site", light: 0.65, field: "#ffffff", colours: [{ c: "#01a9c6", share: 0.096, from: "first screen" }, { c: "#a9b657", share: 0.017, from: "first screen" }] };
+const chattanooga: Brand = { source: "site", light: 0.64, field: "#969184", colours: [{ c: "#77c5e5", share: 1.7, from: "header" }, { c: "#389d32", share: 0.17, from: "header" }, { c: "#ffe54f", share: 0.14, from: "header" }, { c: "#000088", share: 0.02, from: "first screen" }] };
+const shearer: Brand = { source: "site", light: 0.7, field: "#ffffd9", colours: [{ c: "#96ba37", share: 0.24, from: "logo" }, { c: "#013877", share: 0.13, from: "header" }, { c: "#772b1a", share: 0.04, from: "header" }] };
+const nightclub: Brand = { source: "site", light: 0.2, field: "#0b0b12", colours: [{ c: "#ff2d95", share: 0.1, from: "logo" }] };
+const pal = (top: [string, number][]) => ({ light: 0.5, field: top[0][0], top: top.map(([c, share]) => ({ c, share })), saturated: [] });
+
+describe("light sites stay light", () => {
+  it("knows a white site full of photos is light, and says so", () => {
+    for (const b of [brimhall, chattanooga, shearer]) assert.equal(lightSite(b), true);
+    assert.equal(lightSite(nightclub), false);
+    assert.match(brandText(brimhall), /Their site is light/);
+  });
+  it("sends back the dark systems the reruns chose", () => {
+    assert.ok(brandFaults(brimhall, { field: "#07545f", accent: "#c99a4a" }).some((f) => f.startsWith("DARK FIELD")));
+    assert.ok(brandFaults(chattanooga, { field: "#050e4d", accent: "#ffe54f" }).some((f) => f.startsWith("DARK FIELD")));
+    assert.ok(!brandFaults(nightclub, { field: "#120d1a", accent: "#ff2d95" }).some((f) => f.startsWith("DARK FIELD")));
+  });
+  it("blocks a rendered page whose first screen is mostly dark, field or hero band", () => {
+    assert.match(darkFlip(shearer, [{ width: 1440, palette: pal([["#772b1a", 0.46], ["#fdf6e0", 0.3]]) }]) ?? "", /46% of the new first screen at 1440 px is dark/);
+    assert.equal(darkFlip(shearer, [{ width: 1440, palette: pal([["#fdf6e0", 0.7], ["#772b1a", 0.08]]) }]), null);
+    assert.equal(darkFlip(nightclub, [{ width: 390, palette: pal([["#0b0b12", 0.8]]) }]), null);
+  });
+  it("sets a light system in their own hue, with readable ink and accent", () => {
+    const g = lightGamut(brimhall, { field: "#07545f", accent: "#c99a4a", ink: "#f5f5f5" });
+    assert.ok(contrastOf(g.ink, g.field) >= 7, `ink ${g.ink} on ${g.field}`);
+    assert.ok(contrastOf(g.quiet, g.field) >= 4.5, `quiet ${g.quiet} on ${g.field}`);
+    assert.ok(contrastOf(g.on_accent, g.accent) >= 4.5, `on_accent ${g.on_accent} on ${g.accent}`);
+    assert.equal(brandFaults(brimhall, g).some((f) => f.startsWith("DARK FIELD")), false);
+  });
+});

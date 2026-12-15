@@ -496,6 +496,23 @@ function foldPass(width) {
     if (!meant) offscreen.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || "").slice(0, 40), px: Math.round(Math.max(r.right - W, -r.left)), text: short(t, 40) });
   }
 
+  // a short label squeezed into a column so narrow that every word sits on its own line ("Meet / the /
+  // team"): small text of three to six words, wrapped into as many lines as it has words
+  const squeezed = [];
+  {
+    const tw5 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = tw5.nextNode(); n && squeezed.length < 6; n = tw5.nextNode()) {
+      const t = n.textContent.replace(/\s+/g, " ").trim();
+      const el = n.parentElement;
+      const words = t.split(" ").filter(Boolean).length;
+      if (words < 3 || words > 6 || !el || !visible(el) || parseFloat(getComputedStyle(el).fontSize) >= 24) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const tops = new Set([...range.getClientRects()].filter((r) => r.width > 1).map((r) => Math.round(r.top)));
+      if (tops.size >= words) squeezed.push({ text: short(t, 40), words, lines: tops.size, y: Math.round(range.getBoundingClientRect().top + window.scrollY) });
+    }
+  }
+
   // text touching the screen edge: a line of text that sits inside the screen but within 8 px of its left
   // or right edge (text needs side margins; a scrolled row's items cut by the edge are left alone)
   const edge = [];
@@ -522,33 +539,57 @@ function foldPass(width) {
   const overlaps = [];
   {
     const boxes = [];
-    // a bar fixed or stuck to the screen passes over the page on purpose (it is measured where it sits
-    // on the screen, not against the text it floats over)
-    const floating = (el) => {
+    // a bar fixed or stuck to the screen passes over the page on purpose: it is not measured against the
+    // text it floats over, but everything inside one bar is measured against itself (a button over the
+    // name in a sticky header is a collision)
+    const layerOf = (el) => {
       for (let e = el; e && e !== document.body; e = e.parentElement) {
         const pos = getComputedStyle(e).position;
-        if (pos === "fixed" || pos === "sticky") return true;
+        if (pos === "fixed" || pos === "sticky") return e;
       }
-      return false;
+      return null;
     };
     const tw3 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = tw3.nextNode(); n && boxes.length < 400; n = tw3.nextNode()) {
       const t = n.textContent.trim();
       const el = n.parentElement;
-      if (t.length < 2 || !el || !visible(el) || floating(el)) continue;
+      if (t.length < 2 || !el || !visible(el)) continue;
+      const layer = layerOf(el);
       const range = document.createRange();
       range.selectNodeContents(n);
-      for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2) boxes.push({ el, t, r });
+      for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2) boxes.push({ el, t, r, layer });
+    }
+    // buttons and links drawn as a solid box: a box laid over text hides it even where no letters meet
+    const controls = [];
+    for (const el of document.querySelectorAll("a, button, [role=button]")) {
+      if (controls.length >= 120 || !visible(el)) continue;
+      const cs = getComputedStyle(el);
+      const solid = (cs.backgroundColor && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)) || parseFloat(cs.borderTopWidth) >= 1;
+      const r = el.getBoundingClientRect();
+      if (solid && r.width > 8 && r.height > 8) controls.push({ el, r, layer: layerOf(el), t: (el.textContent || el.getAttribute("aria-label") || "a button").trim() });
     }
     const inter = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
     for (let i = 0; i < boxes.length && overlaps.length < 6; i++)
       for (let j = i + 1; j < boxes.length && overlaps.length < 6; j++) {
         const a = boxes[i], b = boxes[j];
-        if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (a.layer !== b.layer || a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
         const area = inter(a.r, b.r);
         const small = Math.min(a.r.width * a.r.height, b.r.width * b.r.height);
         if (area > 0.12 * small && area > 30) overlaps.push({ a: short(a.t, 30), b: short(b.t, 30), y: Math.round(a.r.top + window.scrollY) });
       }
+    for (const a of boxes) {
+      if (overlaps.length >= 6) break;
+      for (const k of controls) {
+        if (a.layer !== k.layer || k.el.contains(a.el) || a.el.contains(k.el)) continue;
+        // more than a letter's width of the text under the box, over most of its height
+        const ix = Math.min(a.r.right, k.r.right) - Math.max(a.r.left, k.r.left);
+        const iy = Math.min(a.r.bottom, k.r.bottom) - Math.max(a.r.top, k.r.top);
+        if (ix >= 6 && iy >= 0.5 * a.r.height) {
+          overlaps.push({ a: short(a.t, 30), b: short(k.t, 30), y: Math.round(a.r.top + window.scrollY) });
+          break;
+        }
+      }
+    }
   }
 
   // text cut off by its box (line-clamped quotes are meant to be cut and are counted apart)
@@ -631,6 +672,7 @@ function foldPass(width) {
     offscreen,
     overlaps,
     edge,
+    squeezed,
     clipped,
     clamped,
     brokenWords: broken,

@@ -29,6 +29,35 @@ const chromatic = (c: string) => {
 // the same brand colour, for a designer's eye: close hue, both clearly coloured
 export const sameHue = (a: string, b: string) => chromatic(a) && chromatic(b) && hueGap(hsl(a).h, hsl(b).h) <= 24;
 
+export function toHex(h: number, s: number, l: number): string {
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return "#" + [f(0), f(8), f(4)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+}
+export function contrastOf(a: string, b: string): number {
+  const lum = (x: string) => rgb(x).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const [p, q] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (p + 0.05) / (q + 0.05);
+}
+
+// Their site is light: its background is light, or the screen as a whole is. The mean lightness of a
+// screenshot includes its photos, so a white site full of pictures measures about 0.65, not 0.9.
+export function lightSite(b: Brand | null): boolean {
+  if (!b || b.source === "none") return false;
+  const f = isHex(b.field) ? hsl(b.field).l : null;
+  return (f != null && f >= 0.8 && (b.light ?? 1) >= 0.45) || (b.light != null && b.light >= 0.6);
+}
+// Their brand itself is dark: every colour it paints with is a deep one, or the site is dark.
+export function darkBrand(b: Brand | null): boolean {
+  if (!b || b.source === "none") return false;
+  return (b.light != null && b.light <= 0.35) || (b.colours.length > 0 && b.colours.every((c) => hsl(c.c).l < 0.35));
+}
+// How much of a rendered first screen is flat dark colour (a field or a large block, not a photo's pixels).
+export function darkShare(p: Palette | null | undefined): number {
+  return (p?.top ?? []).filter((x) => isHex(x.c) && hsl(x.c).l < 0.3).reduce((s, x) => s + x.share, 0);
+}
+
 export function brandFrom(site: { page: Palette; header: Palette; logo: Palette | null } | null, capture: Palette | null, photos: (Palette | null)[]): Brand {
   const add = (out: Brand["colours"], p: Palette | null | undefined, from: string, weight = 1) => {
     for (const s of p?.saturated ?? []) {
@@ -56,7 +85,7 @@ export function brandFrom(site: { page: Palette; header: Palette; logo: Palette 
 // The brand as facts for a model.
 export function brandText(b: Brand | null): string {
   if (!b || b.source === "none") return "Their brand colours could not be measured; take them from their logo and photos as you see them.";
-  const light = b.light == null ? "" : b.light >= 0.75 ? `Their site is light (lightness ${b.light}, field ${b.field}). ` : b.light <= 0.35 ? `Their site is dark (lightness ${b.light}, field ${b.field}). ` : `Their site is mid-toned (lightness ${b.light}, field ${b.field}). `;
+  const light = b.light == null ? "" : lightSite(b) ? `Their site is light: its background is ${b.field}, and the new page stays light. ` : darkBrand(b) ? `Their site is dark (background ${b.field}). ` : `Their site is mid-toned (background ${b.field}). `;
   const cols = b.colours.length ? `The colours their brand paints with, measured from ${b.source === "site" ? "their logo, header and first screen" : b.source === "capture" ? "their site on a phone" : "their listing photos"}: ${b.colours.map((c) => `${c.c} (${c.from})`).join(", ")}.` : "Their brand shows no strong colour of its own: it is carried by neutrals and their photographs.";
   return `${light}${cols}`;
 }
@@ -69,9 +98,8 @@ export function brandFaults(b: Brand | null, g: Gamut): string[] {
   if (!b || b.source === "none") return [];
   const out: string[] = [];
   const field = isHex(g.field) ? hsl(g.field).l : null;
-  const brandDark = b.colours.length > 0 && b.colours.every((c) => hsl(c.c).l < 0.35);
-  if (b.light != null && field != null && b.light >= 0.75 && field < 0.35 && !brandDark)
-    out.push(`their site is light (lightness ${b.light}) and their brand colours are bright, but the new field ${g.field} is dark: a light, colourful brand turned into a dark page is no longer theirs. Keep a light field, or use one of their own colours as the field`);
+  if (lightSite(b) && field != null && field < 0.45 && !darkBrand(b))
+    out.push(`DARK FIELD: their site is light (its background is ${b.field}) and their brand is not dark, but the new field ${g.field} is dark: a light brand turned into a dark page is no longer theirs. The field is white or a faint tint of their own hue; their deeper colours go to the accent, text and small parts`);
   // the warm cream field is the generator's default; it belongs only to a warm brand
   if (isHex(g.field)) {
     const f = hsl(g.field);
@@ -103,6 +131,43 @@ export function tooClose(look: LookSig, recent: LookSig[]): string | null {
     if (r.display && look.display && r.display.toLowerCase() === look.display.toLowerCase() && fieldSame) return `it repeats a recent page's lettering (${r.display}) on the same kind of field`;
   }
   return null;
+}
+
+// The rendered page, measured: a light site turned into a dark page. Large dark blocks count as much as
+// a dark field (a hero band painted in their deep colour is a dark first screen).
+export function darkFlip(b: Brand | null, views: { width: number; palette: Palette | null | undefined }[]): string | null {
+  if (!lightSite(b) || darkBrand(b)) return null;
+  const worst = views.map((v) => ({ ...v, d: darkShare(v.palette) })).sort((x, y) => y.d - x.d)[0];
+  if (!worst || worst.d < 0.35) return null;
+  const cols = (worst.palette?.top ?? []).filter((x) => isHex(x.c) && hsl(x.c).l < 0.3).map((x) => x.c).slice(0, 3);
+  return `their site is light (its background is ${b!.field}) and their brand is not dark, but ${Math.round(worst.d * 100)}% of the new first screen at ${worst.width} px is dark (${cols.join(", ")}): the page and its large blocks (the hero, section backgrounds) stay light, white or a faint tint of their own hue; their deep colours go only to text, the main button and small parts`;
+}
+
+// A visual system for a light site whose model answer stayed dark: their own hue, light, with readable ink.
+export function lightGamut(b: Brand | null, g: Record<string, string>): Record<string, string> {
+  const main = b?.colours.find((c) => chromatic(c.c))?.c ?? (isHex(g.accent) ? g.accent : null);
+  const h = main ? hsl(main).h : 0;
+  const s = main ? Math.min(hsl(main).s, 0.5) : 0;
+  const field = main ? toHex(h, Math.min(s, 0.35), 0.975) : "#ffffff";
+  // the accent is their own main colour, deepened until it stands on the field and carries its label
+  const ink = toHex(h, Math.min(s, 0.35), 0.1);
+  let accent = main ?? (isHex(g.accent) ? g.accent : "#1a1a1a");
+  for (let i = 0; i < 16 && (contrastOf(accent, field) < 3 || Math.max(contrastOf("#ffffff", accent), contrastOf(ink, accent)) < 4.5); i++) {
+    const a = hsl(accent);
+    accent = toHex(a.h, a.s, Math.max(0, a.l - 0.05));
+  }
+  return {
+    ...g,
+    field,
+    surface: toHex(h, Math.min(s, 0.3), 0.94),
+    surface_2: toHex(h, Math.min(s, 0.3), 0.9),
+    ink: toHex(h, Math.min(s, 0.35), 0.12),
+    quiet: toHex(h, Math.min(s, 0.15), 0.36),
+    line: toHex(h, Math.min(s, 0.2), 0.84),
+    accent,
+    on_accent: contrastOf("#ffffff", accent) >= contrastOf(ink, accent) ? "#ffffff" : ink,
+    why: `${g.why ?? ""} (set light by the studio's rule: their site is light, so the page stays light in their own hue)`.trim(),
+  };
 }
 
 // The rendered page, measured: does any of their brand colours appear on the first screens?

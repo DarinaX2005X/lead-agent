@@ -19,6 +19,7 @@ export type RenderAudit = {
   overflow: { tag: string; cls: string; px: number; text: string }[];
   offscreen?: { tag: string; cls: string; px: number; text: string }[];
   overlaps?: { a: string; b: string; y: number }[]; // texts of different elements drawn over each other
+  squeezed?: { text: string; words: number; lines: number; y: number }[]; // a short label wrapped one word per line
   edge?: { text: string; side: string; px: number; y: number }[]; // text within 8 px of the screen's side // text cut by the screen edge under a hidden overflow
   clipped: { tag: string; cls: string; text: string }[];
   clamped: number;
@@ -135,6 +136,8 @@ export function findingsOf(a: RenderAudit): Finding[] {
   if (wide > 1) f.push({ id: "overflow", level: "block", weight: 10, text: `The page is ${wide}px wider than the phone`, detail: `overflowing: ${a.overflow.map((o) => `${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
   if (a.edge?.length)
     f.push({ id: "edge", level: "block", weight: 6, text: "Text touches the edge of the screen", detail: `text with no side margin at 390 px: ${a.edge.map((e) => `"${e.text}" ${e.px}px from the ${e.side} edge at ${e.y}px`).join("; ")}; give every text block side padding (at least 16 to 24 px on a phone)` });
+  if (a.squeezed?.length)
+    f.push({ id: "squeeze", level: "block", weight: 6, text: "A label is squeezed one word per line", detail: `labels in a column too narrow for them at 390 px: ${a.squeezed.map((s) => `"${s.text}" on ${s.lines} lines`).join("; ")}; give the label room to sit on one or two lines (a wider column, fewer columns, or stack them)` });
   if (a.overlaps?.length)
     f.push({ id: "overlap", level: "block", weight: 10, text: "Texts run into each other", detail: `texts drawn over each other at 390 px: ${a.overlaps.map((o) => `"${o.a}" and "${o.b}" at ${o.y}px`).join("; ")}; give each its own space (scale large type with clamp(), let it wrap, or move it)` });
   if (a.offscreen?.length)
@@ -175,6 +178,7 @@ export function viewFindings(a: RenderAudit): Finding[] {
     const wide = Math.max(0, v.pageWidth - v.viewport.width, ...v.overflow.map((o) => o.px));
     if (wide > 1) f.push({ id: `w${w}:overflow`, level: "block", weight: 8, text: `${at}the page is ${wide}px wider than the screen`, detail: `${at}overflowing: ${v.overflow.map((o) => `${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
     if (v.edge?.length) f.push({ id: `w${w}:edge`, level: "block", weight: 6, text: `${at}text touches the edge of the screen`, detail: `${at}text with no side margin: ${v.edge.map((e) => `"${e.text}" ${e.px}px from the ${e.side} edge`).join("; ")}` });
+    if (v.squeezed?.length) f.push({ id: `w${w}:squeeze`, level: "block", weight: 6, text: `${at}a label is squeezed one word per line`, detail: `${at}labels in a column too narrow for them: ${v.squeezed.map((s) => `"${s.text}" on ${s.lines} lines`).join("; ")}; give them room to sit on one or two lines` });
     if (v.overlaps?.length) f.push({ id: `w${w}:overlap`, level: "block", weight: 10, text: `${at}texts run into each other`, detail: `${at}texts drawn over each other: ${v.overlaps.map((o) => `"${o.a}" and "${o.b}" at ${o.y}px`).join("; ")}` });
     if (v.offscreen?.length) f.push({ id: `w${w}:offscreen`, level: "block", weight: 8, text: `${at}some text runs off the edge of the screen`, detail: `${at}text cut by the screen edge: ${v.offscreen.map((o) => `"${o.text}" in ${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
     for (const b of v.brokenWords.slice(0, 2)) f.push({ id: `w${w}:broken:${b.in}`, level: "fix", weight: 4, text: `${at}a word breaks across two lines`, detail: `${at}"${b.word}" breaks across two lines in <${b.in}>` });
