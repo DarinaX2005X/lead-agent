@@ -136,10 +136,33 @@ class RedesignUpdate(Model):
     outreach_text: Optional[str] = None  # ready: a first message with the public proof page; the designer sends it
 
 
+# ---------- closer: the proposal after an owner says "I want this" ----------
+
+class ProposalRequest(Model):
+    job_id: str
+    op: str = "draft"  # draft | adjust | send | show
+    slug: str
+    text: Optional[str] = None  # op adjust: the designer's short message ("price 1800", "remove gallery")
+    on_behalf_of: Optional[str] = None  # the designer's ASI:One address, honoured only from PARTNER_AGENTS
+    session: Optional[str] = None  # the designer's chat session with that partner, echoed back
+
+
+class ProposalUpdate(Model):
+    job_id: str
+    ok: bool
+    kind: str  # draft | revised | sent | accepted | clarify | error
+    text: str  # Markdown for the designer's chat; names Frontage Closer
+    slug: Optional[str] = None
+    link: Optional[str] = None  # the owner's private proposal page, after send (only for the designer)
+    designer: Optional[str] = None
+    session: Optional[str] = None
+
+
 # Protocols that carry these messages (handlers are attached in each agent).
 scout_protocol_name = "FrontageLeadScout"
 audit_protocol_name = "FrontageSiteAudit"
 studio_protocol_name = "FrontageRedesignStudio"
+closer_protocol_name = "FrontageCloser"
 PROTOCOL_VERSION = "0.1.0"
 
 
