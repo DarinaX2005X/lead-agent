@@ -5,10 +5,14 @@
 
 import { createHmac, timingSafeEqual } from "crypto";
 
-function baseUrl(): string {
-  if (process.env.NEXT_PUBLIC_BASE_URL) return process.env.NEXT_PUBLIC_BASE_URL.replace(/\/$/, "");
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-  return "http://localhost:3000";
+// The stable product address, the same rule as lib/pitch/run.ts baseUrl(): PUBLIC_BASE_URL when it is set
+// (and not the retired lead-agent.vercel.app), else the project's production domain, else the live site.
+// Never VERCEL_URL: it is the address of one deployment and changes with every deploy (changed on import).
+export function siteUrl(): string {
+  const fromEnv = process.env.PUBLIC_BASE_URL?.trim();
+  if (fromEnv && !/lead-agent\.vercel\.app/.test(fromEnv)) return fromEnv.replace(/\/$/, "");
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  return "https://lead-agent-mu.vercel.app";
 }
 
 /** base64url encode a Buffer */
@@ -60,12 +64,12 @@ export function checkEditToken(slug: string, k: unknown): boolean {
   }
 }
 
-/** editLink(slug) = `${baseUrl()}/e/${encodeURIComponent(slug)}?k=${editToken(slug)}` */
+/** editLink(slug) = `${siteUrl()}/e/${encodeURIComponent(slug)}?k=${editToken(slug)}` */
 export function editLink(slug: string): string {
-  return `${baseUrl()}/e/${encodeURIComponent(slug)}?k=${editToken(slug)}`;
+  return `${siteUrl()}/e/${encodeURIComponent(slug)}?k=${editToken(slug)}`;
 }
 
 /** exportLink(slug) = GET URL for the zip download */
 export function exportLink(slug: string): string {
-  return `${baseUrl()}/api/editor/${encodeURIComponent(slug)}/export?k=${editToken(slug)}`;
+  return `${siteUrl()}/api/editor/${encodeURIComponent(slug)}/export?k=${editToken(slug)}`;
 }

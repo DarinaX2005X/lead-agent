@@ -14,6 +14,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { checkEditToken } from "@/lib/editor/token";
+import { getPitch } from "@/lib/pitch/store";
 import { loadContext } from "@/lib/editor/context";
 import { listVersions, loadState, type VersionMeta } from "@/lib/editor/store";
 import { initialState } from "@/lib/editor/doc";
@@ -33,8 +34,14 @@ interface Props {
   searchParams: Promise<{ k?: string }>;
 }
 
-// cacheComponents: the token check and the database reads happen inside Suspense, at request time.
-export default function EditorPage(props: Props) {
+// The token and the pitch are checked before any Suspense boundary, so a wrong key or a page that is not
+// editable answers a real 404 instead of a streamed not-found page; the rest loads inside Suspense.
+export default async function EditorPage(props: Props) {
+  const { slug } = await props.params;
+  const { k } = await props.searchParams;
+  if (!checkEditToken(slug, k)) notFound();
+  const p = await getPitch(slug).catch(() => null);
+  if (!p || p.removed_at || p.couldbe_status !== "ready") notFound();
   return (
     <Suspense fallback={null}>
       <Editor {...props} />
