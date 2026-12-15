@@ -128,10 +128,10 @@ Internally, Frontage settles each proof page with the studio in test FET on the 
 
 ## Run and test
 
-Requirements: Python 3.10+, Node 22, an Agentverse API key.
+Local unit tests use Python 3.10+ and the packages in `requirements.txt`. Hosted deployment and live mailbox checks require an Agentverse API key. For Node 22 setup, see the [deployment guide](../docs/setup.md).
 
 ```bash
-cd app/agent
+cd agent
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m unittest discover -s tests                 # payments on recorded transactions, the payment conversation, jobs, cards
@@ -159,11 +159,11 @@ Run an agent locally instead of hosted: set `AGENT_SEED` (any long random string
 Deploy to Agentverse (hosted agents):
 
 ```bash
-node deploy.mjs --env ../../.env create all      # new hosted agents, addresses appended to the env file
-node deploy.mjs --env ../../.env secrets all
-node deploy.mjs --env ../../.env code all
-node deploy.mjs --env ../../.env profile all
-node deploy.mjs --env ../../.env status          # running state and testnet balance of each wallet
+node deploy.mjs --env ../.env create all      # new hosted agents, addresses appended to the env file
+node deploy.mjs --env ../.env secrets all
+node deploy.mjs --env ../.env code all
+node deploy.mjs --env ../.env profile all
+node deploy.mjs --env ../.env status          # running state and testnet balance of each wallet
 ```
 
 Configuration (agent secrets): `BRAIN_BASE` (the web API), `AGENT_API_TOKEN`, `MS_PROJECT_ID` and `MS_INGEST_KEY` (Merry Shipmas user counter; our own agents and test clients in `MS_IGNORE_SENDERS` are never counted), `FET_NETWORK` and `FET_RECEIVE_ADDRESS` (where customer payments go, see above), the prices, on Frontage `SCOUT_ADDRESS`, `AUDITOR_ADDRESS`, `STUDIO_ADDRESS`, on the specialists `PARTNER_AGENTS`. Stripe keys (`STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, test mode) live in the web API.
