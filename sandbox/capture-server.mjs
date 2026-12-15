@@ -395,8 +395,10 @@ function renderTarget(raw) {
 
 // Runs in the page at 390 x 844, scrolled to the top: what the first screen holds, layout faults,
 // tap targets, images, and the distinct sizes and colours the page uses.
-function foldPass() {
-  const W = window.innerWidth, H = window.innerHeight;
+// `width` is the screen's real width: on a touch emulation Chrome widens the layout viewport to fit
+// content that is too wide, so window.innerWidth would hide the very overflow being measured.
+function foldPass(width) {
+  const W = width || window.innerWidth, H = window.innerHeight;
   const visible = (el) => {
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) < 0.05) return false;
@@ -476,6 +478,49 @@ function foldPass() {
     if (overflow.length >= 6) break;
   }
 
+  // text that runs past the edge of the screen even where a wide wrapper hides the overflow
+  // (overflow-x: hidden on the page or a full-width section cuts it instead of scrolling)
+  const offscreen = [];
+  const tw2 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = tw2.nextNode(); n && offscreen.length < 6; n = tw2.nextNode()) {
+    const t = n.textContent.trim();
+    const el = n.parentElement;
+    if (t.length < 2 || !el || !visible(el)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getBoundingClientRect();
+    if (!r.width || (r.right <= W + 1 && r.left >= -1)) continue;
+    const sc = scroller(el);
+    const cs = sc ? getComputedStyle(sc) : null;
+    const meant = sc && (cs.overflowX === "auto" || cs.overflowX === "scroll" || sc.getBoundingClientRect().width < W - 2);
+    if (!meant) offscreen.push({ tag: el.tagName.toLowerCase(), cls: String(el.className || "").slice(0, 40), px: Math.round(Math.max(r.right - W, -r.left)), text: short(t, 40) });
+  }
+
+  // texts that collide: two runs of text of different elements whose glyph boxes overlap on screen
+  // (a large headline running into the phone number or the navigation)
+  const overlaps = [];
+  {
+    const boxes = [];
+    const tw3 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = tw3.nextNode(); n && boxes.length < 400; n = tw3.nextNode()) {
+      const t = n.textContent.trim();
+      const el = n.parentElement;
+      if (t.length < 2 || !el || !visible(el)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2) boxes.push({ el, t, r });
+    }
+    const inter = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    for (let i = 0; i < boxes.length && overlaps.length < 6; i++)
+      for (let j = i + 1; j < boxes.length && overlaps.length < 6; j++) {
+        const a = boxes[i], b = boxes[j];
+        if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const area = inter(a.r, b.r);
+        const small = Math.min(a.r.width * a.r.height, b.r.width * b.r.height);
+        if (area > 0.12 * small && area > 30) overlaps.push({ a: short(a.t, 30), b: short(b.t, 30), y: Math.round(a.r.top + window.scrollY) });
+      }
+  }
+
   // text cut off by its box (line-clamped quotes are meant to be cut and are counted apart)
   const clipped = [];
   let clamped = 0;
@@ -553,6 +598,8 @@ function foldPass() {
     },
     pageWords,
     overflow,
+    offscreen,
+    overlaps,
     clipped,
     clamped,
     brokenWords: broken,
@@ -787,7 +834,7 @@ async function renderAt(browser, target, width) {
       .evaluate(() => Promise.race([Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => ((i.onload = r), (i.onerror = r)))))), new Promise((r) => setTimeout(r, 5000))]))
       .catch(() => {});
     await page.waitForTimeout(150);
-    const fold = await page.evaluate(foldPass);
+    const fold = await page.evaluate(foldPass, width);
     const shot = await page.screenshot({ type: "jpeg", quality: width === 390 ? 72 : 62, fullPage: false });
     const H = view.viewport.height;
     const fullH = Math.min(Math.max(fold.pageHeight, H), 9000);
@@ -844,7 +891,9 @@ async function render({ url, html, widths }) {
 // prices, images, links, the colours and type it paints with), follows up to five pages of its own
 // navigation and reads those too, then lays the site's images (and any listing photos passed in) out on
 // one labelled contact sheet so a model can see them. Nothing is stored here.
-const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "en-US", userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" };
+// The browser's own identity: a desktop user agent that does not match the real Chrome is refused by
+// some sites' firewalls (an HTTP/2 protocol error), so the desktop and tablet readings do not spoof one.
+const DESKTOP = { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, locale: "en-US" };
 
 // Runs in a site's page. Pure DOM reading, bounded in count and size.
 function inventoryPass(isHome) {
@@ -964,9 +1013,13 @@ function inventoryPass(isHome) {
   };
   for (const img of document.images) {
     if (out.images.length >= 60) break;
-    const src = img.currentSrc || img.src;
+    // a lazy image that has not loaded yet still names its real source and size in its attributes
+    const lazy = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") || img.getAttribute("data-original") || (img.getAttribute("data-srcset") || "").split(/\s+/)[0];
+    const src = (img.currentSrc && !/^data:/.test(img.currentSrc) ? img.currentSrc : "") || (img.src && !/^data:/.test(img.src) ? img.src : "") || lazy;
     if (!src || /^data:/.test(src) || /\b(pixel|spacer|blank|tracking)\b/i.test(src)) continue;
-    addImg(src, img, img.naturalWidth || 0, img.naturalHeight || 0, img.alt || "");
+    const w = img.naturalWidth || Number(img.getAttribute("width")) || Math.round(img.getBoundingClientRect().width) || 0;
+    const h = img.naturalHeight || Number(img.getAttribute("height")) || Math.round(img.getBoundingClientRect().height) || 0;
+    addImg(src, img, w, h, img.alt || "");
   }
   for (const el of all) {
     if (out.images.length >= 70) break;
@@ -1157,7 +1210,7 @@ async function gather({ url, photos = [], budgetMs = 20000, maxPages = 5 }) {
       const list = pagesToRead(home, maxPages);
       const left = budgetMs - (Date.now() - started) - 5000;
       const tab = async () => {
-        const tc = await browser.newContext({ ...DESKTOP, viewport: { width: 768, height: 1024 }, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", ignoreHTTPSErrors: true });
+        const tc = await browser.newContext({ ...DESKTOP, viewport: { width: 768, height: 1024 }, ignoreHTTPSErrors: true });
         try {
           const tp = await tc.newPage();
           await tp.goto(home.url, { waitUntil: "commit", timeout: Math.max(2500, Math.min(9000, left)) });

@@ -1,12 +1,15 @@
 "use client";
-// The owner's one tap. "I want this" reaches the freelancer as a warm inbound; "Not interested" closes it politely.
-// `endpoint` receives the real request (POST the ProofEvent); on failure the panel keeps the choice and offers a retry.
+// The owner's answer. "I want this" asks how to reach them (an email or phone, required) and an optional
+// comment, and reaches the freelancer as a warm inbound; "Not interested" takes an optional reason.
+// `endpoint` receives the real request (POST the ProofEvent); the panel says it reached the designer only
+// once the server answers that it is stored, and keeps what was typed on any failure.
 // `initial` lets the kit and a returning visitor show any state.
-import { useState } from "react";
+import { useId, useState } from "react";
+import { validContact } from "@/lib/pitch/reply";
 import { Button } from "./Button";
 import { Icon } from "./Icon";
 
-export type ReplyState = "idle" | "sending-want" | "sending-no" | "want" | "declined" | "failed-want" | "failed-no";
+export type ReplyState = "idle" | "ask-want" | "ask-no" | "sending-want" | "sending-no" | "want" | "declined" | "failed-want" | "failed-no";
 
 export function Reply({
   sender,
@@ -26,6 +29,11 @@ export function Reply({
   force?: "hover" | "active" | "focus";
 }) {
   const [state, setState] = useState<ReplyState>(initial);
+  const [contactIn, setContactIn] = useState("");
+  const [comment, setComment] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [failText, setFailText] = useState<string | null>(null);
+  const ids = useId();
   const name = sender?.trim() || null;
   const first = name ? name.split(/\s+/)[0] : null;
   // Wording for both cases, in one place.
@@ -40,6 +48,12 @@ export function Reply({
   };
 
   async function answer(a: "want" | "not_interested") {
+    if (a === "want" && !validContact(contactIn)) {
+      setFieldError("Write an email address or a phone number, so the designer can reach you.");
+      return;
+    }
+    setFieldError(null);
+    setFailText(null);
     setState(a === "want" ? "sending-want" : "sending-no");
     try {
       if (demo) {
@@ -49,9 +63,16 @@ export function Reply({
         const res = await fetch(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ type: a }),
+          body: JSON.stringify({ type: a, contact: a === "want" ? contactIn.trim() : undefined, comment: comment.trim() || undefined }),
         });
-        if (!res.ok) throw new Error(String(res.status));
+        const j = (await res.json().catch(() => null)) as { stored?: boolean; error?: string } | null;
+        if (res.status === 422) {
+          setFieldError("That does not look like an email address or a phone number.");
+          setState("ask-want");
+          return;
+        }
+        if (res.status === 429) setFailText("Too many answers came from this connection today, so this one was not sent. Try again tomorrow.");
+        if (!res.ok || !j?.stored) throw new Error(String(res.status));
       }
       setState(a === "want" ? "want" : "declined");
     } catch {
@@ -68,7 +89,7 @@ export function Reply({
           <p className="ft-body ft-quiet">
             {state === "want"
               ? `${t.willWrite}${contact ? ` You can also write first: ${contact}` : ""}`
-              : "Nothing else will be sent about this page."}
+              : `${first ? `${first} has your answer.` : "The designer has your answer."} Nothing else will be sent about this page.`}
           </p>
         </div>
         <Button variant="quiet" size="s" onClick={() => setState("idle")}>
@@ -80,6 +101,60 @@ export function Reply({
 
   const sending = state === "sending-want" || state === "sending-no";
   const failed = state === "failed-want" || state === "failed-no";
+  const wantForm = state === "ask-want" || state === "sending-want" || state === "failed-want";
+  const noForm = state === "ask-no" || state === "sending-no" || state === "failed-no";
+  if (wantForm || noForm) {
+    return (
+      <section className="ft-reply" data-state={state} aria-live="polite">
+        <h2 className="ft-title">{wantForm ? (first ? `How should ${first} reach you?` : "How should the designer reach you?") : "Not interested"}</h2>
+        <form
+          className="ft-reply__form"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (sending) return;
+            void answer(wantForm ? "want" : "not_interested");
+          }}
+        >
+          {wantForm ? (
+            <div className="ft-field" data-invalid={fieldError ? "true" : undefined}>
+              <label htmlFor={`${ids}-c`}>Email or phone</label>
+              <input id={`${ids}-c`} name="contact" type="text" inputMode="email" autoComplete="email" required maxLength={120} value={contactIn} onChange={(e) => setContactIn(e.target.value)} aria-invalid={fieldError ? true : undefined} aria-describedby={fieldError ? `${ids}-e` : undefined} disabled={sending} />
+              {fieldError ? (
+                <p id={`${ids}-e`} className="ft-small ft-reply__error" role="alert">
+                  <Icon name="alert" />
+                  {fieldError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="ft-field">
+            <label htmlFor={`${ids}-m`}>{wantForm ? "Anything to add (optional)" : "Why not (optional)"}</label>
+            <textarea id={`${ids}-m`} name="comment" rows={3} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} disabled={sending} />
+          </div>
+          <div className="ft-reply__actions">
+            <Button variant={wantForm ? "paint" : "plain"} wide pending={sending} type="submit">
+              {sending ? t.sendingWant : failed ? "Try sending again" : first ? `Send to ${first}` : "Send to the designer"}
+            </Button>
+            <Button variant="quiet" size="s" disabled={sending} onClick={() => setState("idle")}>
+              Back
+            </Button>
+          </div>
+        </form>
+        {failed ? (
+          <p className="ft-small ft-reply__error" role="alert">
+            <Icon name="alert" />
+            {failText ?? `${t.didNotReach} Your text is still here; check the connection and send it again.`}
+          </p>
+        ) : (
+          <p className="ft-small ft-quiet ft-reply__note">
+            <Icon name="eye" />
+            {sending ? t.oneMoment : wantForm ? "Only the designer sees this. It is not shown on this page." : t.sees}
+          </p>
+        )}
+      </section>
+    );
+  }
   return (
     <section className="ft-reply" data-state={state} aria-live="polite">
       <h2 className="ft-title">Would you like a site like this?</h2>
@@ -87,28 +162,19 @@ export function Reply({
         <Button
           variant="paint"
           wide
-          pending={state === "sending-want"}
-          disabled={state === "sending-no"}
           force={force}
-          onClick={() => answer("want")}
+          onClick={() => setState("ask-want")}
         >
-          {state === "sending-want" ? t.sendingWant : state === "failed-want" ? "Try sending again" : "I want this"}
+          I want this
         </Button>
-        <Button variant="plain" wide pending={state === "sending-no"} disabled={state === "sending-want"} onClick={() => answer("not_interested")}>
-          {state === "sending-no" ? "Sending" : state === "failed-no" ? "Try again" : "Not interested"}
+        <Button variant="plain" wide onClick={() => setState("ask-no")}>
+          Not interested
         </Button>
       </div>
-      {failed ? (
-        <p className="ft-small ft-reply__error" role="alert">
-          <Icon name="alert" />
-          {t.didNotReach} Check the connection and press it again.
-        </p>
-      ) : (
-        <p className="ft-small ft-quiet ft-reply__note">
-          <Icon name="eye" />
-          {sending ? t.oneMoment : t.sees}
-        </p>
-      )}
+      <p className="ft-small ft-quiet ft-reply__note">
+        <Icon name="eye" />
+        {t.sees}
+      </p>
     </section>
   );
 }

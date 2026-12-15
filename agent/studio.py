@@ -35,6 +35,8 @@ from common import (
     card_message,
     chat_text,
     drop,
+    list_add,
+    list_drop,
     load,
     new_job_id,
     parse_selection,
@@ -62,8 +64,14 @@ URL_RE = re.compile(r"(https?://[^\s<>\"']+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)
 GIVE_UP_S = 12 * 60  # a redesign that is not ready by then is reported as unfinished
 
 
-def price() -> str:
-    return secret("STUDIO_PRICE_FET", "0.5")
+def quote(ctx: Context):
+    """One proof page for a customer: STUDIO_PRICE_USD in FET on mainnet, STUDIO_PRICE_TESTFET on testnet."""
+    return payments.quote(ctx.storage, secret("STUDIO_PRICE_USD", "2.00"), secret("STUDIO_PRICE_TESTFET", "0.5"))
+
+
+def partner_quote() -> dict:
+    """What a partner agent (Frontage) settles per page: always test FET on the testnet, never real money."""
+    return {"net": "testnet", "fet": secret("STUDIO_PRICE_TESTFET", "0.5"), "usd": "0", "rate": None}
 
 
 def free_per_day() -> int:
@@ -75,13 +83,16 @@ def wallet() -> str:
 
 
 def update_of(job_id: str, r: dict, stage: str) -> RedesignUpdate:
-    return update_from(job_id, r, stage, price())
+    return update_from(job_id, r, stage)
 
 
 async def deliver(ctx: Context, job: dict, u: RedesignUpdate) -> None:
     """Typed jobs get a RedesignUpdate; chat jobs get the text with the proof-page card."""
     if job.get("mode") == "chat":
-        msg = card_message(u.text, "custom", cards.pitch_card(u, done=u.stage == "ready")) if u.slug else text_message(u.text)
+        if u.stage == "progress":
+            msg = card_message(u.text, "custom", cards.draft_card(u)) if u.draft_image else text_message(u.text)
+        else:
+            msg = card_message(u.text, "custom", cards.pitch_card(u, done=u.stage == "ready")) if u.slug else text_message(u.text)
         await send_in_session(ctx, job["requester"], msg, job.get("session"))
     else:
         await send_in_session(ctx, job["requester"], u, job.get("session"))
@@ -101,17 +112,20 @@ async def start_job(ctx: Context, job_id: str, job: dict) -> None:
     ctx.logger.info(f"job {job_id} {u.stage} slug={u.slug} design={r.get('design')} reused={u.reused}")
     if u.slug and r.get("design") == "ready":
         u.stage = "ready"
-    job.update(slug=u.slug, started_at=time.time(), name=u.name)
-    save(ctx, f"job:{job_id}", job)
+    # stored under the requester's address too: job ids come from requesters and must not collide
+    jk = f"{job['requester']}:{job_id}"
+    job.update(slug=u.slug, started_at=time.time(), name=u.name, job_id=job_id)
+    save(ctx, f"job:{jk}", job)
     if u.slug and u.stage == "started":
-        active = load(ctx, "active", [])
-        save(ctx, "active", ([j for j in active if j != job_id] + [job_id])[-50:])
+        list_add(ctx, "active", jk, 50)
     await deliver(ctx, job, u)
     # partners are invoiced per job once it has started (a reused page is not charged again)
     if u.slug and not u.reused and job.get("invoice"):
+        q = partner_quote()
+        job["invoice_rec"] = payments.pending_record(q, wallet(), {})
         job["invoiced_at"] = time.time()
-        save(ctx, f"job:{job_id}", job)
-        await ctx.send(job["requester"], payments.fet_request(wallet(), price(), job_id, f"Proof page with redesign for {u.name or u.host or 'a business'}", "redesign", {"invoice": "true", "slug": u.slug}))
+        save(ctx, f"job:{jk}", job)
+        await ctx.send(job["requester"], payments.fet_request(wallet(), q, job_id, f"Proof page with redesign for {u.name or u.host or 'a business'}", "redesign", {"invoice": "true", "slug": u.slug}))
 
 
 # ---------- typed jobs from other agents ----------
@@ -127,9 +141,15 @@ async def on_request(ctx: Context, sender: str, req: RedesignRequest):
     if partner:
         await start_job(ctx, req.job_id, job)
         return
-    save(ctx, f"pending:{req.job_id}", job)
-    await ctx.send(sender, payments.fet_request(wallet(), price(), req.job_id, f"Proof page with redesign for {req.url or req.business_name or 'a business'}", "redesign"))
-    await ctx.send(sender, RedesignUpdate(job_id=req.job_id, ok=False, stage="payment_required", text=f"One proof page with a redesign is {price()} {payments.network_label()}. I've sent the payment request; the job starts as soon as the transfer checks out on-chain.", price_fet=price()))
+    q = quote(ctx)
+    if not q:
+        await ctx.send(sender, RedesignUpdate(job_id=req.job_id, ok=False, stage="failed", text="The FET price is not available right now, so I can't quote a proof page. Please try again in a few minutes."))
+        return
+    to = payments.recipient_for(q, wallet())
+    job.update(payments.pending_record(q, to, {}))
+    save(ctx, f"pending:{sender}:{req.job_id}", job)
+    await ctx.send(sender, payments.fet_request(to, q, req.job_id, f"Proof page with redesign for {req.url or req.business_name or 'a business'}", "redesign"))
+    await ctx.send(sender, RedesignUpdate(job_id=req.job_id, ok=False, stage="payment_required", text=f"One proof page with a redesign is {payments.quote_label(q)}. I've sent the payment request; the job starts as soon as the transfer checks out on-chain.", price_fet=q["fet"]))
 
 
 @seller.on_message(CommitPayment)
@@ -138,18 +158,18 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
     if payments.tx_spent(ctx.storage, msg.transaction_id):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="This transaction already paid for another job."))
         return
-    pending = load(ctx, f"pending:{job_id}")
-    invoice = load(ctx, f"job:{job_id}") if not pending else None
+    pending = load(ctx, f"pending:{sender}:{job_id}")
+    invoice = load(ctx, f"job:{sender}:{job_id}") if not pending else None
     job = pending or invoice
     if not job or job.get("requester") != sender or (invoice and (invoice.get("paid") or not invoice.get("invoiced_at"))):
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No job is waiting for this payment."))
         return
     buyer = (msg.metadata or {}).get("buyer_fet_wallet") or (msg.metadata or {}).get("buyer_fet_address")
-    asked_at = float((invoice or {}).get("invoiced_at") or job.get("at") or 0)
-    if msg.funds.payment_method != "fet_direct":
+    rec = invoice.get("invoice_rec") if invoice else job
+    if msg.funds.payment_method != "fet_direct" or not rec or not rec.get("fet"):
         ok, why = False, "only fet_direct is accepted"
     else:
-        ok, why = await asyncio.to_thread(payments.verify_fet, msg.transaction_id, price(), wallet(), job_id, asked_at, str(buyer) if buyer else None)
+        ok, why = await asyncio.to_thread(payments.verify_for, rec, msg.transaction_id, job_id, str(buyer) if buyer else None)
     if ok and not payments.claim_tx(ctx.storage, msg.transaction_id, job_id):
         ok, why = False, "this transaction already paid for another job"
     if not ok:
@@ -160,9 +180,9 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
     ctx.logger.info(f"payment verified for {job_id} tx={msg.transaction_id[:12]} ({'invoice' if invoice else 'prepaid'})")
     if invoice:
         invoice["paid"] = msg.transaction_id
-        save(ctx, f"job:{job_id}", invoice)
+        save(ctx, f"job:{sender}:{job_id}", invoice)
         return
-    drop(ctx, f"pending:{job_id}")
+    drop(ctx, f"pending:{sender}:{job_id}")
     if job.get("mode") == "chat":
         await ctx.send(sender, text_message("Payment received and checked on-chain. Starting the proof page now."))
     await start_job(ctx, job_id, job)
@@ -175,32 +195,75 @@ async def on_reject(ctx: Context, sender: str, msg: RejectPayment):
 
 # ---------- the redesign finishes later ----------
 
-@agent.on_interval(period=20.0)
+# While the redesign is built, the studio tells what it found and decided, each once, when it has
+# happened: what the site is for, the direction with its palette and type, each rendered draft (with its
+# picture) and each round of review.
+
+
+@agent.on_interval(period=10.0)
 async def follow_up(ctx: Context):
     active = load(ctx, "active", [])
     if not active:
         return
-    still = []
-    for job_id in active:
-        job = load(ctx, f"job:{job_id}")
+    finished = []
+    for jk in active:
+        job = load(ctx, f"job:{jk}")
         if not job or not job.get("slug"):
+            finished.append(jk)
             continue
+        job_id = job.get("job_id") or jk.rsplit(":", 1)[-1]
         try:
             r = await brain_async("/api/agent/studio", {"senderId": job["user"], "op": "status", "slug": job["slug"]}, timeout=8, retries=0)
         except BrainError:
-            still.append(job_id)
             continue
         if r.get("design") == "ready":
-            u = update_of(job_id, r, "ready")
-            await deliver(ctx, job, u)
+            await deliver(ctx, job, update_of(job_id, r, "ready"))
             ctx.logger.info(f"job {job_id} redesign ready")
-        elif r.get("status") == "failed" or time.time() - float(job.get("started_at") or 0) > GIVE_UP_S:
+            finished.append(jk)
+            continue
+        if r.get("status") == "failed" or time.time() - float(job.get("started_at") or 0) > GIVE_UP_S:
             u = update_of(job_id, r, "failed")
             u.text = f"The redesign for {job.get('name') or 'this site'} did not finish this time. The proof page still shows the site today with what I measured: {r.get('link') or ''}"
             await deliver(ctx, job, u)
-        else:
-            still.append(job_id)
-    save(ctx, "active", still)
+            finished.append(jk)
+            continue
+        # what the redesign studio has decided and done since the last look, in its own words
+        told = list(job.get("told") or [])
+        name = job.get("name") or r.get("host") or "the site"
+        d = r.get("details") or {}
+        notes = []
+        if d.get("purpose") and "purpose" not in told:
+            notes.append(f"I read their site: {d['purpose'].rstrip('.')}.")
+            told.append("purpose")
+        c = d.get("concept") or {}
+        if c.get("idea") and "concept" not in told:
+            look = [f"Direction: {c['idea'].rstrip('.')}."]
+            if c.get("colours"):
+                look.append(f"Palette {', '.join(c['colours'][:4])}.")
+            if c.get("display"):
+                look.append(f"Type: {c['display']}" + (f" with {c['body']}" if c.get("body") and c["body"] != c["display"] else "") + ".")
+            notes.append(" ".join(look))
+            told.append("concept")
+        for st in r.get("steps") or []:
+            if st.get("stage") in ("review", "revise") and st.get("label") and st["label"] not in told:
+                notes.append(st["label"].rstrip(".") + ".")
+                told.append(st["label"])
+        draft_n = d.get("draft")
+        draft = r.get("draft") if r.get("draft") and draft_n and draft_n != job.get("draft_told") else None
+        if notes or draft:
+            u = update_of(job_id, r, "progress")
+            u.steps = notes
+            u.draft_image = draft
+            head = f"**Redesign for {name}, in progress.**"
+            if draft:
+                notes.append(f"Draft {draft_n} is rendered in Chrome on a phone; I'm checking it and improving it.")
+            u.text = " ".join([head] + notes)
+            job["told"] = told
+            if draft:
+                job["draft_told"] = draft_n
+            save(ctx, f"job:{jk}", job)
+            await deliver(ctx, job, u)
+    list_drop(ctx, "active", finished)
 
 
 # ---------- chat (people in ASI:One, or any agent) ----------
@@ -249,10 +312,16 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         await ctx.send(sender, text_message(f"Opening {url} on a phone in a real Chrome browser now. The proof page link comes in about ten seconds; the redesign takes a few minutes and I'll send it here when it's ready."))
         await ctx.send(str(ctx.agent.address), StartWork(job_id=job_id))
         return
-    save(ctx, f"pending:{job_id}", job)
+    q = quote(ctx)
+    if not q:
+        await ctx.send(sender, text_message("Your free proof pages for today are used, and the FET price is not available right now to quote another. Please try again in a few minutes."))
+        return
+    to = payments.recipient_for(q, wallet())
+    job.update(payments.pending_record(q, to, {}))
+    save(ctx, f"pending:{sender}:{job_id}", job)
     # the payment request goes first so ASI:One can show its payment card at once
-    await ctx.send(sender, payments.fet_request(wallet(), price(), job_id, f"Proof page with redesign for {url[:80]}", "redesign"))
-    await ctx.send(sender, text_message(f"Your free proof pages for today are used. One more is {price()} {payments.network_label()}; approve the payment and I'll start right away."))
+    await ctx.send(sender, payments.fet_request(to, q, job_id, f"Proof page with redesign for {url[:80]}", "redesign"))
+    await ctx.send(sender, text_message(f"Your free proof pages for today are used. One more is {payments.quote_label(q)}; approve the payment and I'll start right away."))
 
 
 @chat.on_message(ChatAcknowledgement)

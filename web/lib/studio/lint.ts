@@ -4,6 +4,7 @@
 // to the critic with the measured ones; none quotes Google content.
 import type { PageTemplate, SlotData } from "@/lib/couldbe/html";
 import type { Finding } from "./audit";
+import type { Inventory } from "@/lib/site/inventory";
 
 const BANNED_FACES = /\b(bricolage|inter|roboto|open sans|lato|montserrat|poppins|arial|helvetica|playfair|instrument serif|space grotesk|dancing script|pacifico|great vibes|lobster)\b/i;
 const HYPE = /\b(best|#1|number one|leading|premier|world[- ]class|unmatched|unbeatable|top[- ]rated|trusted|guarantee[ds]?|revolutionary|seamless|effortless|magic(al)?|cutting[- ]edge|state[- ]of[- ]the[- ]art|one[- ]stop|elevate|unlock|journey|look no further|second to none|experts?)\b/i;
@@ -90,5 +91,49 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
     for (const w of t.match(NUM_WORDS) ?? []) if (!norm(source).includes(w.toLowerCase())) bad.push(w);
   }
   if (bad.length) add("lint:invented", "block", 8, "A number their own text does not give", `numbers not found in their text or the slots: ${[...new Set(bad)].slice(0, 6).join(", ")}; use a slot or leave it out`);
+  return f;
+}
+
+// How much of the original site the redesign keeps: its pages (each section of their navigation should
+// still have a place), its items, its photographs and the text of its home page. A redesign that drops
+// what the site had is worse than the original, however it looks.
+export type Coverage = { pages: [number, number]; items: [number, number]; images: [number, number]; home: [number, number]; missingPages: string[] };
+
+export function coverageOf(tpl: PageTemplate, inv: Inventory | null): Coverage | null {
+  if (!inv) return null;
+  const used = new Set([...tpl.body.matchAll(/\{\{\s*[#^]?([timx]\d+)/g)].map((m) => m[1]));
+  const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+  // text that is an item's own name or description is counted with the items, not again as text
+  const itemText = inv.items.map((i) => `${i.title} ${i.text}`.toLowerCase());
+  const meaningful = inv.blocks.filter((b) => (/^h[1-3]$/.test(b.kind) || words(b.text) >= 8) && !itemText.some((t) => t.includes(b.text.toLowerCase().slice(0, 40))));
+  const pageHas = (p: number) => [...meaningful.filter((b) => b.page === p).map((b) => b.id), ...inv.items.filter((i) => i.page === p).map((i) => i.id), ...inv.tables.filter((t) => t.page === p).map((t) => t.id)];
+  const pages = inv.pages.map((_, p) => p).filter((p) => p > 0 && pageHas(p).length);
+  const coveredPages = pages.filter((p) => pageHas(p).some((id) => used.has(id)));
+  const itemImgs = new Set(inv.items.map((i) => i.img).filter(Boolean));
+  const photos = inv.images.filter((i) => !i.logo && (i.w >= 300 || itemImgs.has(i.id)));
+  const itemsUsed = inv.items.filter((i) => used.has(i.id)).length;
+  const imagesUsed = photos.filter((i) => used.has(i.id) || inv.items.some((it) => it.img === i.id && used.has(it.id))).length;
+  const home = meaningful.filter((b) => b.page === 0);
+  return {
+    pages: [coveredPages.length, pages.length],
+    items: [itemsUsed, inv.items.length],
+    images: [imagesUsed, photos.length],
+    home: [home.filter((b) => used.has(b.id)).length, home.length],
+    missingPages: pages.filter((p) => !coveredPages.includes(p)).map((p) => inv.pages[p]?.title || inv.pages[p]?.url || `page ${p}`),
+  };
+}
+
+export function coverageFindings(c: Coverage | null): Finding[] {
+  if (!c) return [];
+  const f: Finding[] = [];
+  const need = (total: number, share: number, cap: number) => Math.min(total, cap, Math.max(Math.min(total, 4), Math.ceil(total * share)));
+  if (c.pages[1] && c.pages[0] < need(c.pages[1], 0.8, 99))
+    f.push({ id: "coverage:pages", level: "fix", weight: 8, text: `The redesign drops ${c.pages[1] - c.pages[0]} of the site's ${c.pages[1]} pages`, detail: `content of these pages of their site is not on the redesign at all: ${c.missingPages.slice(0, 6).join("; ")}; every section of their site keeps a place (its own part, or a well made index with its key content)` });
+  if (c.items[1] >= 3 && c.items[0] < need(c.items[1], 0.6, 36))
+    f.push({ id: "coverage:items", level: "fix", weight: 8, text: `Only ${c.items[0]} of their ${c.items[1]} items are shown`, detail: `the site holds ${c.items[1]} items (products, dishes, rooms, projects); show at least ${need(c.items[1], 0.6, 36)} of them` });
+  if (c.images[1] >= 3 && c.images[0] < need(c.images[1], 0.5, 12))
+    f.push({ id: "coverage:images", level: "fix", weight: 6, text: `Only ${c.images[0]} of their ${c.images[1]} photographs are used`, detail: `their site has ${c.images[1]} real photographs; use at least ${need(c.images[1], 0.5, 12)}` });
+  if (c.home[1] >= 3 && c.home[0] < need(c.home[1], 0.5, 12))
+    f.push({ id: "coverage:home", level: "fix", weight: 6, text: `Most of their home page's text is gone`, detail: `${c.home[0]} of ${c.home[1]} headings and paragraphs of their home page are used; keep what tells a visitor what they do` });
   return f;
 }

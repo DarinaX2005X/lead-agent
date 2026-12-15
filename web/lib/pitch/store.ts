@@ -224,18 +224,19 @@ export async function recordTime(slug: string, visitor: string, ms: number): Pro
 }
 
 // One answer per page: a new tap replaces the previous one (the owner can change their mind).
-export async function setResponse(slug: string, type: "want" | "not_interested", visitor: string | null): Promise<boolean> {
+// The owner's answer, with how to reach them and an optional comment. Returns once it is stored, so the
+// page can truthfully say it reached the designer (who reads it in their pitch status and news).
+export async function setResponse(slug: string, type: "want" | "not_interested", visitor: string | null, contact: string | null = null, comment: string | null = null): Promise<boolean> {
   const rows = (await sql()`
     update pitches set response = ${type}, response_at = now(), response_told_at = null,
+      response_contact = ${contact}, response_comment = ${comment},
       response_from_sender = coalesce(sender_visitor = ${visitor}, false), updated_at = now()
-    where slug = ${slug} and removed_at is null and response is distinct from ${type}
+    where slug = ${slug} and removed_at is null
     returning slug`) as { slug: string }[];
   await sql()`insert into proof_events (slug, type, visitor) values (${slug}, ${type}, ${visitor})`;
   return rows.length > 0;
 }
 
-// Soft delete: the page is hidden at once and its text and screenshot are dropped; the row is kept for
-// seven days (so "how are my pitches?" can say the owner removed it) and then purged.
 export async function removePitch(slug: string, visitor: string | null): Promise<"removed" | "requested"> {
   const rows = (await sql()`select showcase from pitches where slug = ${slug}`) as { showcase: boolean }[];
   if (rows[0]?.showcase) {
@@ -260,12 +261,15 @@ export async function purgeRemoved(): Promise<void> {
 
 export type StatusRow = {
   slug: string;
-  place_id: string;
+  place_id: string | null;
   site_url: string;
   site_title: string | null;
   status: PitchStatus;
   kind: "site" | "no_site";
   response: "want" | "not_interested" | null;
+  response_contact: string | null; // the owner's email or phone, given with "I want this"
+  response_comment: string | null; // their optional comment or reason
+  response_at: string | null;
   response_from_sender: boolean;
   removed_at: string | null;
   created_at: string;
@@ -278,7 +282,7 @@ export type StatusRow = {
 export async function statusRows(senderId: string, limit = 10): Promise<StatusRow[]> {
   await purgeRemoved().catch(() => {});
   return (await sql()`
-    select p.slug, p.place_id, p.site_url, p.site_title, p.status, p.kind, p.response, p.response_from_sender, p.removed_at, p.created_at,
+    select p.slug, p.place_id, p.site_url, p.site_title, p.status, p.kind, p.response, p.response_contact, p.response_comment, p.response_at, p.response_from_sender, p.removed_at, p.created_at,
       count(e.*) filter (where e.type = 'open' and e.visitor is distinct from p.sender_visitor)::int as opens,
       count(e.*) filter (where e.type = 'open' and e.visitor = p.sender_visitor)::int as own_opens,
       coalesce(sum(e.value_ms) filter (where e.type = 'time_on_page' and e.visitor is distinct from p.sender_visitor), 0)::int as total_ms,
@@ -294,7 +298,7 @@ export async function takeUntold(senderId: string): Promise<StatusRow[]> {
   const rows = (await sql()`
     update pitches set response_told_at = now()
     where sender_id = ${senderId} and response_told_at is null and (response is not null or removed_at is not null)
-    returning slug, place_id, site_url, site_title, status, kind, response, response_from_sender, removed_at, created_at,
+    returning slug, place_id, site_url, site_title, status, kind, response, response_contact, response_comment, response_at, response_from_sender, removed_at, created_at,
       0 as opens, 0 as own_opens, 0 as total_ms, null as last_open`) as StatusRow[];
   return rows;
 }

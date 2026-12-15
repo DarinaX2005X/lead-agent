@@ -72,41 +72,47 @@ export async function runSearch(args: {
   deadline: number; // epoch ms by which we must have an answer
 }): Promise<SearchOutcome> {
   // Google orders by prominence: the first 20 are the most established businesses, which rarely need
-  // help. Up to 3 pages (60 places) reach the smaller ones; extra pages are skipped if time is short.
+  // help. Up to 3 pages (60 places) reach the smaller ones. Each page's homepages are fetched as soon as
+  // that page arrives, while the next page is requested, so a slow network still reaches page 3.
   const query = `${args.niche} in ${args.city}`;
-  const first = await searchPlaces(query, args.senderId);
-  const all = [...first.places];
-  let nextPageToken = first.nextPageToken;
-  for (let page = 2; page <= 3 && nextPageToken && args.deadline - Date.now() > 8_000; page++) {
-    const more = await searchPlaces(query, args.senderId, { pageToken: nextPageToken, timeoutMs: 2500 }).catch(() => null);
-    if (!more) break;
-    all.push(...more.places);
-    nextPageToken = more.nextPageToken;
-  }
-  // One business often has two listings with the same site: keep the one with more reviews.
+  const msLeft = () => args.deadline - Date.now();
+  // One business often has two listings with the same site: the first seen is checked, and the one
+  // with more reviews is kept for the list.
   const seen = new Map<string, Place>();
-  for (const p of all) {
+  const checks: Promise<{ place: Place; fit: number; reason: Signal | null; others: Signal[] }>[] = [];
+  const check = (p: Place) => {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
     const prev = seen.get(key);
-    if (!prev || (p.reviewCount ?? 0) > (prev.reviewCount ?? 0)) seen.set(key, p);
+    if (prev) {
+      if ((p.reviewCount ?? 0) > (prev.reviewCount ?? 0)) seen.set(key, p);
+      return;
+    }
+    seen.set(key, p);
+    checks.push(
+      (async () => {
+        const signals = [...placeSignals(p)];
+        // a directory profile is not the business's own site: nothing on it is theirs to judge
+        if (p.website && !directoryOf(p.website)) {
+          // slow sites are left unjudged ("not inspected"), never a stall: the answer must land in time
+          const page = await fetchPage(p.website, { timeoutMs: Math.max(1500, Math.min(3500, msLeft() - 4500)), maxBytes: 1_500_000 });
+          const site = scoreSite({ url: p.website, finalUrl: page.finalUrl, html: page.html, fetchError: page.error, httpStatus: page.status });
+          signals.push(...site.signals);
+        }
+        return { place: seen.get(key) ?? p, ...rank(signals, args.offer) };
+      })(),
+    );
+  };
+  const first = await searchPlaces(query, args.senderId);
+  first.places.forEach(check);
+  let nextPageToken = first.nextPageToken;
+  for (let page = 2; page <= 3 && nextPageToken && msLeft() > 6_500; page++) {
+    const more = await searchPlaces(query, args.senderId, { pageToken: nextPageToken, timeoutMs: Math.min(2500, msLeft() - 5000) }).catch(() => null);
+    if (!more) break;
+    more.places.forEach(check);
+    nextPageToken = more.nextPageToken;
   }
+  const scored = await Promise.all(checks);
   const places = [...seen.values()];
-  const msLeft = () => args.deadline - Date.now();
-
-  // Fetch every homepage in parallel; slow sites become "did not load" evidence, not a stall.
-  const siteTimeout = Math.max(1500, Math.min(3500, msLeft() - 4500));
-  const scored = await Promise.all(
-    places.map(async (p) => {
-      const signals = [...placeSignals(p)];
-      // a directory profile is not the business's own site: nothing on it is theirs to judge
-      if (p.website && !directoryOf(p.website)) {
-        const page = await fetchPage(p.website, { timeoutMs: siteTimeout, maxBytes: 1_500_000 });
-        const site = scoreSite({ url: p.website, finalUrl: page.finalUrl, html: page.html, fetchError: page.error, httpStatus: page.status });
-        signals.push(...site.signals);
-      }
-      return { place: p, ...rank(signals, args.offer) };
-    }),
-  );
 
   const qualified = scored
     .filter((x) => x.reason && x.fit >= MIN_FIT)

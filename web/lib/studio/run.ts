@@ -21,13 +21,13 @@ import { fallbackCouldBeSpec } from "@/lib/couldbe/validate";
 import type { CouldBeSpec, CouldBeSpecInput } from "@/lib/couldbe/spec";
 import { pageDocument, toTemplate, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
 import { scrubPlaces } from "@/lib/couldbe/slots";
-import { getPitch, getSigner, saveInventory, saveViews, type PitchRow } from "@/lib/pitch/store";
+import { getPitch, getShot, getSigner, getView, saveInventory, saveViews, type PitchRow } from "@/lib/pitch/store";
 import { placeDetailsForRun, type PlaceDetails } from "@/lib/pitch/place";
 import { composeInventory, expandIds, inventorySlots, inventorySource, parseInventory, type Inventory } from "@/lib/site/inventory";
 import { gatherSite } from "@/lib/site/gather";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
-import { lintPage } from "./lint";
+import { coverageFindings, coverageOf, lintPage } from "./lint";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
@@ -37,6 +37,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
+const HARD = /overflow|offscreen|overlap|contrast|h1|images/; // measured faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -57,6 +58,7 @@ type Ctx = {
   renderSlots: SlotData; // the same, with their site's images at their own addresses (the Luxor Chrome loads them through its egress guard)
   source: string; // their own words, for the lint's grounding checks
   seen: { site: string | null; sheet: string | null }; // what the models look at (JPEG base64), in memory only
+  today: Record<number, string | null>; // the original site's first screen at 390, 768 and 1440 (JPEG base64)
   lastFindings: Finding[];
   lastText: string | null;
   lastShots: Seen[];
@@ -254,7 +256,7 @@ async function understand(c: Ctx): Promise<void> {
     0,
     "Working out what their site is for and what it holds",
     async (s) => {
-      const r = await ask(c, s, UNDERSTAND_SYSTEM, understandUser(c.input), { capMs: 90_000, maxTokens: 9000, effort: "high", temperature: 0.3, images: images(c, ["site", "sheet"]), parse: checked });
+      const r = await ask(c, s, UNDERSTAND_SYSTEM, understandUser(c.input), { capMs: 70_000, maxTokens: 9000, effort: "medium", temperature: 0.3, images: images(c, ["site", "sheet"]), parse: checked });
       if (!r) return null;
       s.model = r.model;
       const o = scrubDeep(r.value, c.slots) as Record<string, unknown>;
@@ -284,85 +286,97 @@ async function nameFrom(c: Ctx, name: unknown): Promise<void> {
   await saveInventory(c.slug, inv).catch(() => {});
 }
 
-// ---------- 3. three directions, one chosen ----------
+// ---------- 3. three directions at once ----------
+// Three art directors work in parallel (and in parallel with the reading of the site's purpose), each
+// pointed at a different real source in the business's world; the layout step chooses among them.
+const SOURCES = [
+  "their own mark: the logo, sign or lettering, and the colours it carries",
+  "their photographs: the place, the people, the work or the product as their own photos show it",
+  "what they make or do itself: its material and tools, or the printed matter of their trade (a menu, a price list, a timetable, a catalogue, a document)",
+];
+
 async function concepts(c: Ctx): Promise<void> {
-  need(c, 140_000);
-  const checked = (t: string) => {
+  need(c, 110_000);
+  const one = (t: string) => {
     const o = json(t);
-    const list = Array.isArray(o?.concepts) ? (o!.concepts as Record<string, unknown>[]).filter((x) => x && typeof x === "object" && x.gamut && x.type) : [];
-    if (list.length < 2) return null;
-    const n = Number(o!.chosen);
-    return { list, chosen: Number.isInteger(n) && n >= 0 && n < list.length ? n : 0, why: typeof o!.why === "string" ? o!.why : "" };
+    return o && o.gamut && o.type && typeof o.idea === "string" ? o : null;
   };
-  const r = await step<{ list: Record<string, unknown>[]; chosen: number; why: string }>(
+  const r = await step<Record<string, unknown>[]>(
     c,
     "concept",
     0,
-    "Sketching three directions for their site and choosing one",
+    "Three art directors sketch directions for their site at once",
     async (s) => {
       const seen = images(c, ["site", "sheet"]);
-      let r = await ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand, c.looks), { capMs: 130_000, maxTokens: 12000, effort: "medium", temperature: 0.9, images: seen, parse: checked });
-      if (!r) return null;
-      const look = lookOf(r.value.list[r.value.chosen]);
-      const same = repeats(look, c.looks);
-      const median = medianField(look.field, ownedColours(c));
-      if ((same || median) && left(c) > 120_000) {
-        const why = same
-          ? `Your chosen direction repeated a page the studio made recently (lettering ${same.display}, field ${same.field}, accent ${same.accent}).`
-          : `Your chosen direction sits on ${median} (${look.field}), the look generated pages fall back on, and this business does not own that colour.`;
-        const again = await ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand, c.looks, `${why} Propose again: other colours and other lettering, grown from this business's own identity and photos.`), { capMs: 100_000, maxTokens: 12000, effort: "medium", temperature: 0.9, images: seen, parse: checked });
-        if (again) r = again;
-      }
-      s.model = r.model;
-      const v = scrubDeep(r.value, c.slots) as { list: Record<string, unknown>[]; chosen: number; why: string };
-      const idea = String(v.list[v.chosen].idea ?? "").replace(/\s+/g, " ").trim();
-      return { value: v, done: `Chose one of ${v.list.length} directions: ${idea.charAt(0).toLowerCase() + idea.slice(1, 110)}` };
+      const note = plan(c).understand ? undefined : "The lead designer is reading the site's purpose at the same time: work out what the site is for yourself, from the inventory and the screenshot.";
+      const outs = await Promise.all(SOURCES.map((src) => ask(c, s, CONCEPT_SYSTEM, conceptUser(c.input, plan(c).understand ?? null, c.looks, src, note), { capMs: 100_000, maxTokens: 6000, effort: "medium", temperature: 0.9, images: seen, parse: one })));
+      const list = outs.filter((x): x is { value: Record<string, unknown>; model: string } => Boolean(x)).map((x) => scrubDeep(x.value, c.slots) as Record<string, unknown>);
+      if (!list.length) return null;
+      s.model = outs.find(Boolean)?.model;
+      return { value: list, done: `Sketched ${list.length} direction${list.length > 1 ? "s" : ""} for their site` };
     },
     "The directions did not arrive in time; laying out from what the site is for",
   );
-  if (r) {
-    c.run.state.look = lookOf(r.list[r.chosen]);
-    c.run.state.brief = { ...plan(c), concepts: r.list, concept: r.list[r.chosen], chosenWhy: r.why };
-  } else c.run.state.brief = { ...plan(c), concept: {} };
+  c.run.state.brief = { ...plan(c), concepts: r ?? [] };
   await save(c);
 }
 
-// ---------- 4. the layout at three widths ----------
+// The directions the layout may choose from: one that repeats a recent page or falls back on the
+// median look the business does not own is left out, as long as another remains.
+function candidates(c: Ctx): Record<string, unknown>[] {
+  const all = (plan(c).concepts ?? []) as Record<string, unknown>[];
+  const fresh = all.filter((x) => {
+    const look = lookOf(x);
+    return !repeats(look, c.looks) && !medianField(look.field, ownedColours(c));
+  });
+  return fresh.length ? fresh : all;
+}
+
+// ---------- 4. choose a direction and lay it out at three widths ----------
 async function layout(c: Ctx): Promise<void> {
   need(c, 95_000);
+  const options = candidates(c);
+  const width = (x: Record<string, unknown>) => {
+    // per-width keys as the model may name them ("desktop", "1440px") become 1440 / 768 / 390
+    const out: Record<string, unknown> = { ...x };
+    for (const [k, v] of Object.entries(x)) {
+      const w = /1440|desktop/i.test(k) ? "1440" : /768|tablet/i.test(k) ? "768" : /390|phone|mobile/i.test(k) ? "390" : null;
+      if (w && !out[w]) out[w] = v;
+    }
+    return out;
+  };
   const checked = (t: string) => {
     const o = json(t);
     if (!o || !Array.isArray(o.sections) || !o.sections.length || !o.tokens) return null;
-    // per-width keys as the model may name them ("desktop", "1440px") become 1440 / 768 / 390
-    const width = (x: Record<string, unknown>) => {
-      const out: Record<string, unknown> = { ...x };
-      for (const [k, v] of Object.entries(x)) {
-        const w = /1440|desktop/i.test(k) ? "1440" : /768|tablet/i.test(k) ? "768" : /390|phone|mobile/i.test(k) ? "390" : null;
-        if (w && !out[w]) out[w] = v;
-      }
-      return out;
-    };
     const secs = (o.sections as Record<string, unknown>[]).filter((x) => x && typeof x === "object").map(width);
     if (!secs.length || secs.some((x) => !x["1440"] || !x["390"])) return null; // every part composed per width
     o.sections = secs.map((x) => ({ ...x, ids: existing(c, x.ids) }));
     if (o.header && typeof o.header === "object") o.header = width(o.header as Record<string, unknown>);
+    const n = Number(o.chosen);
+    o.chosen = Number.isInteger(n) && n >= 0 && n < Math.max(1, options.length) ? n : 0;
     return o;
   };
   const r = await step<Record<string, unknown>>(
     c,
     "layout",
     0,
-    "Laying the page out for phone, tablet and desktop",
+    "Choosing a direction and laying the page out for phone, tablet and desktop",
     async (s) => {
-      const r = await ask(c, s, LAYOUT_SYSTEM, layoutUser(c.input, plan(c).understand, plan(c).concept), { capMs: 90_000, maxTokens: 12000, effort: "medium", temperature: 0.5, images: images(c, ["sheet"]), parse: checked });
+      const r = await ask(c, s, LAYOUT_SYSTEM, layoutUser(c.input, plan(c).understand, options), { capMs: 90_000, maxTokens: 12000, effort: "medium", temperature: 0.5, images: images(c, ["sheet"]), parse: checked });
       if (!r) return null;
       s.model = r.model;
       const n = (r.value.sections as unknown[]).length;
-      return { value: scrubDeep(r.value, c.slots) as Record<string, unknown>, done: `Laid out ${n} part${n > 1 ? "s" : ""} of the page at three widths` };
+      const chosen = options[r.value.chosen as number];
+      // the direction's name: its first sentence, cut at a word
+      let idea = String(chosen?.idea ?? "").replace(/\s+/g, " ").trim().split(/(?<=[.:;])\s/)[0].replace(/[.:;]$/, "");
+      if (idea.length > 80) idea = idea.slice(0, 80).replace(/\s+\S*$/, "");
+      return { value: scrubDeep(r.value, c.slots) as Record<string, unknown>, done: idea ? `Chose a direction: ${idea.charAt(0).toLowerCase() + idea.slice(1)}. Laid out ${n} parts for three screens` : `Laid out ${n} parts of the page for three screens` };
     },
     "The layout did not arrive in time; building from the direction",
   );
-  c.run.state.brief = { ...plan(c), layout: r ?? {} };
+  const chosen = r ? options[r.chosen as number] : options[0];
+  if (chosen) c.run.state.look = lookOf(chosen);
+  c.run.state.brief = { ...plan(c), layout: r ?? {}, concept: chosen ?? {}, chosenWhy: typeof r?.why === "string" ? r.why : "" };
   await save(c);
 }
 
@@ -390,6 +404,21 @@ function draftSpec(c: Ctx, tpl: PageTemplate): CouldBeSpec {
   return { ...fallbackCouldBeSpec(c.fallbackInput), page: tpl };
 }
 
+// Pages of their site the layout gave no place: each is named with the ids it holds, so the build keeps it.
+function uncovered(c: Ctx): string {
+  const inv = c.input.inventory;
+  if (!inv) return "";
+  const lay = (plan(c).layout ?? {}) as { sections?: { ids?: string[] }[] };
+  const placed = new Set((lay.sections ?? []).flatMap((x) => expandIds(x.ids)));
+  const lines: string[] = [];
+  inv.pages.forEach((pg, n) => {
+    if (n === 0) return;
+    const ids = [...inv.blocks.filter((b) => b.page === n && (/^h[1-3]$/.test(b.kind) || b.text.split(/\s+/).length >= 8)).map((b) => b.id), ...inv.items.filter((i) => i.page === n).map((i) => i.id), ...inv.tables.filter((t) => t.page === n).map((t) => t.id)];
+    if (ids.length && !ids.some((id) => placed.has(id))) lines.push(`- "${pg.title || pg.url}": ${ids.slice(0, 14).join(", ")}`);
+  });
+  return lines.length ? `\n\nTHESE PAGES OF THEIR SITE HAVE NO PLACE IN THE LAYOUT YET. Give each one a part of the page (or a well made index with its key content), using its ids:\n${lines.join("\n")}` : "";
+}
+
 async function build(c: Ctx): Promise<Draft | null> {
   need(c, 130_000);
   return step<Draft>(
@@ -398,7 +427,7 @@ async function build(c: Ctx): Promise<Draft | null> {
     1,
     "Building the page with their own words and photos",
     async (s) => {
-      const r = await ask(c, s, BUILD_SYSTEM, buildUser(c.input, plan(c)), { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.4, images: images(c, ["sheet"]), parse: (t) => templateFrom(c, t) });
+      const r = await ask(c, s, BUILD_SYSTEM, buildUser(c.input, plan(c)) + uncovered(c), { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.4, images: images(c, ["sheet"]), parse: (t) => templateFrom(c, t) });
       if (!r) return null;
       s.model = r.model;
       if (r.value.dropped.length) console.log("studio sanitized", c.slug, r.value.dropped.join(","));
@@ -424,7 +453,7 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
         return null;
       }
       const primary = existing(c, ((plan(c).understand?.primary ?? {}) as Record<string, unknown>).ids).slice(0, 40);
-      const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary)];
+      const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
       if (!/@media[^{]*min-width/i.test(draft.spec.page.css)) findings.push({ id: "lint:responsive", level: "fix", weight: 8, text: "The page has no tablet or desktop layout", detail: "the CSS has no min-width media query: the tablet and desktop get a stretched phone column; compose them" });
       draft.numbers = numbersOf(r);
       draft.findings = findings.map(({ detail: _d, ...f }) => (void _d, f));
@@ -449,52 +478,65 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
   return Boolean(ok);
 }
 
-// ---------- 7. the critic looks at all three widths ----------
+// ---------- 7. three critics, one per width, at once ----------
 type Critique = { verdict: "publish" | "revise"; problems: Record<string, unknown>[] };
 async function critique(c: Ctx, draft: Draft): Promise<Critique | null> {
   need(c, 85_000);
   const must = blocking(c.lastFindings);
   const measured = must.length ? `${must.length} measured thing${must.length > 1 ? "s" : ""} to fix` : "passes every measured check";
+  const cov = draft.spec.page ? coverageOf(draft.spec.page, c.input.inventory) : null;
   return step<Critique>(
     c,
     "review",
     draft.n,
-    `Looking at draft ${draft.n} on all three screens as the owner would`,
+    `Three critics compare draft ${draft.n} with their site, on a phone, a tablet and a desktop`,
     async (s) => {
-      const user = criticUser({ input: c.input, plan: { understand: plan(c).understand, concept: plan(c).concept }, n: draft.n, numbers: draft.numbers, must: must.map((f) => f.detail), notes: c.lastFindings.filter((f) => f.level === "note").map((f) => f.detail), page: c.lastText ?? "", tpl: draft.spec.page! });
-      const r = await ask(c, s, CRITIC_SYSTEM, user, {
-        capMs: 75_000,
-        maxTokens: 9000,
-        effort: "medium",
-        temperature: 0.3,
-        images: c.lastShots.filter((x) => /first screen/.test(x.label) || /at (390|1440) px, the whole page/.test(x.label)),
-        parse: (t) => {
-          const o = json(t);
-          if (!o || !Array.isArray(o.problems)) return null;
-          return { verdict: o.verdict === "publish" && !must.length ? "publish" : "revise", problems: (o.problems as Record<string, unknown>[]).filter((p) => p && typeof p === "object").slice(0, 10) } as Critique;
-        },
-      });
-      if (!r) return null;
-      s.model = r.model;
-      draft.verdict = r.value.verdict;
-      draft.critique = r.value;
-      draft.problems = r.value.problems.map((p) => `${p.width ?? "all"}: ${String(p.wrong ?? "").slice(0, 160)}`);
-      if (r.value.verdict === "publish") return { value: r.value, done: `Draft ${draft.n} ${measured}; the critic would show it to the owner` };
-      return { value: r.value, done: `Draft ${draft.n} ${measured}; the critic found ${r.value.problems.length + must.length} things to change` };
+      const atWidth = (w: number) => {
+        const mine = must.filter((f) => (w === 390 ? !/^w\d+:/.test(f.id) : f.id.startsWith(`w${w}:`) || !/^w\d+:/.test(f.id) && /^(lint|coverage)/.test(f.id)));
+        const user = criticUser({ input: c.input, plan: { understand: plan(c).understand, concept: plan(c).concept }, n: draft.n, width: w, numbers: draft.numbers, must: mine.map((f) => f.detail), coverage: cov, page: c.lastText ?? "", tpl: draft.spec.page! });
+        const seen: Seen[] = [];
+        const orig = c.today[w];
+        if (orig) seen.push({ label: `THE ORIGINAL site today at ${w} px (its first screen):`, jpeg: orig });
+        seen.push(...c.lastShots.filter((x) => x.label.includes(`at ${w} px`)));
+        return ask(c, s, CRITIC_SYSTEM, user, {
+          capMs: 75_000,
+          maxTokens: 6000,
+          effort: "medium",
+          temperature: 0.3,
+          images: seen,
+          parse: (t) => {
+            const o = json(t);
+            if (!o || !Array.isArray(o.problems)) return null;
+            return { verdict: o.verdict === "publish" ? "publish" : "revise", problems: (o.problems as Record<string, unknown>[]).filter((p) => p && typeof p === "object").slice(0, 6).map((p) => ({ width: w, ...p })) } as Critique;
+          },
+        });
+      };
+      const outs = await Promise.all(WIDTHS.map(atWidth));
+      const got = outs.filter((x): x is { value: Critique; model: string } => Boolean(x));
+      if (!got.length) return null;
+      s.model = got[0].model;
+      const problems = got.flatMap((x) => x.value.problems);
+      const verdict: Critique["verdict"] = !must.length && got.length === WIDTHS.length && got.every((x) => x.value.verdict === "publish") ? "publish" : "revise";
+      const value = { verdict, problems };
+      draft.verdict = verdict;
+      draft.critique = value;
+      draft.problems = problems.map((p) => `${p.width}: ${String(p.wrong ?? "").slice(0, 160)}`);
+      if (verdict === "publish") return { value, done: `Draft ${draft.n} ${measured}; the critics would show it to the owner` };
+      return { value, done: `Draft ${draft.n} ${measured}; the critics found ${problems.length + must.length} things to change` };
     },
-    `Draft ${draft.n} ${measured}; the critic did not answer in time`,
+    `Draft ${draft.n} ${measured}; the critics did not answer in time`,
   );
 }
 
 // ---------- 8. revise ----------
-async function revise(c: Ctx, draft: Draft, cr: Critique): Promise<Draft | null> {
+async function revise(c: Ctx, draft: Draft, cr: Critique, repair = false): Promise<Draft | null> {
   need(c, 130_000);
   const must = c.lastFindings.length ? blocking(c.lastFindings) : (draft.findings ?? []).filter((f) => f.level !== "note").map((f) => ({ ...f, detail: f.text }));
   return step<Draft>(
     c,
     "revise",
     draft.n,
-    `Revising draft ${draft.n}`,
+    repair ? `Fixing what the browser measured on draft ${draft.n}` : `Revising draft ${draft.n}`,
     async (s) => {
       const user = reviseUser({ input: c.input, plan: { concept: plan(c).concept, layout: plan(c).layout }, n: draft.n, problems: cr.problems, must: must.map((f) => f.detail), tpl: draft.spec.page! });
       const r = await ask(c, s, REVISE_SYSTEM, user, { capMs: 110_000, maxTokens: 24000, effort: "low", temperature: 0.3, images: c.lastShots.filter((x) => /first screen/.test(x.label)), parse: (t) => templateFrom(c, t) });
@@ -556,6 +598,7 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
     renderSlots: { name },
     source: "",
     seen: { site: null, sheet: null },
+    today: {},
     lastFindings: [],
     lastText: null,
     lastShots: [],
@@ -588,9 +631,16 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
     try {
       // the models look at the site and its photos; a continued run looks again (images are never stored)
       if (await read(c)) await refresh();
+      const [phone, tab, desk] = await Promise.all([getShot(c.slug).catch(() => null), getView(c.slug, 768).catch(() => null), getView(c.slug, 1440).catch(() => null)]);
+      c.today = { 390: phone ? phone.bytes.toString("base64") : null, 768: tab?.toString("base64") ?? null, 1440: desk?.toString("base64") ?? null };
+      // the purpose and three directions are worked out at the same time
       const pl = plan(c);
-      if (!pl.understand) await understand(c);
-      if (!plan(c).concept) await concepts(c);
+      if (!pl.understand || !pl.concepts) {
+        need(c, 110_000);
+        await Promise.all([pl.understand ? null : understand(c), pl.concepts ? null : concepts(c)]);
+        // both wrote into the plan: keep both answers
+        c.run.state.brief = { ...plan(c) };
+      }
       if (!plan(c).layout) await layout(c);
       if (!st.drafts.length) {
         const d = await build(c);
@@ -603,7 +653,18 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
         if (!d.rendered) {
           if (!(await renderAndAudit(c, d))) break;
         }
-        if (st.drafts.length >= MAX_DRAFTS || d.verdict === "publish") break;
+        if (d.verdict === "publish") break;
+        if (st.drafts.length >= MAX_DRAFTS) {
+          // measured faults are never published while a repair can remove them: one last pass that fixes
+          // only what the browser measured (overflow, text off the screen or over other text, contrast)
+          const hard = (d.findings ?? []).some((f) => f.level === "block" && HARD.test(f.id));
+          if (!hard || st.drafts.length > MAX_DRAFTS) break;
+          const next = await revise(c, d, { verdict: "revise", problems: [] }, true);
+          if (!next) break;
+          st.drafts.push(next);
+          await save(c);
+          continue;
+        }
         if (!c.lastShots.length && !d.critique) {
           // continued after a render: render again so the critic has the pictures to look at
           d.rendered = false;

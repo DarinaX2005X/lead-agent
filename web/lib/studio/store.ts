@@ -88,14 +88,64 @@ export async function recentLooks(exceptSlug: string, limit = 8): Promise<Look[]
   return rows.map((r) => r.look).filter((l): l is Look => Boolean(l && l.field && l.display));
 }
 
-// What the proof page shows: the real steps while the studio works, and the line under the result.
-export async function studioProgress(slug: string): Promise<{ view: StudioView; note: string | null } | null> {
+// What the studio has decided so far, in our own words, for the waiting view and the agent's progress
+// messages: what it read on the site, the job it decided the site has, the chosen direction with its
+// colours and type, and the latest rendered draft.
+export type StudioDetails = {
+  read: string | null;
+  purpose: string | null;
+  concept: { idea: string; colours: string[]; display: string | null; body: string | null } | null;
+  draft: number | null; // the latest rendered draft
+};
+
+export type StudioProgress = { view: StudioView; note: string | null; draftUrl: string | null; details: StudioDetails };
+
+const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+export function studioDetails(st: StudioState): StudioDetails {
+  const plan = (st.brief ?? {}) as { understand?: Record<string, unknown>; concept?: Record<string, unknown> };
+  const read = [...st.steps].reverse().find((x) => x.stage === "read" && x.state === "done" && /^Read /.test(x.label))?.label ?? null;
+  const u = plan.understand ?? {};
+  const purpose = str(((u.primary ?? {}) as Record<string, unknown>).what, 200) || str(u.purpose, 200) || null;
+  const cc = plan.concept && Object.keys(plan.concept).length ? plan.concept : null;
+  const g = ((cc?.gamut ?? {}) as Record<string, unknown>);
+  const t = ((cc?.type ?? {}) as Record<string, unknown>);
+  const colours = ["field", "surface", "ink", "accent"].map((k) => g[k]).filter((v): v is string => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v));
+  const rendered = st.drafts.filter((d) => d.rendered).map((d) => d.n);
+  return {
+    read,
+    purpose,
+    concept: cc ? { idea: str(cc.idea, 220), colours, display: str(t.display, 80).split(/\s[—–-]\s|,/)[0].trim() || null, body: str(t.body, 80).split(/\s[—–-]\s|,/)[0].trim() || null } : null,
+    draft: rendered.length ? Math.max(...rendered) : null,
+  };
+}
+
+// What the proof page and the agent show: the real steps while the studio works, what it decided, the
+// first rendered draft as soon as it exists, and the line under the result.
+export async function studioProgress(slug: string): Promise<StudioProgress | null> {
   const run = await getRun(slug).catch(() => null);
   if (!run) return null;
   const f = run.state.final;
   const d = f ? run.state.drafts.find((x) => x.n === f.n) : null;
   const wide = Boolean((d?.numbers as { heights?: Record<string, number> } | undefined)?.heights?.["1440"]);
-  return { view: studioView(run.state.steps, Boolean(f)), note: f ? studioNote(f, wide) : null };
+  const details = studioDetails(run.state);
+  const shot = run.state.shotDraft;
+  return {
+    view: studioView(run.state.steps, Boolean(f)),
+    note: f ? studioNote(f, wide) : null,
+    draftUrl: shot ? `/p/${slug}/could-be/draft.jpg?n=${shot}` : null,
+    details,
+  };
+}
+
+// The latest rendered draft's first screen, while the studio is still working or after it.
+export async function getDraftShot(slug: string): Promise<Buffer | null> {
+  if (!/^[A-Za-z0-9_-]{10,40}$/.test(slug)) return null;
+  const rows = (await db()`
+    select s.shot from studio_runs s join pitches p on p.slug = s.slug
+    where s.slug = ${slug} and p.removed_at is null and s.shot is not null`) as { shot: Buffer | Uint8Array | string }[];
+  const b = rows[0]?.shot;
+  if (!b) return null;
+  return typeof b === "string" ? Buffer.from(b.replace(/^\\x/, ""), "hex") : Buffer.from(b);
 }
 
 export function studioNote(f: NonNullable<StudioState["final"]>, wide = false): string | null {

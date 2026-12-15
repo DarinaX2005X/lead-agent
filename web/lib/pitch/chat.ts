@@ -128,13 +128,18 @@ function ago(iso: string): string {
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 }
 
-async function namesFor(rows: { place_id: string; site_url: string; site_title: string | null }[]): Promise<string[]> {
+async function namesFor(rows: { place_id: string | null; site_url: string; site_title: string | null }[]): Promise<string[]> {
   return Promise.all(rows.map(async (r) => (await placeDetails(r.place_id, 2500).catch(() => null))?.name ?? (hostOf(r.site_url) || r.site_title || "A business")));
 }
 
+// what an owner typed is shown as text, never as Markdown (no links, no formatting)
+const md = (t: string) => t.replace(/[\\`*_[\]()#<>!|]/g, "\\$&");
+
 function answerWords(r: StatusRow): string {
   const who = r.response_from_sender ? " (from your own browser)" : "";
-  return r.response === "want" ? `tapped **I want this**${who}` : `tapped **Not interested**${who}`;
+  const said = r.response_comment ? `, and wrote: "${md(r.response_comment)}"` : "";
+  if (r.response === "want") return `tapped **I want this**${who}${r.response_contact ? ` and asked to be reached at ${md(r.response_contact)}` : ""}${said}`;
+  return `tapped **Not interested**${who}${r.response_comment ? `, saying: "${md(r.response_comment)}"` : ""}`;
 }
 
 export async function statusReply(senderId: string): Promise<string> {

@@ -11,12 +11,15 @@ import { Reply, type ReplyState } from "./Reply";
 import { Switch } from "./Switch";
 import type { CouldBeSpec } from "@/lib/couldbe/spec";
 import type { StudioView } from "@/lib/studio/progress";
+import type { StudioDetails } from "@/lib/studio/store";
 
-// While the could-be page is being designed, its window shows the studio's real steps (lib/studio):
-// the look chosen, the words written, each draft rendered in Chrome and checked, each revision.
-// It follows them by polling; the page itself swaps in the result when the design lands.
-function Designing({ name, studio }: { name: string; studio?: { endpoint: string; initial: StudioView | null } }) {
-  const [view, setView] = useState<StudioView | null>(studio?.initial ?? null);
+// While the could-be page is being designed, its window shows what the studio is really doing and has
+// decided so far (lib/studio): what it read on their site, the job it decided the site has, the chosen
+// direction with its colours and type, and the first rendered draft as soon as it exists, marked as a
+// draft. It follows them by polling; the page itself swaps in the result when the design lands.
+type Waiting = { view: StudioView | null; details: StudioDetails | null; draftUrl: string | null };
+function Designing({ name, studio }: { name: string; studio?: { endpoint: string; initial: StudioView | null; details?: StudioDetails | null; draftUrl?: string | null } }) {
+  const [w, setW] = useState<Waiting>({ view: studio?.initial ?? null, details: studio?.details ?? null, draftUrl: studio?.draftUrl ?? null });
   const endpoint = studio?.endpoint;
   useEffect(() => {
     if (!endpoint) return;
@@ -27,8 +30,8 @@ function Designing({ name, studio }: { name: string; studio?: { endpoint: string
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null);
       if (stop) return;
-      if (j?.view) setView(j.view as StudioView);
-      if (!j?.view?.done) t = setTimeout(tick, 1500);
+      if (j?.view) setW({ view: j.view as StudioView, details: (j.details as StudioDetails) ?? null, draftUrl: (j.draftUrl as string) ?? null });
+      if (!j?.view?.done) t = setTimeout(tick, 2000);
     };
     t = setTimeout(tick, 1000);
     return () => {
@@ -36,13 +39,48 @@ function Designing({ name, studio }: { name: string; studio?: { endpoint: string
       clearTimeout(t);
     };
   }, [endpoint]);
-  const steps = view?.steps.length ? view.steps : [{ key: "now", label: `Designing the new page for ${name}`, state: "now" as const }];
+  const steps = w.view?.steps.length ? w.view.steps : [{ key: "now", label: `Designing the new page for ${name}`, state: "now" as const }];
+  const now = steps.find((s) => s.state === "now");
+  const d = w.details;
+  if (w.draftUrl && d?.draft) {
+    return (
+      <div className="ft-wait" data-kind="draft" role="status" aria-live="polite">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="ft-wait__draft" src={w.draftUrl} alt={`Draft ${d.draft} of the new page for ${name}`} />
+        <div className="ft-wait__band">
+          <p className="ft-wait__title">Draft {d.draft}, still being improved</p>
+          {now ? <p className="ft-wait__now">{now.label}</p> : null}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="ft-capture" data-kind="capturing" role="status" aria-live="polite">
+    <div className="ft-capture ft-wait" data-kind="capturing" role="status" aria-live="polite">
       <div className="ft-capture__work">
         <span className="ft-capture__scan" aria-hidden="true" />
+        {d?.read || d?.purpose || d?.concept ? (
+          <div className="ft-wait__found">
+            {d.read ? <p className="ft-wait__read">{d.read}</p> : null}
+            {d.purpose ? (
+              <p className="ft-wait__purpose">
+                <span>Their site is for</span> {d.purpose}
+              </p>
+            ) : null}
+            {d.concept ? (
+              <div className="ft-wait__concept">
+                <span className="ft-wait__swatches" aria-hidden="true">
+                  {d.concept.colours.map((c) => (
+                    <i key={c} style={{ background: c }} />
+                  ))}
+                </span>
+                {d.concept.display ? <p className="ft-wait__type">{[d.concept.display, d.concept.body].filter(Boolean).join(" and ")}</p> : null}
+                <p className="ft-wait__idea">{d.concept.idea}</p>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <ol className="ft-steps">
-          {steps.map((s) => (
+          {steps.slice(-4).map((s) => (
             <li key={s.key} data-step={s.state === "failed" ? "done" : s.state}>
               {s.state === "done" ? <Icon name="check" /> : s.state === "failed" ? <Icon name="alert" /> : <span className="ft-steps__dot" />}
               {s.label}
@@ -74,7 +112,7 @@ export function ProofStage({
   // undefined: the fallback design from the data; "building": the shutter is down; a spec: the designed page.
   couldBeSpec?: CouldBeSpec | "building";
   // while building: where the studio's real steps are read (and the steps known when the page was made)
-  studio?: { endpoint: string; initial: StudioView | null };
+  studio?: { endpoint: string; initial: StudioView | null; details?: StudioDetails | null; draftUrl?: string | null };
   // under the could-be phone once it is shown: how it was made, when that is true
   couldBeNote?: string | null;
   sender: string | null; // freelancer's real name, or null when unknown (Reply then says "the designer")

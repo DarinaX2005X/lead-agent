@@ -29,7 +29,7 @@ def record(store, job_id: str, *, user: str, session: Optional[str], kind: str, 
 
 def accept(store, job_id: str, sender: str, stage: str = "result") -> Optional[dict]:
     """The job's record if this message may act on it, else None.
-    stage: "result" (leads, audit: one answer), "started", "ready" or "failed" (studio updates)."""
+    stage: "result" (leads, audit: one answer), "started", "progress", "ready" or "failed" (studio updates)."""
     job = store.get(key(job_id)) if job_id else None
     if not job or not sender or sender != job.get("expect_from"):
         return None
@@ -42,6 +42,10 @@ def accept(store, job_id: str, sender: str, stage: str = "result") -> Optional[d
             return None
         job["started"] = True
         job["done"] = True
+    elif stage == "progress":
+        if job.get("terminal"):
+            return None
+        return job  # repeatable, changes nothing
     elif stage in ("ready", "failed"):
         if job.get("terminal"):
             return None

@@ -97,7 +97,8 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     if not same and sent_sessions:
         foreign_sessions.append(str(ctx.session))
     show("chat" + (f" + {card['kind']} card" if card else "") + ("" if same else " [different session]"), sender, text[:1500] + (f"\n  card: {json.dumps(card['payload'])[:700]}" if card else ""))
-    await inbox.put(("chat", sender, {"text": text, "card": card, "same": same}))
+    if same or not sent_sessions:  # a late message for an earlier chat of this client is shown, not used
+        await inbox.put(("chat", sender, {"text": text, "card": card, "same": same}))
 
 
 @chat.on_message(ChatAcknowledgement)
@@ -107,7 +108,8 @@ async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
 
 @buyer.on_message(RequestPayment)
 async def on_request(ctx: Context, sender: str, msg: RequestPayment):
-    show("RequestPayment", sender, f"{[(f.amount, f.currency, f.payment_method) for f in msg.accepted_funds]} ref={msg.reference} meta_keys={sorted((msg.metadata or {}).keys())}")
+    meta = msg.metadata or {}
+    show("RequestPayment", sender, f"{[(f.amount, f.currency, f.payment_method) for f in msg.accepted_funds]} recipient={msg.recipient} network={meta.get('fet_network')} memo={meta.get('memo')} usd={meta.get('price_usd')} rate={meta.get('fet_usd_rate')} ref={msg.reference}")
     await inbox.put(("request", sender, msg))
 
 
@@ -187,7 +189,10 @@ def card_of(item, kind=None):
 
 
 async def pay(ctx: Context, req: RequestPayment, target_name: str) -> str:
-    """Pay a RequestPayment in test FET from this client's wallet, with the reference as memo."""
+    """Pay a RequestPayment in test FET from this client's wallet, with the reference as memo.
+    A request on mainnet is never paid by this test client."""
+    if (req.metadata or {}).get("fet_network") != "stable-testnet":
+        raise RuntimeError("the agent asks for mainnet FET; the test client pays on the testnet only")
     funds = next(f for f in req.accepted_funds if f.payment_method == "fet_direct")
     wallet_to = (req.metadata or {}).get("provider_agent_wallet") or req.recipient
     print(f"\n[{stamp()}] paying {funds.amount} test FET to {wallet_to[:16]}... memo={req.reference}", flush=True)
@@ -221,7 +226,7 @@ async def scenario_designer(ctx: Context):
     expect(form is not None and "Find businesses" in json.dumps(form["payload"]), "intake form card shown")
     expect(r is not None and "I sell websites, find plumbers" not in r[2]["text"], "answer is not the stock example list")
     # 2. fill the form: what I sell, the niche, the city
-    sel = {"action": "search", "offer": "website", "niche": "plumbers", "city": "Phoenix, AZ", "url": ""}
+    sel = {"action": "search", "offer": "website", "niche": os.getenv("E2E_NICHE", "roofers"), "city": os.getenv("E2E_CITY", "Mesa, AZ"), "url": ""}
     t = await send_text(ctx, "frontage", json.dumps(sel))
     first = await wait_for(lambda k, s, b: k == "chat", 20, "what Frontage is doing now")
     expect(first is not None and time.perf_counter() - t < 20, f"progress message under 20 s ({time.perf_counter() - t:.1f} s)")
@@ -231,6 +236,9 @@ async def scenario_designer(ctx: Context):
         return
     items = card_of(leads)["payload"]["items"]
     expect(all(it.get("secondary_text") for it in items), "every lead has its checkable reason")
+    if "scoring" in leads[2]["text"]:  # the auditor scores the listed sites in parallel
+        scores = await wait_for(lambda k, s, b: (card_of((k, s, b), "carousel") or {}).get("payload", {}).get("title") == "Site scores", 45, "the parallel site scores")
+        expect(scores is not None, f"site scores from the auditor, in parallel ({time.perf_counter() - t:.1f} s after the form)")
     # 3. tap the first lead that has a website, then confirm
     pick = next((it for it in items if "no website" not in it.get("subtitle", "")), items[0])
     t = await send_text(ctx, "frontage", json.dumps(pick["primary_cta"]["selection"]))

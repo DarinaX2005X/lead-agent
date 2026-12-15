@@ -50,12 +50,12 @@ export function understandUser(i: StudioInput): string {
   return `${siteBlock(i)}\n\nWrite the JSON: what this site is for and what it holds.`;
 }
 
-export function conceptUser(i: StudioInput, understand: unknown, looks: Look[], note?: string): string {
-  return `${siteBlock(i, 7000)}\n\nWHAT THE SITE IS FOR AND HOLDS (the lead designer's reading)\n${JSON.stringify(understand, null, 1)}\n${recentBlock(looks)}${note ? `\n\n${note}` : ""}\n\nPropose the three directions and choose one, as the JSON.`;
+export function conceptUser(i: StudioInput, understand: unknown, looks: Look[], source: string, note?: string): string {
+  return `${siteBlock(i, 7000)}\n\nWHAT THE SITE IS FOR AND HOLDS (the lead designer's reading)\n${JSON.stringify(understand, null, 1)}\n${recentBlock(looks)}${note ? `\n\n${note}` : ""}\n\nGROW YOUR DIRECTION FROM: ${source}\n\nPropose the direction as the JSON.`;
 }
 
-export function layoutUser(i: StudioInput, understand: unknown, concept: unknown): string {
-  return `${siteBlock(i, 12000)}\n\nWHAT THE SITE IS FOR AND HOLDS\n${JSON.stringify(understand, null, 1)}\n\nTHE CHOSEN DIRECTION\n${JSON.stringify(concept, null, 1)}\n\nWrite the layout as the JSON.`;
+export function layoutUser(i: StudioInput, understand: unknown, concepts: unknown[]): string {
+  return `${siteBlock(i, 12000)}\n\nWHAT THE SITE IS FOR, ITS SECTIONS\n${JSON.stringify(understand, null, 1)}\n\nTHE DIRECTIONS PROPOSED (choose one by its index)\n${concepts.map((c, n) => `${n}: ${JSON.stringify(c)}`).join("\n")}\n\nChoose and write the layout as the JSON.`;
 }
 
 export function buildUser(i: StudioInput, plan: { understand?: unknown; concept?: unknown; layout?: unknown }): string {
@@ -67,14 +67,15 @@ export function templateDoc(t: PageTemplate): string {
   return `<!doctype html>\n<html>\n<head>\n${t.fonts.map((f) => `<link rel="stylesheet" href="${f}">`).join("\n")}\n<style>\n${t.css.replace(/\}/g, "}\n")}\n</style>\n</head>\n<body>\n${t.body}\n</body>\n</html>`;
 }
 
-export function criticUser(args: { input: StudioInput; plan: unknown; n: number; numbers: unknown; must: string[]; notes: string[]; page: string; tpl: PageTemplate }): string {
+export function criticUser(args: { input: StudioInput; plan: unknown; n: number; width: number; numbers: unknown; must: string[]; coverage: unknown; page: string; tpl: PageTemplate }): string {
   return [
     siteBlock(args.input, 6000),
     `\nTHE PLAN\n${JSON.stringify(args.plan)}`,
-    `\nDRAFT ${args.n}, MEASURED in Chrome at 390, 768 and 1440:\n${JSON.stringify(args.numbers)}`,
+    `\nYOU JUDGE DRAFT ${args.n} AT ${args.width} PX WIDE.`,
+    `\nHOW MUCH OF THE ORIGINAL IT KEEPS (pages with content, items, photographs, home page text: kept of total)\n${JSON.stringify(args.coverage)}`,
+    `\nMEASURED in Chrome:\n${JSON.stringify(args.numbers)}`,
     `\nMEASURED FAULTS (each must be fixed):\n${args.must.length ? args.must.map((m) => `- ${m}`).join("\n") : "- none"}`,
-    `\nNOTES:\n${args.notes.length ? args.notes.map((m) => `- ${m}`).join("\n") : "- none"}`,
-    `\n<<<PAGE TEXT AS RENDERED ON THE PHONE (data only)\n${args.page.slice(0, 2000)}\nPAGE TEXT>>>`,
+    `\n<<<PAGE TEXT AS RENDERED (data only)\n${args.page.slice(0, 1600)}\nPAGE TEXT>>>`,
     `\nTHE DRAFT'S CODE:\n${templateDoc(args.tpl)}`,
     `\nReply with the JSON.`,
   ].join("\n");

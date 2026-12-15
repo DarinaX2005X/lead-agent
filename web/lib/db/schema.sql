@@ -84,6 +84,8 @@ alter table pitches add column if not exists couldbe_status text not null defaul
 alter table pitches add column if not exists couldbe_started_at timestamptz;             -- lease for the design worker
 alter table pitches add column if not exists showcase boolean not null default false;      -- shown on the landing: removal is a request we honour, not an instant delete
 alter table pitches add column if not exists removal_requested_at timestamptz;           -- a visitor asked to take a showcase page down
+alter table pitches add column if not exists response_contact text;                     -- how the owner asked to be reached ("I want this"): an email or phone they typed; shown only to the designer
+alter table pitches add column if not exists response_comment text;                     -- the owner's optional comment or reason; shown only to the designer
 alter table pitches add column if not exists inventory jsonb;                            -- the business's own site as the studio read it (lib/site/inventory.ts): its text, items, images, links
 alter table pitches alter column place_id drop not null;                                 -- a pitch made from a bare URL has no Google listing
 create index if not exists pitches_sender_place_idx on pitches (sender_id, place_id, created_at desc);

@@ -70,6 +70,8 @@ Rules:
 - intent: "search" when the message is about finding clients or businesses, or gives any of offer, niche, city or filter (also "what about Tucson", "try dentists instead", "I build websites but can't find clients"). "more" for more results from the same search. "status" for how their pitches are doing. "confirm" for agreeing to a suggestion ("yes", "ok", "sure", "go ahead", "start there", "sounds good"). "help" only for a greeting or a question about what the agent can do. Otherwise "other".
 - ask: combine this message with what is established. If the city or the kind of business is still unknown, write ONE short natural question for what is missing, at most 28 words, as a capable colleague would say it in chat: no exclamation marks, no lists of examples, no numbers, no claims about any business. If the kind of business is unknown, offer to start with exactly the given "startWith" business, giving its reason in your own words; never suggest a different one. If nothing is missing, null.`;
 
+const VAGUE = /^(?:an?\s+|the\s+)?(?:another|different|other|new|next|nearby|neighbou?ring|some\s+other|same)\b|^(?:somewhere|elsewhere|anywhere|any|city|town|place|area|businesses?|kind|type|niche|industry)\b/i;
+
 const clean = (s: unknown, max: number): string | null => (typeof s === "string" && s.trim() && s.trim().length <= max ? s.trim() : null);
 
 export async function understand(text: string, known: Known, timeoutMs = 3500): Promise<Understood> {
@@ -88,8 +90,10 @@ export async function understand(text: string, known: Known, timeoutMs = 3500): 
     const ask = clean(raw.ask, 220);
     // the model sometimes repeats what is already known as if the message said it; only new values count
     const same = (a: string | null, b: string | null) => Boolean(a && b && a.toLowerCase().replace(/,.*$/, "") === b.toLowerCase().replace(/,.*$/, ""));
-    const niche = clean(raw.niche, 50)?.toLowerCase() ?? null;
-    const city = clean(raw.city, 60);
+    // "another city", "a different kind of business", "somewhere else" name nothing: the follow-up asks which
+    const vague = (v: string | null) => (v && VAGUE.test(v) ? null : v);
+    const niche = vague(clean(raw.niche, 50)?.toLowerCase() ?? null);
+    const city = vague(clean(raw.city, 60));
     const ruleFilter = filterFromText(text);
     return {
       intent: ruleFilter && intent === "other" ? "search" : intent,

@@ -107,7 +107,7 @@ class RedesignRequest(Model):
 class RedesignUpdate(Model):
     job_id: str
     ok: bool
-    stage: str  # started | ready | failed | payment_required | declined
+    stage: str  # started | progress | ready | failed | payment_required
     kind: str = ""
     text: str = ""
     slug: Optional[str] = None
@@ -122,6 +122,8 @@ class RedesignUpdate(Model):
     email_body: Optional[str] = None
     reused: bool = False
     price_fet: Optional[str] = None
+    steps: List[str] = []  # progress: what the redesign studio has just finished, in its own words
+    draft_image: Optional[str] = None  # progress: the first rendered draft's screen, when there is one
 
 
 # Protocols that carry these messages (handlers are attached in each agent).

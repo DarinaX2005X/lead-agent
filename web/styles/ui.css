@@ -560,3 +560,46 @@ a.ft-lead:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; 
   .ft-stage[data-device="tablet"] .ft-stage__win[data-side],
   .ft-stage[data-device="desktop"] .ft-stage__win[data-side] { grid-area: win; width: 100%; }
 }
+
+/* ---------- the could-be window while the studio works: what it read, decided and drew ---------- */
+.ft-wait__found { display: grid; gap: 14px; margin-bottom: 26px; text-align: left; }
+.ft-wait__read { font: 600 17px/1.35 var(--font); color: var(--paper); margin: 0; }
+.ft-wait__purpose { font-size: 19px; line-height: 1.4; color: var(--paper); margin: 0; }
+.ft-wait__purpose span { display: block; font-size: 15px; color: var(--blue-300); margin-bottom: 2px; }
+.ft-wait__concept { display: grid; gap: 8px; }
+.ft-wait__swatches { display: flex; gap: 0; height: 44px; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 6px 16px -8px rgba(0, 0, 0, 0.6); }
+.ft-wait__swatches i { flex: 1; }
+.ft-wait__swatches i:first-child { flex: 2.4; }
+.ft-wait__type { font-weight: 600; color: var(--paper); margin: 0; font-size: 16px; }
+.ft-wait__idea { color: var(--blue-300); margin: 0; font-size: 16px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.ft-wait[data-kind="draft"] { position: relative; width: 390px; height: 844px; overflow: hidden; background: #fff; }
+.ft-wait__draft { display: block; width: 390px; height: auto; }
+.ft-wait__band { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 20px 22px; background: rgba(8, 14, 60, 0.92); color: #f8f3e6; }
+.ft-wait__title { margin: 0; font-weight: 700; font-size: 19px; }
+.ft-wait__now { margin: 4px 0 0; font-size: 15px; line-height: 1.4; opacity: 0.85; }
+
+/* ---------- the owner's answer form ---------- */
+.ft-reply__form { display: grid; gap: var(--s-4); }
+.ft-field { display: grid; gap: var(--s-2); }
+.ft-field label { font-weight: 600; font-size: 16px; color: var(--paper); }
+.ft-field input,
+.ft-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(185, 200, 234, 0.35);
+  background: rgba(8, 14, 60, 0.55);
+  color: var(--paper);
+  font: 400 17px/1.4 var(--font);
+  transition: border-color var(--t-hover, 180ms) ease, background var(--t-hover, 180ms) ease;
+}
+.ft-field textarea { resize: vertical; min-height: 96px; }
+.ft-field input:hover,
+.ft-field textarea:hover { border-color: rgba(185, 200, 234, 0.6); }
+.ft-field input:focus-visible,
+.ft-field textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-color: var(--yellow); }
+.ft-field[data-invalid] input { border-color: var(--fail); }
+.ft-field input:disabled,
+.ft-field textarea:disabled { opacity: 0.6; }

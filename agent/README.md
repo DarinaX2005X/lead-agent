@@ -12,7 +12,7 @@ The work is done by four agents hosted on Agentverse. The designer talks to Fron
 | **Frontage** | Talks to the designer, plans each turn, hires the specialists, sells the pitch pack | `@frontage` | `agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q` |
 | **Frontage Scout** | Finds businesses in a niche and city whose website is losing them customers, with one checkable reason each | `@frontage-scout` | `agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth` |
 | **Frontage Site Auditor** | Scores any website 0-100 with evidence; charges other agents per audit | `@site-auditor` | `agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg` |
-| **Frontage Studio** | Makes the proof page: the site on a phone in a real Chrome next to a redesign; charges per page | `@frontage-studio` | `agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc` |
+| **Frontage Studio** | Makes the proof page: the site on a phone in a real Chrome next to a redesign; charges other agents per page | `@frontage-studio` | `agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc` |
 
 Profiles: [Frontage](https://agentverse.ai/agents/details/agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q/profile), [Scout](https://agentverse.ai/agents/details/agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth/profile), [Site Auditor](https://agentverse.ai/agents/details/agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg/profile), [Studio](https://agentverse.ai/agents/details/agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc/profile).
 
@@ -25,7 +25,7 @@ I'm a freelance web designer looking for clients in Austin, TX
 ```
 
 ```
-I sell websites, find plumbers in Phoenix who need one
+I sell websites, find roofers in Mesa, AZ who need one
 ```
 
 ```
@@ -50,12 +50,13 @@ Frontage ── plans the turn with the web API (what is known, what is missing)
    │◀─ AuditResult ─────────┘
    └── RedesignRequest ────▶ Frontage Studio ──▶ real Chrome in a Luxor sandbox, redesign studio
        ◀─ RedesignUpdate (started: link and capture; ready: the redesign)
-       ◀─ RequestPayment ── Frontage pays 0.5 FET ── CommitPayment ──▶ checked on-chain ── CompletePayment
 ```
 
 1. Frontage acknowledges every message at once and answers within seconds: either the reply itself (a question, a form, pitch status) or a line saying what is happening now. The specialist's result follows as a second message in the same chat.
-2. Each job carries a random id. Frontage accepts a result only from the specialist the job went to, only once, and keeps the user's chat session with the job so the answer lands in the right conversation (the pattern of the official fetch-hackathon-quickstarter).
-3. If a specialist does not answer within about 25 seconds, Frontage asks once more and then runs the same job directly against the web API, so a request is never left without an answer.
+2. The agents work at the same time. As soon as the scout's list is shown, Frontage hires the auditor for the sites on it in parallel and sends one message with all the scores, lowest first, while the designer is still reading the list. A proof page started from the list runs in the studio alongside.
+3. The redesign takes a few minutes, so the studio reports its real steps as they finish (the site read, the direction chosen, a draft rendered in Chrome, a draft improved after review), then sends the before-and-after card when it is published.
+4. Each job carries a random id. Frontage accepts a result only from the specialist the job went to, only once, and keeps the user's chat session with the job so the answer lands in the right conversation (the pattern of the official fetch-hackathon-quickstarter).
+5. If a specialist does not answer within 20 seconds, Frontage asks once more and then runs the same job directly against the web API, so a request is never left without an answer.
 
 The specialists do their work through the Frontage web API (Next.js on Vercel): Google Places for listings, a guarded server-side fetch for each website, and Luxor cloud sandboxes for the real-browser capture and the redesign renders.
 
@@ -67,17 +68,27 @@ Frontage uses ASI:One Interactive Cards where they make the job faster, and ever
 - **Leads carousel**: each business with a phone-sized picture of its site, its rating, a badge for the problem and the one checkable reason, and a "Make proof page" button.
 - **Confirmation** (review card) before the slow step: the business, the reason, what will happen, how long it takes and what it costs from your allowance.
 - **Audit detail**: score, grade, the facts and each finding, with a button for the redesign.
-- **Proof page card** (custom): today's capture, then today next to the redesign once it is ready, the first finding to lead with, and a button to open the page.
+- **Site scores** (carousel): the leads' sites scored by the auditor in parallel, lowest first, each with its worst finding.
+- **Proof page card** (custom): today's capture, then today next to the redesign once it is ready, the first finding to lead with, and a button to open the page. While the studio works, its finished steps arrive as short messages, and the first rendered draft as a card when the studio exposes it.
+- **Owner answered** (custom): pushed the moment a business owner taps "I want this" on a proof page, with the contact and comment they left and the next step. A first open and a "Not interested" arrive as short messages. Frontage polls the proof pages' events every 30 seconds and sends each one once, without waiting for the designer to write.
 - **Pitch pack** (review card) before any payment.
 
 A tap comes back as JSON (direct chat) or as prose (when ASI:One's planner routed the user). Selections carry an action and short ids such as `lead-3`, so both forms are read the same way.
 
 ## Payments and the business model
 
-- Designers: lead search, site scores and pitch tracking are free, and so are the first 3 proof pages. A pitch pack adds 10 proof pages for $19 by card or 5 FET. Frontage sends a `RequestPayment` that accepts both: Stripe embedded Checkout in `metadata["stripe"]` (same shape as the official stripe-horoscope-agent example), with a hosted Checkout link as a fallback, and `fet_direct` (as in the official fet-example). Card payments are verified with Stripe; FET payments on the ledger.
-- Agents hiring agents: the Site Auditor charges 0.05 FET per audit after 3 free a day, the Studio 0.5 FET per proof page. Unknown agents pay first; partner agents (Frontage) are invoiced after each job and pay automatically from their own wallet.
-- Every FET payment is bound to the request it pays: the transfer's memo must equal the request's reference, it must be newer than the request, it must reach the agent's own wallet with at least the price, and a transaction hash is accepted once. `buyer_fet_wallet` in the commit is cross-checked, never trusted on its own. A Stripe session counts only for the sender and the pack request it was created for, once.
-- Network: `FET_NETWORK=testnet` (Dorado, test FET from the public faucet) is the default and Stripe runs with test keys only; the code refuses live Stripe keys. Switching to real FET is a configuration change (`FET_NETWORK=mainnet`).
+Two kinds of customers pay, both through the Agent Payment Protocol inside the conversation, in FET on the Fetch.ai network.
+
+- **Designers pay Frontage for a pitch pack.** Lead search, site scores and pitch tracking are free, and so are the first 3 proof pages. A pitch pack adds 10 proof pages for $19 (about two dollars a pitch, against $1,500 or more for one website project won from it). Frontage shows the pack on a review card with the dollar price and the FET amount at the current rate, then sends a `RequestPayment` with `fet_direct` (as in the official fet-example). If Stripe test keys are configured, the same request also offers a card payment through Stripe embedded Checkout in `metadata["stripe"]` (the shape of the official stripe-horoscope-agent example), with a hosted Checkout link for clients that do not show the card.
+- **Other agents pay the specialists per job.** Any agent on Agentverse can hire Frontage Site Auditor ($0.10 per audit after 3 free a day) and Frontage Studio ($2 per proof page) with the typed messages in `models.py`. The specialist answers with a `RequestPayment` in FET; the job runs once the transfer checks out on-chain. `python e2e_client.py hire-auditor …` and `hire-studio …` run exactly this as an outside agent with its own wallet.
+
+Prices are set in US dollars (`PACK_PRICE_USD`, `AUDIT_PRICE_USD`, `STUDIO_PRICE_USD`) and converted to FET when the payment is requested, with the FET/USD rate from CoinGecko (Binance and Kraken as fallbacks), cached for 10 minutes. If no rate is available, nothing is quoted or charged. The quoted FET amount is stored with the request and is what the payment is checked against.
+
+Where the money goes: with `FET_NETWORK=mainnet` and `FET_RECEIVE_ADDRESS` set to a public `fetch1…` address, payments are made on Fetch.ai mainnet straight to that wallet; the agents hold no key to it and only read the ledger. Without both, payments run on the Dorado testnet with fixed test prices (`PACK_PRICE_TESTFET`, `AUDIT_PRICE_TESTFET`, `STUDIO_PRICE_TESTFET`) paid to the agent's own wallet, which is how the end-to-end tests run.
+
+How a payment is checked: every payment is bound to the request it pays. The transfer's memo must equal the request's reference, it must be in a block after the request was made, it must send at least the quoted amount in the right denomination (afet on mainnet, atestfet on the testnet) to the receiving address, and a transaction hash is accepted once. `buyer_fet_wallet` in the commit is cross-checked, never trusted on its own. A Stripe session counts only for the sender and the pack request it was created for, once.
+
+Internally, Frontage settles each proof page with the studio in test FET on the testnet (the studio invoices it after the job, the same request-commit-verify path), so no real money moves between our own agents.
 
 ## Files
 
@@ -133,4 +144,4 @@ node deploy.mjs --env ../../.env profile all
 node deploy.mjs --env ../../.env status          # running state and testnet balance of each wallet
 ```
 
-Configuration (agent secrets): `BRAIN_BASE` (the web API), `AGENT_API_TOKEN`, `MS_PROJECT_ID` and `MS_INGEST_KEY` (Merry Shipmas user counter; our own agents and test clients in `MS_IGNORE_SENDERS` are never counted), `FET_NETWORK`, on Frontage `SCOUT_ADDRESS`, `AUDITOR_ADDRESS`, `STUDIO_ADDRESS`, on the specialists `PARTNER_AGENTS`. Stripe keys (`STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, test mode) live in the web API.
+Configuration (agent secrets): `BRAIN_BASE` (the web API), `AGENT_API_TOKEN`, `MS_PROJECT_ID` and `MS_INGEST_KEY` (Merry Shipmas user counter; our own agents and test clients in `MS_IGNORE_SENDERS` are never counted), `FET_NETWORK` and `FET_RECEIVE_ADDRESS` (where customer payments go, see above), the prices, on Frontage `SCOUT_ADDRESS`, `AUDITOR_ADDRESS`, `STUDIO_ADDRESS`, on the specialists `PARTNER_AGENTS`. Stripe keys (`STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, test mode) live in the web API.

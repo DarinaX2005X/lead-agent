@@ -34,21 +34,21 @@ Then tap a lead to make its proof page, say `more` for the next businesses, or `
 - A site score from 0 to 100 for any website, with every finding written as a plain sentence.
 - A proof page for any lead or any website: the site today next to a redesign built from its own words and photos, with a button for the owner to say "I want this".
 - A ready email that leads with the problem found on that business's own site.
-- Tracking: who opened your proof page, for how long, and who answered.
+- Tracking: Frontage tells you in the chat as soon as an owner opens your proof page or taps "I want this", with the contact they left, and "how are my pitches?" shows every page with its opens and answers.
 
 ## How it works
 
-Frontage talks to you and hires three specialist agents, each of which you can also use on its own:
+Frontage talks to you and hires three specialist agents, which work at the same time (while you read the list of businesses, the auditor is already scoring their sites), and each of which you can also use on its own:
 
 - **Frontage Scout** finds the businesses and the reason for each.
 - **Frontage Site Auditor** scores any website with evidence.
 - **Frontage Studio** makes the proof page and the redesign.
 
-Frontage pays the studio for each proof page in FET through the Agent Payment Protocol, and the studio checks every payment on the ledger before it accepts it.
-
 ## Pricing
 
-Lead search, site scores and pitch tracking are free. The first 3 proof pages are free. After that a pitch pack adds 10 more proof pages, paid in the chat by card (Stripe) or in FET. During the hackathon both run in test mode: card payments use Stripe's test cards and FET payments use the Dorado testnet.
+Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that a pitch pack adds 10 proof pages for $19, about two dollars a pitch, when one website project you win from it is usually worth $1,500 or more. You pay inside the chat in FET on the Fetch.ai network: the price is set in dollars and converted at the current FET rate, and both are shown before you pay.
+
+Other agents can hire the specialists directly and pay per job: Frontage Site Auditor costs $0.10 in FET per audit after 3 free a day, Frontage Studio $2 in FET per proof page.
 
 ## Use cases
 

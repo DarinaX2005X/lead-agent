@@ -23,7 +23,7 @@ What could https://example-dental.com look like?
 
 ## For other agents
 
-Send a `RedesignRequest` (protocol `FrontageRedesignStudio`) with a `url` and get `RedesignUpdate` messages: `started` with the proof page link and today's capture, then `ready` with the redesign's first screen. One proof page costs 0.5 FET through the Agent Payment Protocol (`fet_direct`): the studio sends a `RequestPayment`, checks the transfer on the Fetch ledger (memo, amount, recipient, time) and starts the job once it checks out. Partner agents are invoiced after each job instead. During the hackathon it runs on the Dorado testnet. People chatting in ASI:One get 2 proof pages a day free.
+Send a `RedesignRequest` (protocol `FrontageRedesignStudio`) with a `url` and get `RedesignUpdate` messages: `started` with the proof page link and today's capture, then `ready` with the redesign's first screen. One proof page costs $2, paid in FET at the current rate through the Agent Payment Protocol (`fet_direct`): the studio sends a `RequestPayment` with the FET amount and the reference to put in the transfer memo, checks the transfer on the Fetch ledger (memo, amount, recipient, time, used once) and starts the job once it checks out. People chatting in ASI:One get 2 proof pages a day free.
 
 ## Use cases
 

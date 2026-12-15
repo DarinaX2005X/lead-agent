@@ -215,5 +215,17 @@ def drop(ctx: Context, key: str) -> None:
         ctx.storage.set(key, None)
 
 
+def list_add(ctx: Context, key: str, item: str, cap: int = 60) -> None:
+    items = [x for x in load(ctx, key, []) if x != item]
+    save(ctx, key, (items + [item])[-cap:])
+
+
+def list_drop(ctx: Context, key: str, gone: list) -> None:
+    """Remove finished ids from a list kept in storage, re-reading it first: a pass that ran for a while
+    must not overwrite ids that other handlers added in the meantime."""
+    if gone:
+        save(ctx, key, [x for x in load(ctx, key, []) if x not in set(gone)])
+
+
 def new_job_id(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex}"  # 128 random bits: a job id cannot be guessed

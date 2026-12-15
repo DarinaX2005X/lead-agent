@@ -107,10 +107,19 @@ def confirm_pitch(name: str, where: str, reason: Optional[str], cost_line: str, 
     }
 
 
-def buy_pack(price_usd: str, price_fet: str, fet_label: str, pitches: int, stripe_ok: bool) -> dict:
+def buy_pack(price_usd: str, q: Optional[dict], pitches: int, stripe_ok: bool) -> dict:
+    """The pitch pack before any payment. q is the FET quote (None when no rate is available)."""
+    if q and q.get("rate"):
+        fet = f"{q['fet']} FET (${price_usd} at ${q['rate']:.4f} per FET today)"
+    elif q:
+        fet = f"{q['fet']} test FET on the Dorado testnet"
+    else:
+        fet = "FET price unavailable right now"
+    pay = [f"${price_usd} by card (Stripe test mode)"] if stripe_ok else []
+    pay.append(fet)
     rows = [
         {"label": "Proof pages", "value": f"{pitches} more, each with a phone capture, a redesign and the email"},
-        {"label": "Price", "value": (f"${price_usd} by card (Stripe test mode) or " if stripe_ok else "") + f"{price_fet} {fet_label}"},
+        {"label": "Price", "value": " or ".join(pay)[:140]},
         {"label": "Still free", "value": "Lead search, site scores and pitch tracking"},
     ]
     return {
@@ -168,3 +177,40 @@ def pitch_card(u, done: bool) -> dict:
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": u.link}})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
     return {"root": {"type": "section", "title": "Proof page" + (" with the redesign" if done else ""), "children": children}}
+
+
+def draft_card(u) -> dict:
+    """The redesign's latest rendered draft while the studio is still improving it."""
+    children = [{"type": "heading", "value": (u.name or u.host or "Redesign")[:80], "level": 2}]
+    if u.before_image:
+        children.append(
+            {
+                "type": "group",
+                "direction": "row",
+                "gap": 12,
+                "children": [
+                    {"type": "group", "direction": "column", "gap": 4, "children": [{"type": "text", "value": "Today", "style": "muted"}, {"type": "image", "src": u.before_image, "alt": "The site today on a phone", "aspect_ratio": "9:19"}]},
+                    {"type": "group", "direction": "column", "gap": 4, "children": [{"type": "text", "value": "Latest draft", "style": "muted"}, {"type": "image", "src": u.draft_image, "alt": "The latest draft on a phone", "aspect_ratio": "9:19"}]},
+                ],
+            }
+        )
+    else:
+        children.append({"type": "image", "src": u.draft_image, "alt": "The latest draft on a phone", "aspect_ratio": "9:19"})
+    children.append({"type": "badge", "label": "Still improving", "variant": "info"})
+    if u.link:
+        children.append({"type": "button", "label": "Watch it on the proof page", "action": {"redirect": u.link}})
+    return {"root": {"type": "section", "title": "The redesign, in progress", "children": children}}
+
+
+def owner_answer_card(e: dict) -> dict:
+    """An owner tapped "I want this": who, how to reach them, what they wrote, and the next step."""
+    children = [{"type": "heading", "value": f"{e.get('name') or 'The owner'} wants the new site"[:80], "level": 2}, {"type": "badge", "label": "I want this", "variant": "success"}]
+    if e.get("contact"):
+        children.append({"type": "text", "value": f"Contact: {e['contact']}"[:300], "style": "emphasis"})
+    if e.get("comment"):
+        children.append({"type": "text", "value": f"They wrote: \u201c{e['comment']}\u201d"[:320]})
+    children.append({"type": "text", "value": "Next step: reply today with your price and two times you can talk.", "style": "muted"})
+    if e.get("link"):
+        children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": e["link"]}})
+    children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
+    return {"root": {"type": "section", "title": "Owner answered", "children": children}}

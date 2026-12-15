@@ -115,7 +115,9 @@ function secretsFor(key) {
     MS_INGEST_KEY: process.env.MS_INGEST_KEY,
     // our own agents and our test clients are never counted as users
     MS_IGNORE_SENDERS: [...allAddresses(), ...(process.env.E2E_CLIENT_ADDRESSES || "").split(",")].filter(Boolean).join(","),
+    // customer payments: mainnet only with FET_NETWORK=mainnet and a public FET_RECEIVE_ADDRESS (the owner's wallet)
     FET_NETWORK: process.env.FET_NETWORK || "testnet",
+    FET_RECEIVE_ADDRESS: process.env.FET_RECEIVE_ADDRESS,
   };
   if (key === "frontage")
     return {
@@ -125,10 +127,16 @@ function secretsFor(key) {
       STUDIO_ADDRESS: addr("studio"),
       STRIPE_ENABLED: process.env.STRIPE_SECRET_KEY?.startsWith("sk_test_") ? "true" : "false",
       FREE_PITCHES: process.env.FREE_PITCHES,
-      PACK_PRICE_FET: process.env.PACK_PRICE_FET,
       PACK_PRICE_USD: process.env.PACK_PRICE_USD,
+      PACK_PRICE_TESTFET: process.env.PACK_PRICE_TESTFET,
     };
-  return { ...common, PARTNER_AGENTS: addr("frontage"), STUDIO_HANDLE: AGENTS.studio.handle };
+  const prices =
+    key === "auditor"
+      ? { AUDIT_PRICE_USD: process.env.AUDIT_PRICE_USD, AUDIT_PRICE_TESTFET: process.env.AUDIT_PRICE_TESTFET }
+      : key === "studio"
+        ? { STUDIO_PRICE_USD: process.env.STUDIO_PRICE_USD, STUDIO_PRICE_TESTFET: process.env.STUDIO_PRICE_TESTFET }
+        : {};
+  return { ...common, ...prices, PARTNER_AGENTS: addr("frontage"), STUDIO_HANDLE: AGENTS.studio.handle };
 }
 
 const [cmd, which = "all", extra] = argv;

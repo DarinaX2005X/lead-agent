@@ -175,7 +175,7 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
             replyEndpoint={`/api/p/${p.slug}/event`}
             replyInitial={replyInitial}
             couldBeSpec={couldBeSpec}
-            studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null }}
+            studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null, details: studio?.details ?? null, draftUrl: studio?.draftUrl ?? null }}
             couldBeNote={stored ? (studio?.note ?? null) : null}
             todayViews={todayViews}
           />

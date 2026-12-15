@@ -88,7 +88,8 @@ export function composeInventory(g: GatherResult): Inventory | null {
   const home = g.home?.inv;
   if (!home || !g.home) return null;
   if (ERROR_PAGE.test(home.title) && (home.blocks?.length ?? 0) < 8) return null;
-  const all = [{ url: g.home.url, inv: home }, ...g.pages];
+  // inner pages that came back as a block or error page are not their pages
+  const all = [{ url: g.home.url, inv: home }, ...g.pages.filter((p) => !(ERROR_PAGE.test(p.inv.title) && (p.inv.blocks?.length ?? 0) < 8))];
   const inv: Inventory = {
     v: 1,
     url: g.home.url,

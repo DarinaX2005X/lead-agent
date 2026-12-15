@@ -7,6 +7,7 @@ import { takeQuota } from "@/lib/db";
 import { getPitch, recordOpen, recordTime, removePitch, setResponse } from "@/lib/pitch/store";
 import { previewToken } from "@/lib/pitch/run";
 import { VISITOR_COOKIE, signVisitor, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
+import { cleanText as clean, validContact } from "@/lib/pitch/reply";
 
 export const preferredRegion = "iad1";
 
@@ -14,6 +15,8 @@ const Body = z.object({
   type: z.enum(["open", "time_on_page", "want", "not_interested", "remove"]),
   valueMs: z.number().int().min(0).max(30 * 60_000).optional(),
   preview: z.string().max(64).optional(),
+  contact: z.string().max(200).optional(), // "I want this": an email or a phone, required
+  comment: z.string().max(1200).optional(), // optional comment, or the reason for "Not interested"
 });
 
 const COOKIE = VISITOR_COOKIE;
@@ -78,9 +81,15 @@ export async function POST(req: Request, ctx: RouteContext<"/api/p/[slug]/event"
       const result = await removePitch(slug, visitor);
       return withCookie(Response.json({ ok: true, result }));
     } else {
-      const record = (await takeQuota(`ans:${slug}:${ipKey}`, 20)) && (await takeQuota(`ans:${slug}`, 200));
-      if (record) await setResponse(slug, body.type, visitor);
-      return withCookie(new Response(null, { status: 204 }));
+      // "I want this" carries a way to reach them; the answer is confirmed only once it is stored
+      const contact = body.type === "want" ? validContact(body.contact) : null;
+      if (body.type === "want" && !contact) return withCookie(Response.json({ error: "contact" }, { status: 422 }));
+      const comment = clean(body.comment, 1000);
+      const allowed = (await takeQuota(`ans:${slug}:${ipKey}`, 20)) && (await takeQuota(`ans:${slug}`, 200));
+      if (!allowed) return withCookie(Response.json({ error: "too_many" }, { status: 429 }));
+      const stored = await setResponse(slug, body.type, visitor, contact, comment);
+      if (!stored) return withCookie(Response.json({ error: "not_saved" }, { status: 503 }));
+      return withCookie(Response.json({ ok: true, stored: true }));
     }
   } catch (e) {
     console.error("proof event failed", (e as Error).message);

@@ -227,6 +227,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
         u.offer
           ? `Got it. Last time I looked at ${next.niche} in ${next.city} for you: say **"more"** for the next ones, name another city or kind of business, or say **"pitch"** with a number from that list.`
           : `Say **"more"** for the next ${next.niche} in ${next.city}, name another city or kind of business, or say **"pitch"** with a number from the list.`,
+        intake(next),
       );
 
     const missing = { city: !next.city, niche: !next.niche };

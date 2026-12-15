@@ -16,6 +16,8 @@ export type RenderAudit = {
   fold: { words: number; things: number; text: string; call: Rect; action: Rect; name: Rect; proof: Rect; headlineLines: number | null; nameLines?: number | null };
   pageWords: number;
   overflow: { tag: string; cls: string; px: number; text: string }[];
+  offscreen?: { tag: string; cls: string; px: number; text: string }[];
+  overlaps?: { a: string; b: string; y: number }[]; // texts of different elements drawn over each other // text cut by the screen edge under a hidden overflow
   clipped: { tag: string; cls: string; text: string }[];
   clamped: number;
   brokenWords: { word: string; in: string }[];
@@ -129,6 +131,10 @@ export function findingsOf(a: RenderAudit): Finding[] {
   }
   const wide = Math.max(0, a.pageWidth - a.viewport.width, ...a.overflow.map((o) => o.px));
   if (wide > 1) f.push({ id: "overflow", level: "block", weight: 10, text: `The page is ${wide}px wider than the phone`, detail: `overflowing: ${a.overflow.map((o) => `${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
+  if (a.overlaps?.length)
+    f.push({ id: "overlap", level: "block", weight: 10, text: "Texts run into each other", detail: `texts drawn over each other at 390 px: ${a.overlaps.map((o) => `"${o.a}" and "${o.b}" at ${o.y}px`).join("; ")}; give each its own space (scale large type with clamp(), let it wrap, or move it)` });
+  if (a.offscreen?.length)
+    f.push({ id: "offscreen", level: "block", weight: 10, text: "Some text runs off the edge of the screen", detail: `text cut by the screen edge: ${a.offscreen.map((o) => `"${o.text}" in ${o.tag}.${o.cls} by ${o.px}px`).join("; ")}; make it fit (a smaller size, wrapping or a narrower element), do not hide the overflow` });
   for (const b of a.brokenWords.slice(0, 3))
     f.push({ id: `broken:${b.in}`, level: "fix", weight: 5, text: `A word in ${b.in === "h1" ? "the name or headline" : `a ${b.in}`} breaks across two lines`, detail: `"${b.word}" breaks across two lines in <${b.in}>` });
   for (const c of a.clipped.slice(0, 3)) f.push({ id: `clipped:${c.cls || c.tag}`, level: "fix", weight: 4, text: "Some text is cut off by its box", detail: `"${c.text}" is cut off (${c.tag}.${c.cls})` });
@@ -164,6 +170,8 @@ export function viewFindings(a: RenderAudit): Finding[] {
       f.push({ id: `w${w}:contrast:${p.where}`, level: "block", weight: 8, text: `${at}text in ${part(p.where)} is ${p.ratio}:1 against its background, below ${p.need}:1`, detail: `${at}"${p.sample}" (${p.fg} on ${p.bg}, ${p.minSize}px): ${p.ratio}:1, needs ${p.need}:1` });
     const wide = Math.max(0, v.pageWidth - v.viewport.width, ...v.overflow.map((o) => o.px));
     if (wide > 1) f.push({ id: `w${w}:overflow`, level: "block", weight: 8, text: `${at}the page is ${wide}px wider than the screen`, detail: `${at}overflowing: ${v.overflow.map((o) => `${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
+    if (v.overlaps?.length) f.push({ id: `w${w}:overlap`, level: "block", weight: 10, text: `${at}texts run into each other`, detail: `${at}texts drawn over each other: ${v.overlaps.map((o) => `"${o.a}" and "${o.b}" at ${o.y}px`).join("; ")}` });
+    if (v.offscreen?.length) f.push({ id: `w${w}:offscreen`, level: "block", weight: 8, text: `${at}some text runs off the edge of the screen`, detail: `${at}text cut by the screen edge: ${v.offscreen.map((o) => `"${o.text}" in ${o.tag}.${o.cls} by ${o.px}px`).join("; ")}` });
     for (const b of v.brokenWords.slice(0, 2)) f.push({ id: `w${w}:broken:${b.in}`, level: "fix", weight: 4, text: `${at}a word breaks across two lines`, detail: `${at}"${b.word}" breaks across two lines in <${b.in}>` });
     for (const c of v.clipped.slice(0, 2)) f.push({ id: `w${w}:clipped:${c.cls || c.tag}`, level: "fix", weight: 3, text: `${at}some text is cut off`, detail: `${at}"${c.text}" is cut off (${c.tag}.${c.cls})` });
     if (v.images.broken.length) f.push({ id: `w${w}:images`, level: "fix", weight: 4, text: `${at}${v.images.broken.length} image(s) do not load`, detail: `${at}${v.images.broken.join(", ")}` });

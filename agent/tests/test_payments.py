@@ -30,7 +30,7 @@ class Storage(dict):
 
 class CheckTransfer(unittest.TestCase):
     def check(self, t, buyer=None):
-        return payments.check_transfer(t, "0.5", ME, REF, ASKED, buyer)
+        return payments.check_transfer(t, "0.5", ME, REF, ASKED, buyer, "testnet")
 
     def test_valid_payment(self):
         self.assertEqual(self.check(tx()), (True, "verified"))
@@ -55,6 +55,9 @@ class CheckTransfer(unittest.TestCase):
     def test_amount_denom_and_failed_tx(self):
         self.assertFalse(self.check(tx(amount="0.4999"))[0])
         self.assertFalse(self.check(tx(denom="afet"))[0])  # mainnet coins do not pay a testnet price
+        # and test coins never pay a mainnet price
+        self.assertFalse(payments.check_transfer(tx(), "0.5", ME, REF, ASKED, None, "mainnet")[0])
+        self.assertTrue(payments.check_transfer(tx(denom="afet"), "0.5", ME, REF, ASKED, None, "mainnet")[0])
         self.assertFalse(self.check(tx(code=5))[0])
         self.assertFalse(self.check(None)[0])
 
@@ -74,3 +77,52 @@ class CheckTransfer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Quotes(unittest.TestCase):
+    def setUp(self):
+        self.env = {k: os.environ.get(k) for k in ("FET_NETWORK", "FET_RECEIVE_ADDRESS")}
+
+    def tearDown(self):
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_mainnet_needs_a_receiving_wallet(self):
+        os.environ["FET_NETWORK"] = "mainnet"
+        os.environ.pop("FET_RECEIVE_ADDRESS", None)
+        self.assertEqual(payments.customer_network(), "testnet")
+        os.environ["FET_RECEIVE_ADDRESS"] = "not-an-address"
+        self.assertEqual(payments.customer_network(), "testnet")
+        os.environ["FET_RECEIVE_ADDRESS"] = "fetch1rlphrpgk70uemwcnhuwds2clz6c9gmzpc5gyuz"
+        self.assertEqual(payments.customer_network(), "mainnet")
+        self.assertEqual(payments.recipient_for({"net": "mainnet"}, ME), "fetch1rlphrpgk70uemwcnhuwds2clz6c9gmzpc5gyuz")
+
+    def test_usd_price_converted_at_the_cached_rate_rounded_up(self):
+        os.environ["FET_NETWORK"] = "mainnet"
+        os.environ["FET_RECEIVE_ADDRESS"] = "fetch1rlphrpgk70uemwcnhuwds2clz6c9gmzpc5gyuz"
+        import time as _t
+        store = Storage()
+        store.set("fet_usd_rate", {"usd": 0.082, "at": _t.time()})
+        q = payments.quote(store, "19", "5")
+        self.assertEqual(q["net"], "mainnet")
+        self.assertEqual(q["fet"], "231.7074")  # 19 / 0.082 = 231.70731..., rounded up
+        self.assertIn("$19", payments.quote_label(q))
+
+    def test_no_rate_no_quote(self):
+        os.environ["FET_NETWORK"] = "mainnet"
+        os.environ["FET_RECEIVE_ADDRESS"] = "fetch1rlphrpgk70uemwcnhuwds2clz6c9gmzpc5gyuz"
+        orig = payments._fetch_rate
+        payments._fetch_rate = lambda: None
+        try:
+            self.assertIsNone(payments.quote(Storage(), "19", "5"))
+        finally:
+            payments._fetch_rate = orig
+
+    def test_testnet_uses_the_fixed_test_price(self):
+        os.environ["FET_NETWORK"] = "testnet"
+        q = payments.quote(Storage(), "19", "5")
+        self.assertEqual((q["net"], q["fet"]), ("testnet", "5"))
+        self.assertEqual(payments.recipient_for(q, ME), ME)

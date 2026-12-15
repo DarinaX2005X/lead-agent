@@ -33,6 +33,8 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/p/[slug]/design
       design: p.couldbe_status,
       view: progress?.view ?? studioView([], done),
       note: done ? (progress?.note ?? null) : null,
+      details: progress?.details ?? null,
+      draftUrl: progress?.draftUrl ?? null,
     },
     { headers },
   );

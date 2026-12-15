@@ -40,8 +40,9 @@ seller = Protocol(spec=payment_protocol_spec, role="seller")
 URL_RE = re.compile(r"(https?://[^\s<>\"']+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s<>\"']*)?)", re.I)
 
 
-def price() -> str:
-    return secret("AUDIT_PRICE_FET", "0.05")
+def quote(ctx: Context):
+    """One audit for an outside agent: AUDIT_PRICE_USD in FET on mainnet, AUDIT_PRICE_TESTFET on testnet."""
+    return payments.quote(ctx.storage, secret("AUDIT_PRICE_USD", "0.10"), secret("AUDIT_PRICE_TESTFET", "0.05"))
 
 
 def free_per_day() -> int:
@@ -83,15 +84,20 @@ async def on_request(ctx: Context, sender: str, req: AuditRequest):
         await ctx.send(sender, result)
         return
     # past the free audits: pay first, then the audit runs
-    save(ctx, f"pending:{req.job_id}", {"sender": sender, "url": req.url, "at": time.time()})
-    await ctx.send(sender, payments.fet_request(wallet(), price(), req.job_id, f"Website audit of {req.url[:80]}", "site_audit"))
-    await ctx.send(sender, AuditResult(job_id=req.job_id, ok=False, kind="payment_required", text=f"Free audits for today are used up. One audit is {price()} {payments.network_label()}; I've sent the payment request.", url=req.url))
+    q = quote(ctx)
+    if not q:
+        await ctx.send(sender, AuditResult(job_id=req.job_id, ok=False, kind="error", text="The FET price is not available right now, so I can't quote a paid audit. Please try again in a few minutes.", url=req.url))
+        return
+    to = payments.recipient_for(q, wallet())
+    save(ctx, f"pending:{sender}:{req.job_id}", payments.pending_record(q, to, {"sender": sender, "url": req.url}))
+    await ctx.send(sender, payments.fet_request(to, q, req.job_id, f"Website audit of {req.url[:80]}", "site_audit"))
+    await ctx.send(sender, AuditResult(job_id=req.job_id, ok=False, kind="payment_required", text=f"Free audits for today are used up. One audit is {payments.quote_label(q)}; I've sent the payment request.", url=req.url))
 
 
 @seller.on_message(CommitPayment)
 async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
     job_id = msg.reference or ""
-    pending = load(ctx, f"pending:{job_id}")
+    pending = load(ctx, f"pending:{sender}:{job_id}")
     if not pending or pending.get("sender") != sender:
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason="No audit is waiting for this payment."))
         return
@@ -102,14 +108,14 @@ async def on_commit(ctx: Context, sender: str, msg: CommitPayment):
     if msg.funds.payment_method != "fet_direct":
         ok, why = False, "only fet_direct is accepted"
     else:
-        ok, why = await asyncio.to_thread(payments.verify_fet, msg.transaction_id, price(), wallet(), job_id, float(pending.get("at") or 0), str(buyer) if buyer else None)
+        ok, why = await asyncio.to_thread(payments.verify_for, pending, msg.transaction_id, job_id, str(buyer) if buyer else None)
     if ok and not payments.claim_tx(ctx.storage, msg.transaction_id, job_id):
         ok, why = False, "this transaction already paid for another job"
     if not ok:
         ctx.logger.info(f"payment for {job_id} not verified: {why}")
         await ctx.send(sender, CancelPayment(transaction_id=msg.transaction_id, reason=f"Payment not verified: {why}."))
         return
-    drop(ctx, f"pending:{job_id}")
+    drop(ctx, f"pending:{sender}:{job_id}")
     await ctx.send(sender, CompletePayment(transaction_id=msg.transaction_id))
     result = await audit(pending["url"], job_id)
     ctx.logger.info(f"paid audit {job_id} {result.host} score={result.score} tx={msg.transaction_id[:12]}")

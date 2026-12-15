@@ -4,6 +4,7 @@ import { after } from "next/server";
 import { claimStale, failStale, getPitch } from "@/lib/pitch/store";
 import { runCapture } from "@/lib/pitch/run";
 import { runDesign } from "@/lib/pitch/design";
+import { studioProgress } from "@/lib/studio/store";
 
 export const maxDuration = 300;
 export const preferredRegion = "iad1";
@@ -24,8 +25,11 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/p/[slug]/status
       after(() => runDesign(slug).catch((e) => console.error("design resume failed", slug, (e as Error).message)));
     }
   }
+  // the studio's stage and what it has decided so far, for the agent's progress messages
+  const prog = p.status !== "capturing" ? await studioProgress(slug).catch(() => null) : null;
+  const now = prog?.view.steps.find((x) => x.state === "now") ?? null;
   return Response.json(
-    { status: p.status, kind: p.kind, step: p.step, design: p.couldbe_status, removed: Boolean(p.removed_at) },
+    { status: p.status, kind: p.kind, step: p.step, design: p.couldbe_status, removed: Boolean(p.removed_at), studio: prog ? { now: now?.label ?? null, details: prog.details, draftUrl: prog.draftUrl } : null },
     { headers: { "cache-control": "no-store" } },
   );
 }

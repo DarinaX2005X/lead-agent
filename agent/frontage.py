@@ -6,8 +6,9 @@ Fetch agent messages, each a separate Agentverse agent that anyone can hire on i
   - Frontage Scout    finds businesses in a niche and city whose website is losing them customers
   - Frontage Auditor  scores any website 0-100 with evidence
   - Frontage Studio   makes the proof page: the site today on a phone next to a redesign
-Frontage pays the studio per proof page in FET (Agent Payment Protocol, checked on-chain by the studio),
-and sells the designer a pitch pack after the free proof pages, by card (Stripe, test mode) or in FET.
+Frontage sells the designer a pitch pack after the free proof pages, by card (Stripe, test mode) or in
+FET, and settles each proof page with the studio through the same Agent Payment Protocol an outside
+agent would use.
 
 Pattern: orchestrator + specialists from the official fetch-hackathon-quickstarter (the user's session
 travels with each job so the specialist's answer reaches the same chat), Interactive Cards from the
@@ -47,6 +48,8 @@ from common import (
     brain_async,
     card_message,
     chat_text,
+    list_add,
+    list_drop,
     load,
     parse_selection,
     save,
@@ -94,8 +97,13 @@ def pack_pitches() -> int:
     return int(secret("PACK_PITCHES", "10") or 10)
 
 
-def pack_fet() -> str:
-    return secret("PACK_PRICE_FET", "5")
+def pack_usd() -> str:
+    return secret("PACK_PRICE_USD", "19")
+
+
+def pack_quote(ctx: Context):
+    """The pitch pack now: PACK_PRICE_USD in FET at the current rate on mainnet, PACK_PRICE_TESTFET on testnet."""
+    return payments.quote(ctx.storage, pack_usd(), secret("PACK_PRICE_TESTFET", "5"))
 
 
 def max_invoice_fet() -> float:
@@ -124,13 +132,13 @@ def pitches_left(a: dict) -> tuple:
     return jobbook.pitches_left(a, free_pitches())
 
 
-def cost_line(a: dict) -> str:
+def cost_line(a: dict, q: Optional[dict] = None) -> str:
     free, paid = pitches_left(a)
     if free > 0:
         return f"Free ({free} of {free_pitches()} free proof pages left)"
     if paid > 0:
         return f"1 from your pitch pack ({paid} left)"
-    return f"Needs a pitch pack: {pack_pitches()} proof pages for ${secret('PACK_PRICE_USD', '19.00')} or {pack_fet()} {payments.network_label()}"
+    return f"Needs a pitch pack: {pack_pitches()} proof pages for ${pack_usd()}" + (f", {payments.quote_label(q)}" if q else "")
 
 
 # ---------- jobs handed to specialists ----------
@@ -138,8 +146,7 @@ def cost_line(a: dict) -> str:
 async def hire(ctx: Context, user: str, session: Optional[str], kind: str, request, extra: Optional[dict] = None) -> None:
     req = request.model_dump() if hasattr(request, "model_dump") else request.dict()
     jobbook.record(ctx.storage, request.job_id, user=user, session=session, kind=kind, specialist=specialist(kind), req=req, extra={"sid": sender_id(user), **(extra or {})})
-    active = load(ctx, "jobs_active", [])
-    save(ctx, "jobs_active", (active + [request.job_id])[-60:])
+    list_add(ctx, "jobs_active", request.job_id, 60)
     await ctx.send(specialist(kind), request)
     ctx.logger.info(f"hired {kind} job={request.job_id}")
 
@@ -242,7 +249,9 @@ async def start_pitch(ctx: Context, sender: str, p: dict, news: Optional[str] = 
         save_account(ctx, sender, a)
         await offer_pack(ctx, sender)
         return
+    a["pitch_at"] = time.time()
     save_account(ctx, sender, a)
+    list_add(ctx, "designers", sender, 200)
     req = RedesignRequest(
         job_id=jobbook.new_id("studio"),
         url=p.get("url"),
@@ -260,7 +269,7 @@ async def offer_pack(ctx: Context, sender: str) -> None:
         ctx,
         sender,
         f"You've used your {free_pitches()} free proof pages. A pitch pack adds {pack_pitches()} more. Lead search, site scores and pitch tracking stay free.",
-        ("review", cards.buy_pack(secret("PACK_PRICE_USD", "19.00"), pack_fet(), payments.network_label(), pack_pitches(), stripe_ok)),
+        ("review", cards.buy_pack(pack_usd(), pack_quote(ctx), pack_pitches(), stripe_ok)),
     )
 
 
@@ -268,7 +277,13 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
     """RequestPayment with two rails: card through Stripe (test mode) and FET on the ledger."""
     reference = jobbook.new_id("pack")
     funds = []
-    meta = {"service": "frontage_pitch_pack", "pitches": str(pack_pitches()), "provider_agent_wallet": wallet(), "fet_network": payments.network_meta(), "memo": reference}
+    q = pack_quote(ctx)
+    to = payments.recipient_for(q, wallet()) if q else wallet()
+    meta = {"service": "frontage_pitch_pack", "pitches": str(pack_pitches()), "provider_agent_wallet": to, "memo": reference}
+    if q:
+        meta["fet_network"] = payments.network_meta(q["net"])
+        if q.get("rate"):
+            meta.update(price_usd=pack_usd(), fet_usd_rate=f"{q['rate']:.6f}")
     hosted_url = None
     try:
         c = await brain_async("/api/agent/checkout", {"op": "create", "senderId": sender_id(sender), "pack": "pitch10", "reference": reference}, timeout=10, retries=1)
@@ -281,14 +296,18 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
         a = account(ctx, sender)
         a["checkouts"] = ([{"id": c["embedded"]["id"], "reference": reference}, {"id": c["hosted"]["id"], "reference": reference}] + [x for x in a.get("checkouts") or [] if isinstance(x, dict)])[:6]
         save_account(ctx, sender, a)
-    funds.append(payments.fet_funds(pack_fet()))
-    save(ctx, f"pack:{reference}", {"user": sender, "at": time.time()})
+    if q:
+        funds.append(payments.fet_funds(q["fet"]))
+    if not funds:
+        await say(ctx, sender, "The FET price is not available right now, so I can't quote the pack in FET. Please try again in a few minutes; your free features keep working meanwhile.")
+        return
+    save(ctx, f"pack:{reference}", payments.pending_record(q, to, {"user": sender}) if q else {"user": sender, "at": time.time()})
     # the payment request goes first so ASI:One shows its payment card straight away
     await ctx.send(
         sender,
         RequestPayment(
             accepted_funds=funds,
-            recipient=wallet(),
+            recipient=to,
             deadline_seconds=1800,
             reference=reference,
             description=f"Frontage pitch pack: {pack_pitches()} proof pages with redesigns",
@@ -298,7 +317,8 @@ async def request_pack_payment(ctx: Context, sender: str) -> None:
     lines = [f"Here is the payment for the pitch pack ({pack_pitches()} proof pages)."]
     if hosted_url:
         lines.append(f"Pay by card in the payment card above, or on this Stripe page: {hosted_url} (test mode: card 4242 4242 4242 4242, any future date, any CVC), then say **paid**.")
-    lines.append(f"Or pay {pack_fet()} {payments.network_label()} from the payment card, or to my wallet `{wallet()}` with `{reference}` as the memo.")
+    if q:
+        lines.append(f"Or pay {payments.quote_label(q)} from the payment card, or to `{to}` with `{reference}` as the memo.")
     await say(ctx, sender, " ".join(lines))
 
 
@@ -402,6 +422,10 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     if not text:
         return
     track_shipmas_user(ctx, sender)
+    a = account(ctx, sender)
+    if a.get("last_session") != session_of(ctx):
+        a["last_session"] = session_of(ctx)  # where pushed news (an owner's answer) goes
+        save_account(ctx, sender, a)
     sel = parse_selection(text) or prose_selection(text)
     if sel and await handle_selection(ctx, sender, sel, text):
         return
@@ -420,7 +444,7 @@ async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
 
 def remember_leads(ctx: Context, user: str, leads: list) -> None:
     a = account(ctx, user)
-    a["leads"] = {str(l.n): {"n": l.n, "name": l.name, "host": l.host, "reason": l.reason} for l in leads}
+    a["leads"] = {str(l.n): {"n": l.n, "name": l.name, "host": l.host, "reason": l.reason, "image": l.image, "website": l.website} for l in leads}
     save_account(ctx, user, a)
 
 
@@ -436,11 +460,61 @@ async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
     if r.leads:
         remember_leads(ctx, job["user"], r.leads)
         free, _ = pitches_left(account(ctx, job["user"]))
-        await to_user(ctx, job, card_message(with_news(job, r.text), "carousel", cards.leads_carousel(r, free)))
+        # the swarm: the auditor scores the leads' own sites at the same time, while the designer reads the list
+        sites = [l for l in r.leads if l.website and l.host and not DIRECTORY_HOSTS.search(l.host)][:AUDIT_BATCH]
+        text = with_news(job, r.text)
+        if sites:
+            text += f"\n\nFrontage Site Auditor is scoring the {len(sites)} site{'s' if len(sites) != 1 else ''} on this list at the same time; the scores follow in a few seconds."
+        await to_user(ctx, job, card_message(text, "carousel", cards.leads_carousel(r, free)))
+        if sites:
+            await audit_batch(ctx, job, sites)
     elif r.kind == "clarify":
         await to_user(ctx, job, card_message(with_news(job, r.text), "custom", cards.intake_form()))
     else:
         await to_user(ctx, job, text_message(with_news(job, r.text)))
+
+
+AUDIT_BATCH = 3
+DIRECTORY_HOSTS = re.compile(r"(^|\.)(homeadvisor|angi|angieslist|yelp|facebook|fb|instagram|thumbtack|nextdoor|bbb|houzz|porch|yellowpages|linktr)\.", re.I)
+
+
+async def audit_batch(ctx: Context, job: dict, leads: list) -> None:
+    """Hire the auditor for several leads at once; one combined message when all scores are in."""
+    batch_id = jobbook.new_id("batch")
+    ids = []
+    for lead in leads:
+        req = AuditRequest(job_id=jobbook.new_id("audit"), url=lead.website, on_behalf_of=sender_id(job["user"]))
+        await hire(ctx, job["user"], job.get("session"), "auditor", req, {"batch": batch_id, "quiet": True, "lead": lead.n})
+        ids.append(req.job_id)
+    save(ctx, f"batch:{batch_id}", {"user": job["user"], "session": job.get("session"), "jobs": ids, "results": {}, "at": time.time(), "sent": False})
+    list_add(ctx, "batches_active", batch_id, 20)
+
+
+async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
+    if batch.get("sent") or not batch.get("results"):
+        return
+    batch["sent"] = True
+    save(ctx, f"batch:{batch_id}", batch)
+    a = account(ctx, batch["user"])
+    leads = a.get("leads") or {}
+    rows = sorted(batch["results"].values(), key=lambda x: (x.get("score") is None, x.get("score") or 0))
+    lines, items = [], []
+    for x in rows:
+        lead = leads.get(str(x["lead"])) or {}
+        name = lead.get("name") or x.get("host") or "This business"
+        score = f"{x['score']}/100 ({x['grade']})" if x.get("score") is not None else "could not be checked"
+        lines.append(f"- **#{x['lead']} {name}**: {score}." + (f" {x['finding']}." if x.get("finding") else ""))
+        items.append({
+            "id": f"lead-{x['lead']}",
+            **({"image": lead["image"]} if lead.get("image") else {}),
+            "title": f"{x['lead']}. {name}"[:80],
+            "subtitle": f"Score {score} · {x.get('host') or ''}"[:90],
+            "badges": [{"label": f"{x['score']}/100" if x.get("score") is not None else "not checked", "variant": "danger" if (x.get("score") or 100) < 55 else "warning" if (x.get("score") or 100) < 85 else "success"}],
+            "secondary_text": (x.get("finding") or "Nothing clearly broken on the homepage")[:140],
+            "primary_cta": {"label": "Make proof page", "selection": {"action": "pick_lead", "lead": f"lead-{x['lead']}"}},
+        })
+    text = "**Site scores** from Frontage Site Auditor, checked at the same time (lowest first):\n" + "\n".join(lines)
+    await send_in_session(ctx, batch["user"], card_message(text, "carousel", {"title": "Site scores", "subtitle": "Each site read the way a visitor's browser asks for it", "items": items}), batch.get("session"))
 
 
 @audit_jobs.on_message(AuditResult)
@@ -448,8 +522,18 @@ async def on_audit(ctx: Context, sender: str, r: AuditResult):
     if r.kind == "payment_required":
         return
     job = jobbook.accept(ctx.storage, r.job_id, sender)
-    if job:
-        await deliver_audit(ctx, job, r)
+    if not job:
+        return
+    if job.get("batch"):
+        batch = load(ctx, f"batch:{job['batch']}")
+        if not batch or batch.get("sent"):
+            return
+        batch["results"][r.job_id] = {"lead": job.get("lead"), "host": r.host, "score": r.score, "grade": r.grade, "finding": r.findings[0].evidence if r.findings else None}
+        save(ctx, f"batch:{job['batch']}", batch)
+        if len(batch["results"]) >= len(batch["jobs"]):
+            await send_batch(ctx, job["batch"], batch)
+        return
+    await deliver_audit(ctx, job, r)
 
 
 async def deliver_audit(ctx: Context, job: dict, r: AuditResult) -> None:
@@ -489,8 +573,19 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
             await to_user(ctx, job, card_message(with_news(job, u.text), "custom", cards.pitch_card(u, done=False)))
         else:
             await to_user(ctx, job, text_message(with_news(job, u.text)))
+    elif u.stage == "progress":
+        if u.draft_image:
+            await to_user(ctx, job, card_message(u.text, "custom", cards.draft_card(u)))
+        elif u.text:
+            await to_user(ctx, job, text_message(u.text))
     elif u.stage == "ready":
-        text = f"**The redesign for {u.name or u.host or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version. Send the owner the email above; I'll tell you when they open it or answer."
+        if not job.get("slug") and u.reused:
+            refund(ctx, job_id, job["user"])  # the same page as before is not charged again
+        if not job.get("slug") and u.text:
+            # a page made earlier and already redesigned: the full pitch (link, findings, email) at once
+            text = f"{with_news(job, u.text)}\n\nThe redesign is already on the page, next to the site as it is today."
+        else:
+            text = f"**The redesign for {u.name or u.host or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
         await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True)))
     elif u.stage == "failed":
         if not job.get("slug") and not u.slug:
@@ -516,6 +611,8 @@ async def on_invoice(ctx: Context, sender: str, req: RequestPayment):
         problem = "already paid"
     elif not funds or float(funds.amount) > max_invoice_fet():
         problem = "amount or currency not accepted"
+    elif (req.metadata or {}).get("fet_network") != "stable-testnet":
+        problem = "settlements between our agents run on the testnet only"
     if problem:
         ctx.logger.info(f"invoice {req.reference} refused: {problem}")
         await ctx.send(sender, RejectPayment(reason=problem))
@@ -565,8 +662,11 @@ async def on_pack_commit(ctx: Context, sender: str, msg: CommitPayment):
             ok, how = False, "Stripe could not be reached"
     elif msg.funds.payment_method == "fet_direct":
         buyer_wallet = (msg.metadata or {}).get("buyer_fet_wallet") or (msg.metadata or {}).get("buyer_fet_address")
-        ok, why = await asyncio.to_thread(payments.verify_fet, msg.transaction_id, pack_fet(), wallet(), msg.reference, float(pack.get("at") or 0), str(buyer_wallet) if buyer_wallet else None)
-        how = "FET, checked on-chain" if ok else why
+        if not pack.get("fet"):
+            ok, how = False, "no FET price was quoted for this request"
+        else:
+            ok, why = await asyncio.to_thread(payments.verify_for, pack, msg.transaction_id, msg.reference, str(buyer_wallet) if buyer_wallet else None)
+            how = "FET, checked on-chain" if ok else why
     if ok and not payments.claim_tx(ctx.storage, msg.transaction_id, msg.reference):
         ok, how = False, "this payment was already used"
     if not ok:
@@ -661,8 +761,9 @@ async def on_nudge(ctx: Context, sender: str, n: Nudge):
 async def watchdog(ctx: Context):
     """Quick pass, no network calls: which jobs are late, and what to do about each."""
     me = str(ctx.agent.address)
+    active = load(ctx, "jobs_active", [])
     keep = []
-    for job_id in load(ctx, "jobs_active", []):
+    for job_id in active:
         job = load(ctx, f"job:{job_id}")
         if not job or not job.get("expect_from"):
             continue
@@ -677,6 +778,10 @@ async def watchdog(ctx: Context):
             keep.append(job_id)
             continue
         if job.get("done") or job.get("started"):
+            continue
+        if job.get("quiet"):  # part of a batch: the batch goes out with what arrived
+            if age < 60:
+                keep.append(job_id)
             continue
         wait = STUDIO_WAIT_S if job.get("to") == "studio" else SPECIALIST_WAIT_S
         if age < wait:
@@ -695,12 +800,59 @@ async def watchdog(ctx: Context):
             keep.append(job_id)  # stays listed so a direct studio run can be watched
         elif age < 20 * 60:
             keep.append(job_id)
-    save(ctx, "jobs_active", keep)
+    list_drop(ctx, "jobs_active", [j for j in active if j not in keep])
+    batches = load(ctx, "batches_active", [])
+    still = []
+    for batch_id in batches:
+        batch = load(ctx, f"batch:{batch_id}")
+        if not batch or batch.get("sent"):
+            continue
+        if time.time() - float(batch.get("at") or 0) > 40:
+            await send_batch(ctx, batch_id, batch)  # what arrived in time; nothing if none did
+            continue
+        still.append(batch_id)
+    list_drop(ctx, "batches_active", [b for b in batches if b not in still])
+
+
+# ---------- news from the proof pages, pushed to the designer ----------
+
+@agent.on_interval(period=30.0)
+async def proof_page_news(ctx: Context):
+    """An owner answered on a proof page, or opened it for the first time: tell the designer now, in the
+    chat they last used. Each answer is taken once by the web API; each first open is announced once."""
+    by_sid = {}
+    for addr in load(ctx, "designers", []):
+        a = account(ctx, addr)
+        if time.time() - float(a.get("pitch_at") or 0) < 7 * 24 * 3600:
+            by_sid[sender_id(addr)] = addr
+    if not by_sid:
+        return
+    try:
+        r = await brain_async("/api/agent/news", {"senderIds": list(by_sid)[:50]}, timeout=15, retries=0)
+    except BrainError:
+        return
+    for e in r.get("events") or []:
+        addr = by_sid.get(e.get("senderId"))
+        if not addr:
+            continue
+        session = account(ctx, addr).get("last_session")
+        if e["kind"] == "answer" and e.get("response") == "want" and not e.get("fromSender"):
+            text = f"**{e['name']} wants the new site.** The owner tapped \"I want this\" on your proof page." + (f" Contact: {e['contact']}." if e.get("contact") else "") + (f" They wrote: \"{e['comment']}\"" if e.get("comment") else "") + "\n\nNext step: write to them today with your price and two times you can talk; the proof page stays up for them."
+            await send_in_session(ctx, addr, card_message(text, "custom", cards.owner_answer_card(e)), session)
+        elif e["kind"] == "answer" and not e.get("fromSender"):
+            await send_in_session(ctx, addr, text_message(f"{e['name']} tapped \"Not interested\" on your proof page." + (f" They wrote: \"{e['comment']}\"" if e.get("comment") else "") + " Say **more** for the next businesses on your list."), session)
+        elif e["kind"] == "removed":
+            await send_in_session(ctx, addr, text_message(f"The owner of {e['name']} asked to take their proof page down, so it is removed."), session)
+        elif e["kind"] == "opened" and not load(ctx, f"opened:{e['slug']}"):
+            save(ctx, f"opened:{e['slug']}", time.time())
+            secs = int(e.get("seconds") or 0)
+            await send_in_session(ctx, addr, text_message(f"**{e['name']} opened your proof page**" + (f" and spent {secs} s on it" if secs >= 5 else "") + f". [See it]({e['link']}). I'll tell you if they answer."), session)
 
 
 @agent.on_interval(period=600.0)
 async def keep_wallet_funded(ctx: Context):
-    if payments.network() == "testnet" and await asyncio.to_thread(payments.top_up_from_faucet, wallet()):
+    # Frontage's own wallet only settles with the studio, on the testnet
+    if await asyncio.to_thread(payments.top_up_from_faucet, wallet()):
         ctx.logger.info("wallet topped up from the testnet faucet")
 
 

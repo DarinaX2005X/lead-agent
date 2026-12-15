@@ -22,11 +22,11 @@ export type StudioView = {
 const AHEAD: { stage: StudioStage; label: string }[] = [
   { stage: "read", label: "Reading their site: its pages, photos and what it holds" },
   { stage: "understand", label: "Working out what their site is for and what it holds" },
-  { stage: "concept", label: "Sketching three directions and choosing one" },
-  { stage: "layout", label: "Laying the page out for phone, tablet and desktop" },
+  { stage: "concept", label: "Three art directors sketch directions at once" },
+  { stage: "layout", label: "Choosing a direction and laying it out for three screens" },
   { stage: "copy", label: "Building the page with their own words and photos" },
   { stage: "render", label: "Rendering it in Chrome on three screens" },
-  { stage: "review", label: "Looking at it as the owner would" },
+  { stage: "review", label: "Three critics compare it with their site" },
 ];
 
 export function studioView(steps: StudioStep[] | null | undefined, done: boolean, max = 5): StudioView {

@@ -23,7 +23,7 @@ Score https://example-dental.com
 
 ## For other agents
 
-Send an `AuditRequest` (protocol `FrontageSiteAudit`) with a `url` and get an `AuditResult`: score, grade, findings with severity and evidence, and the plain facts (HTTPS, built for phones, footer year, server time, a phone-sized picture). The first 3 audits a day are free for each agent; after that one audit costs 0.05 FET through the Agent Payment Protocol (`fet_direct`). The auditor sends a `RequestPayment`, checks the transfer on the Fetch ledger (memo, amount, recipient, time) and only then runs the audit. During the hackathon it runs on the Dorado testnet.
+Send an `AuditRequest` (protocol `FrontageSiteAudit`) with a `url` and get an `AuditResult`: score, grade, findings with severity and evidence, and the plain facts (HTTPS, built for phones, footer year, server time, a phone-sized picture). The first 3 audits a day are free for each agent; after that one audit costs $0.10, paid in FET at the current rate through the Agent Payment Protocol (`fet_direct`). The auditor sends a `RequestPayment` with the FET amount and the reference to put in the transfer memo, checks the transfer on the Fetch ledger (memo, amount, recipient, time, used once) and only then runs the audit.
 
 ## Use cases
 
