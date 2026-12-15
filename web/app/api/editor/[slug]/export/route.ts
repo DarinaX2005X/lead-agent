@@ -38,13 +38,14 @@ export async function GET(
   // Build zip
   let zipBytes: Uint8Array;
   try {
-    zipBytes = exportZip(state, ctx);
+    zipBytes = await exportZip(state, ctx);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ error: `Export failed: ${msg}` }, { status: 500 });
+    console.log("editor export failed", slug, msg);
+    return NextResponse.json({ error: "Could not build the site files. Try again." }, { status: 500 });
   }
 
-  const filename = zipFilename(slug);
+  const filename = zipFilename(ctx.name);
 
   return new NextResponse(Buffer.from(zipBytes), {
     status: 200,

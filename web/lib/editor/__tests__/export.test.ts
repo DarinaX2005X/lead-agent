@@ -1,106 +1,72 @@
-/**
- * lib/editor/__tests__/export.test.ts
- * Tests for lib/editor/export.ts (exportZip, zipFilename).
- * Uses node:test (not vitest).
- *
- * Note: fflate must be installed for exportZip to work.
- * If fflate is absent this test file will throw at import time.
- */
-
+// The downloaded site: a clean static folder with the business's real content and pictures, nothing of
+// Frontage. Run from app/web: `npx tsx --test lib/editor/__tests__/export.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { unzipSync, strFromU8 } from "fflate";
+import { buildSiteZip, creditsOf, imageUrlsOf, zipFilename } from "../export";
+import { bake, buildSlotData, applyOps } from "../doc";
+import { makeState, FIXTURE_CTX, FIXTURE_SLOTS } from "./fixture";
+import { renderPage } from "@/lib/couldbe/html";
 
-import { zipFilename } from "../export";
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
-// ---------------------------------------------------------------------------
-// zipFilename
-// ---------------------------------------------------------------------------
+function zipOf(state = makeState(), withImages = true) {
+  const page = bake(state);
+  const slots = buildSlotData(state, FIXTURE_SLOTS);
+  const urls = imageUrlsOf(renderPage(page, slots).body);
+  const images = new Map(withImages ? urls.map((u) => [u, { bytes: JPEG, type: "image/jpeg" }] as const) : []);
+  const files = unzipSync(buildSiteZip({ page, slots, title: FIXTURE_CTX.name, description: FIXTURE_CTX.description, images }));
+  return { files, urls };
+}
 
-describe("zipFilename", () => {
-  it("prefixes with frontage-", () => {
-    const name = zipFilename("sunrise-bakery");
-    assert.ok(name.startsWith("frontage-"));
+describe("buildSiteZip", () => {
+  it("has index.html, styles.css, README.txt and the pictures", () => {
+    const { files, urls } = zipOf();
+    assert.ok(files["index.html"] && files["styles.css"] && files["README.txt"]);
+    assert.ok(urls.length > 0, "the fixture shows at least one picture");
+    const pics = Object.keys(files).filter((f) => f.startsWith("images/"));
+    assert.equal(pics.length, urls.length);
+    assert.deepEqual(files[pics[0]], JPEG);
   });
 
-  it("ends with .zip", () => {
-    const name = zipFilename("sunrise-bakery");
-    assert.ok(name.endsWith(".zip"));
+  it("links the pictures relatively and the stylesheet", () => {
+    const html = strFromU8(zipOf().files["index.html"]);
+    assert.ok(/src="images\/picture-01\.jpg"/.test(html));
+    assert.ok(!/src="https?:/.test(html), "no picture left at a remote address when it was saved");
+    assert.ok(html.includes('href="styles.css"'));
   });
 
-  it("replaces unsafe characters with underscore", () => {
-    const name = zipFilename("hello world/test");
-    assert.ok(!name.includes(" "), "no spaces");
-    assert.ok(!name.includes("/"), "no slashes");
+  it("carries the business, never Frontage, a script, a slot or a CSP", () => {
+    const html = strFromU8(zipOf().files["index.html"]);
+    const readme = strFromU8(zipOf().files["README.txt"]);
+    assert.ok(html.includes(FIXTURE_CTX.name));
+    for (const s of [html, readme]) assert.ok(!/frontage/i.test(s), s.slice(0, 200));
+    assert.ok(!/<script|\{\{|Content-Security-Policy/i.test(html));
   });
 
-  it("truncates long slugs to ≤60+9 chars", () => {
-    const long = "a".repeat(100);
-    const name = zipFilename(long);
-    // "frontage-" (9) + slug (≤60) + ".zip" (4) = ≤73
-    assert.ok(name.length <= 73, `name too long: ${name.length}`);
+  it("keeps a picture that could not be fetched at its address and says so", () => {
+    const { files } = zipOf(makeState(), false);
+    const html = strFromU8(files["index.html"]);
+    assert.ok(/src="https:\/\//.test(html));
+    assert.ok(/could not be downloaded/.test(strFromU8(files["README.txt"])));
   });
 
-  it("handles empty slug", () => {
-    const name = zipFilename("");
-    assert.ok(name.startsWith("frontage-"));
-    assert.ok(name.endsWith(".zip"));
+  it("puts the designer's edits in the site", () => {
+    const s = applyOps(makeState(), [{ op: "setText", key: "t5", value: "Open at six" }], FIXTURE_CTX.concepts);
+    assert.ok(strFromU8(zipOf(s).files["index.html"]).includes("Open at six"));
+  });
+
+  it("lists the photo credits", () => {
+    const credits = creditsOf(FIXTURE_SLOTS);
+    const readme = strFromU8(zipOf().files["README.txt"]);
+    for (const c of credits) assert.ok(readme.includes(c));
   });
 });
 
-// ---------------------------------------------------------------------------
-// exportZip (requires fflate)
-// ---------------------------------------------------------------------------
-
-describe("exportZip", () => {
-  it("produces a non-empty Uint8Array", async () => {
-    // Dynamic import so if fflate is absent the error message is clear
-    let exportZip: (typeof import("../export"))["exportZip"];
-    try {
-      ({ exportZip } = await import("../export"));
-    } catch (err) {
-      // fflate not installed; skip this test with a helpful message
-      console.warn("exportZip test skipped: fflate not available.", err);
-      return;
-    }
-
-    const { FIXTURE_CTX, makeState } = await import("./fixture");
-    const state = makeState();
-    const bytes = exportZip(state, FIXTURE_CTX);
-    assert.ok(bytes instanceof Uint8Array);
-    assert.ok(bytes.length > 0, "zip is non-empty");
-  });
-
-  it("zip starts with PK magic bytes (0x50 0x4b)", async () => {
-    let exportZip: (typeof import("../export"))["exportZip"];
-    try {
-      ({ exportZip } = await import("../export"));
-    } catch {
-      return; // skip if fflate absent
-    }
-
-    const { FIXTURE_CTX, makeState } = await import("./fixture");
-    const state = makeState();
-    const bytes = exportZip(state, FIXTURE_CTX);
-    assert.equal(bytes[0], 0x50, "first byte is 0x50 (P)");
-    assert.equal(bytes[1], 0x4b, "second byte is 0x4b (K)");
-  });
-
-  it("zip contains index.html and style.css entries", async () => {
-    let exportZip: (typeof import("../export"))["exportZip"];
-    try {
-      ({ exportZip } = await import("../export"));
-    } catch {
-      return; // skip
-    }
-
-    const { FIXTURE_CTX, makeState } = await import("./fixture");
-    const state = makeState();
-    const bytes = exportZip(state, FIXTURE_CTX);
-
-    // Convert to string to find file name entries in the local file headers
-    const asStr = Buffer.from(bytes).toString("binary");
-    assert.ok(asStr.includes("index.html"), "index.html in zip");
-    assert.ok(asStr.includes("style.css"), "style.css in zip");
-    assert.ok(asStr.includes("README.txt"), "README.txt in zip");
+describe("zipFilename", () => {
+  it("is the business name as a file name", () => {
+    assert.equal(zipFilename("Prime Roofing"), "prime-roofing-site.zip");
+    assert.equal(zipFilename("All Aloha Plumbing, LLC"), "all-aloha-plumbing-llc-site.zip");
+    assert.equal(zipFilename(""), "site-site.zip");
   });
 });
