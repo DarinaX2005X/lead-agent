@@ -12,7 +12,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { checkEditToken } from "@/lib/editor/token";
-import { loadContext } from "@/lib/editor/context";
+import { loadContext, forgetContext } from "@/lib/editor/context";
 import { loadState, loadVersion, markPublished, listVersions, saveState } from "@/lib/editor/store";
 import { initialState, bake } from "@/lib/editor/doc";
 import { updateDesign } from "@/lib/pitch/store";
@@ -99,6 +99,7 @@ export async function POST(
   const bakedPage = bake(state);
   const updatedSpec = { ...ctx.published, page: bakedPage };
   await updateDesign(slug, updatedSpec);
+  forgetContext(slug);
 
   return NextResponse.json({ n, published: true });
 }

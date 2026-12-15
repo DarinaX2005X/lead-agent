@@ -109,7 +109,7 @@ function conceptOf(raw: unknown, i: number): Concept | null {
   return { label: idea ? idea.split(/[.:;]/)[0].slice(0, 60) : `Direction ${i + 1}`, gamut: gamut as Concept["gamut"], type: { display: str(t.display), body: str(t.body) } };
 }
 
-export async function loadContext(slug: string): Promise<EditorContext | null> {
+async function readContext(slug: string): Promise<EditorContext | null> {
   const p = await getPitch(slug).catch(() => null);
   if (!p || p.removed_at || p.couldbe_status !== "ready") return null;
   const published = parseCouldBeSpec(p.couldbe);
@@ -135,4 +135,26 @@ export async function loadContext(slug: string): Promise<EditorContext | null> {
   const description = (slots.t1 || p.makeover?.tagline || `${name}: services, reviews, hours and how to reach them.`) as string;
   const imageSources = Object.fromEntries((inv?.images ?? []).filter((im) => /^m\d{1,3}$/.test(im.id) && !(im as { broken?: boolean }).broken).map((im) => [im.id, im.src]));
   return { slug, name, title: name, description: description.slice(0, 160), published, slots, images, concepts, chosen, source, imageSources };
+}
+
+// One read per editing session: opening the editor reads the pitch, its Google listing and the studio's
+// directions fresh; every save, undo and redo after that reuses it for ten minutes on this server instance
+// instead of calling Google again (a save used to take about three seconds). Publish forgets it.
+const TTL_MS = 10 * 60_000;
+const memo = new Map<string, { at: number; ctx: Promise<EditorContext | null> }>();
+
+export function loadContext(slug: string, opts: { fresh?: boolean } = {}): Promise<EditorContext | null> {
+  const hit = memo.get(slug);
+  if (!opts.fresh && hit && Date.now() - hit.at < TTL_MS) return hit.ctx;
+  const ctx = readContext(slug).catch(() => null);
+  memo.set(slug, { at: Date.now(), ctx });
+  ctx.then((c) => {
+    if (!c) memo.delete(slug);
+  });
+  if (memo.size > 200) memo.delete(memo.keys().next().value as string);
+  return ctx;
+}
+
+export function forgetContext(slug: string): void {
+  memo.delete(slug);
 }

@@ -75,7 +75,7 @@ async function Editor({ params, searchParams }: Props) {
 
   if (!checkEditToken(slug, k)) notFound();
 
-  const ctx = await loadContext(slug);
+  const ctx = await loadContext(slug, { fresh: true });
   if (!ctx) notFound();
 
   const [saved, rows] = await Promise.all([loadState(slug), listVersions(slug).catch(() => [] as VersionMeta[])]);

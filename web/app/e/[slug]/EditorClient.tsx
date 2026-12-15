@@ -165,9 +165,12 @@ const SECTION_SELECTOR = "section,header,footer,nav,main,article,aside,div";
 
 function previewDoc(state: EditorState, slots: SlotData, width: number, screenH: number, outline: number | null): { doc: string; height: number } {
   const tpl = bake(state);
-  const measured = state.page.heights?.[String(width)] ?? (width === 390 ? state.page.height : undefined);
-  const height = measured && measured >= 600 ? Math.min(measured, 20000) : screenH;
-  let doc = pageDocument(tpl, slots, measured ? { screenH } : {});
+  // The frame is exactly the device's screen and the page scrolls inside it, as on a real phone. The page's
+  // measured height is not used: it goes stale as soon as a section is hidden or rebuilt and left empty
+  // space at the foot of the frame. Viewport units are then the screen's own, nothing to pin.
+  void width;
+  const height = screenH;
+  let doc = pageDocument(tpl, slots);
   if (outline) {
     // The selected section, by its place among the body's top-level sections; CSS only, the frame runs no script.
     const css = `body > :nth-child(${outline} of ${SECTION_SELECTOR}){outline:3px solid ${BRAND_HEX.yellow}!important;outline-offset:-3px!important}`;
@@ -605,12 +608,12 @@ export default function EditorClient({ slug, k, name, initialState, initialHisto
         </div>
         <div className="ed-well" ref={well}>
           {device === "phone" ? (
-            <Phone light="lit" scale={phoneScale} scroll label={`${name}, the page you are editing, on a phone`}>
+            <Phone light="lit" scale={phoneScale} label={`${name}, the page you are editing, on a phone`}>
               {iframe}
             </Phone>
           ) : (
             <div className="ed-screen" style={{ width: screenW } as CSSProperties}>
-              <Screen device={device} light="lit" scroll label={`${name}, the page you are editing, on a ${device}`}>
+              <Screen device={device} light="lit" label={`${name}, the page you are editing, on a ${device}`}>
                 {iframe}
               </Screen>
             </div>
