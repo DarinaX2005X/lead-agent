@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { brandFaults, brandOnPage, tooClose, type Brand } from "../brand";
-import { shortName, stuffedName } from "../names";
+import { keywordName, listingName, neutralName, shortName, stuffedName } from "../names";
 
 const aloha: Brand = { source: "site", light: 0.92, field: "#ffffff", colours: [{ c: "#eb552a", share: 0.06, from: "logo" }, { c: "#1988bb", share: 0.02, from: "header" }] };
 const teal: Brand = { source: "site", light: 0.9, field: "#ffffff", colours: [{ c: "#01a9c6", share: 0.1, from: "first screen" }] };
@@ -52,3 +52,22 @@ describe("names", () => {
     assert.equal(shortName("Williams Flower & Gift - Portland Florist"), "Williams Flower & Gift");
   });
 });
+
+describe("search phrases are not names", () => {
+  it("never shows a search phrase as a business name, and labels the business by what and where instead", () => {
+    const listing = "Plumbers Near Me, Water Heater, and Plumbing Services of Phoenix";
+    assert.equal(listingName(listing, "plumber", "Phoenix"), "Plumber in Phoenix");
+    for (const n of ["Plumbers Near Me", "Best Plumber Phoenix", "Cheap Roofing Mesa", "Affordable Movers", "24/7 Locksmith", "Top Rated Dentist", "Plumbing Services of Phoenix"])
+      assert.equal(keywordName(n, n.includes("Dentist") ? "dentist" : "plumber", ["Phoenix"]), true, n);
+    for (const n of ["Prime Roofing", "All Aloha Plumbing", "Roofing Pros", "Brimhall Family Dentistry", "Top Hat Chimney"])
+      assert.equal(keywordName(n, "roofing_contractor", ["Mesa"]), false, n);
+  });
+  it("prefers a name read from their signs, then the listing's head, then the plain label", () => {
+    assert.equal(listingName("Prime Roofing", "roofing_contractor", "Mesa"), "Prime Roofing");
+    assert.equal(listingName("Plumbers Near Me - Phoenix", "plumber", "Phoenix", "Saguaro Plumbing"), "Saguaro Plumbing");
+    assert.equal(listingName("Williams Flower & Gift - Portland Florist", "florist", "Portland"), "Williams Flower & Gift");
+    assert.equal(neutralName("roofing_contractor", "Mesa"), "Roofing contractor in Mesa");
+    assert.equal(neutralName(null, null), null);
+  });
+});
+

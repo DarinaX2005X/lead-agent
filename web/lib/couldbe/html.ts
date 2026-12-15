@@ -282,6 +282,11 @@ export function sanitize(html: string, urls: UrlRule): Clean {
         const k = k0.toLowerCase();
         let v = v0;
         if (k.startsWith("on") || /^xmlns:/.test(k)) continue;
+        // slot markup is only ever a whole, well-formed slot: never in a name, never half-made in a value
+        if (/[{}]/.test(k) || hasBadSlot(v)) {
+          dropped.add("attr");
+          continue;
+        }
         if (k === "style") {
           v = cleanDecls(v);
           if (!v) continue;
@@ -308,6 +313,7 @@ export function sanitize(html: string, urls: UrlRule): Clean {
           continue;
         }
         if (/javascript:|vbscript:|data:text/i.test(v)) continue;
+        if ((k === "href" || k === "src") && /\{\{|\}\}/.test(v) && !SLOT_ONE.test(v)) continue;
         attrs.push(`${isSvg ? (SVG_CASE[k] ?? k) : k}="${esc(v)}"`);
       }
       if (name === "img") {
@@ -353,8 +359,48 @@ export function sanitize(html: string, urls: UrlRule): Clean {
 // height: as measured in Chrome at 390 px; heights: at each rendered width ("390", "768", "1440")
 export type PageTemplate = { body: string; css: string; fonts: string[]; height?: number; heights?: Record<string, number> };
 export function toTemplate(html: string): { tpl: PageTemplate; dropped: string[] } {
-  const c = sanitize(html, templateUrls);
-  return { tpl: { body: c.body, css: c.css, fonts: c.fonts }, dropped: c.dropped };
+  // malformed slot markup goes from the raw page before it is sanitized, never from sanitized markup;
+  // if the sanitized body still holds any, the cleaned body is sanitized again
+  const first = dropBadSlots(html);
+  let c = sanitize(first.text, templateUrls);
+  const bad = [...first.bad];
+  for (let guard = 0; guard < 2; guard++) {
+    const again = dropBadSlots(c.body);
+    if (!again.bad.length) break;
+    bad.push(...again.bad);
+    c = { ...sanitize(again.text, templateUrls), css: c.css, fonts: c.fonts };
+  }
+  return { tpl: { body: c.body, css: c.css, fonts: c.fonts }, dropped: [...c.dropped, ...bad.map((b) => `malformed slot ${b.slice(0, 40)}`)] };
+}
+
+// One well-formed slot: {{key}}, {{#key}}, {{^key}} or {{/key}}.
+const SLOT_ONE = /^\{\{\s*[#^/]?\s*[\w.]+\s*\}\}$/;
+export const hasBadSlot = (v: string) => /\{\{|\}\}/.test(v.split(/\{\{\s*[#^/]?\s*[\w.]+\s*\}\}/).join(""));
+
+// Slot markup that is not one well-formed slot: a slot inside a slot ("{{t{{reviews_count}}}}"), a brace
+// pair around anything but a key, or a lone "{{" or "}}" with what is glued to it. Filled, it would show
+// the visitor a half-made "{{t12}}", so each such construct is taken out whole. Style blocks are left as
+// they are (CSS closes nested rules with "}}"). Runs only on markup that is sanitized afterwards.
+export function dropBadSlots(text: string): { text: string; bad: string[] } {
+  const bad: string[] = [];
+  const take = (m: string) => (bad.push(m), "");
+  const clean = (part: string) => {
+    let s = part;
+    for (let guard = 0; guard < 4; guard++) {
+      const next = s.replace(/\{\{[^{}<>]*\{\{[^{}<>]*\}\}[^{}<>]*\}\}/g, take);
+      if (next === s) break;
+      s = next;
+    }
+    return s
+      .split(/(\{\{\s*[#^/]?\s*[\w.]+\s*\}\})/)
+      .map((p, i) => (i % 2 ? p : p.replace(/\{\{[^{}<>]*\}\}/g, take).replace(/[^\s<>"'=]*\{\{[^\s<>"']*/g, take).replace(/[^\s<>"'=]*\}\}[^\s<>"']*/g, take)))
+      .join("");
+  };
+  const out = text
+    .split(/(<style\b[\s\S]*?<\/style\s*>)/i)
+    .map((p, i) => (i % 2 ? p : clean(p)))
+    .join("");
+  return { text: out, bad };
 }
 export function parseTemplate(v: unknown): PageTemplate | null {
   if (!v || typeof v !== "object") return null;
@@ -371,7 +417,7 @@ export type SlotData = Record<string, string | null | undefined>;
 
 // Fills blocks then values. Values are escaped; a block key is true when its value is a non-empty string.
 export function fill(text: string, data: SlotData): string {
-  let s = text;
+  let s = dropBadSlots(text).text;
   for (let guard = 0; guard < 6; guard++) {
     const next = s.replace(/\{\{([#^])\s*([\w.]+)\s*\}\}([\s\S]*?)\{\{\/\s*\2\s*\}\}/g, (_m, kind: string, key: string, inner: string) => {
       const has = Boolean(data[key]);

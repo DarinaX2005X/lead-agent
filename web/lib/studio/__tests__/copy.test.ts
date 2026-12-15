@@ -55,4 +55,20 @@ describe("places", () => {
     const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Phoenix plumbing</h2>" };
     assert.equal(lintPage(page, { name: "All Aloha" }, "All Aloha Plumbing in Phoenix, Arizona.").find((x) => x.id === "lint:place"), undefined);
   });
+  it("reads a question heading through its slot: their own question in a heading is still a question", () => {
+    const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>{{t51}}</h2><p>{{t52}}</p>" };
+    const f = lintPage(page, { name: "Prime Roofing", t51: "What condition is your roof in?", t52: "We inspect." }, "Prime Roofing. What condition is your roof in? We inspect.");
+    assert.ok(f.find((x) => x.id === "lint:question"));
+    const ok = lintPage({ ...page, body: "<h1>{{name}}</h1><h2>Roof checks</h2><p>{{t51}}</p>" }, { name: "Prime Roofing", t51: "What condition is your roof in?" }, "Prime Roofing. What condition is your roof in?");
+    assert.equal(ok.find((x) => x.id === "lint:question"), undefined);
+  });
+  it("blocks a question anywhere in a heading, and a search phrase as the main heading", () => {
+    const q = lintPage({ css: "", fonts: [], body: "<h1>Burst pipe? <span>The plumbers are.</span></h1>" }, {}, "the plumbers are.");
+    assert.equal(q.find((x) => x.id === "lint:question")?.level, "block");
+    const seo = lintPage({ css: "", fonts: [], body: "<header><b>{{name}}</b></header><h1>Plumbers Near Me</h1><h2>Water heaters</h2>" }, { name: "Plumber in Phoenix" }, "Plumbers Near Me. Water heaters in Phoenix.");
+    assert.equal(seo.find((x) => x.id === "lint:search-name")?.level, "block");
+    const named = lintPage({ css: "", fonts: [], body: "<h2>Water heaters</h2><h1>{{name}}</h1>" }, { name: "All Aloha Plumbing" }, "All Aloha Plumbing. Water heaters.");
+    assert.equal(named.find((x) => x.id === "lint:search-name"), undefined);
+  });
 });
+

@@ -182,3 +182,15 @@ export function studioNote(f: NonNullable<StudioState["final"]>, wide = false): 
   if (wide) return `Designed and built for you from your own details, then rendered in Chrome on a real computer at phone, tablet and desktop sizes and checked ${times} for contrast, layout and button sizes before it was shown here.`;
   return `Designed and built for you from your own details, then rendered in Chrome at phone size on a real computer and checked ${times} for contrast, layout and button sizes before it was shown here.`;
 }
+
+// A page a designer has published from the editor holds their words and choices: the studio's checks
+// and repairs leave it alone. A missing table means no one has edited yet; any other error is treated
+// as edited, so a database hiccup never lets a repair overwrite a designer's page.
+export async function designerPublished(slug: string): Promise<boolean> {
+  try {
+    const rows = (await db()`select 1 from editor_versions where slug = ${slug} and published = true limit 1`) as unknown[];
+    return rows.length > 0;
+  } catch (e) {
+    return !/does not exist/i.test((e as Error).message);
+  }
+}

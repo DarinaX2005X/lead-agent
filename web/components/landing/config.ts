@@ -7,7 +7,8 @@ export const SOURCE_URL = "https://github.com/DarinaX2005X/lead-agent";
 // The showcase is hand-picked, never "the latest pitches": a real user's proof page belongs to them and
 // is only shown here when it is added to this list by hand. Every one had a site to begin with, so each
 // before-and-after has a before. The hero pitch also gives the conversation (the search it came from).
-export const HERO_SLUG = "8uO4yEEBZN-M";
-// The landing's short gallery (after the hero), and /work shows the whole list in this order.
-export const PROOF_SLUGS = ["GlSLCbGsoh6u", "woV17CtJxMUU"] as const;
-export const SHOWCASE_SLUGS = [HERO_SLUG, ...PROOF_SLUGS] as const;
+export const HERO_SLUG = "GlSLCbGsoh6u";
+// The landing's short gallery (after the hero); /work shows these, then MORE_SLUGS, in this order.
+export const PROOF_SLUGS = ["woV17CtJxMUU", "fR8CThyBeZGN", "jiIQwgiegH2g"] as const;
+export const MORE_SLUGS = ["UXyaxo-Cq8VS", "gqqna_S-vjh9"] as const;
+export const SHOWCASE_SLUGS = [HERO_SLUG, ...PROOF_SLUGS, ...MORE_SLUGS] as const;

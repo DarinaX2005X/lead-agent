@@ -2,7 +2,7 @@
 // Run from app/web: `npx tsx --test lib/couldbe/__tests__/html.test.ts`
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cleanCss, cleanDecls, fill, pageCsp, pageDocument, pinViewportUnits, renderPage, toTemplate } from "../html";
+import { cleanCss, cleanDecls, dropBadSlots, fill, pageCsp, pageDocument, pinViewportUnits, renderPage, toTemplate } from "../html";
 
 const FOREIGN = /evil\.example|url\s*\(|@import|image-set|expression|javascript:/i;
 
@@ -118,5 +118,58 @@ describe("html", () => {
 
   it("pins viewport units to the device's screen height when the frame is as tall as the page", () => {
     assert.equal(pinViewportUnits(".h{min-height:100vh;height:calc(80svh - 2rem);top:-5dvh}", 900), ".h{min-height:900px;height:calc(720px - 2rem);top:-45px}");
+  });
+});
+
+describe("slot syntax", () => {
+  it("takes a slot inside a slot out of the template, so the visitor never sees a half-filled {{t12}}", () => {
+    const html = `<main><h1>{{name}}</h1><p class="lead">{{t{{reviews_count}}}}</p><p>{{t3}}</p>${"<p>x</p>".repeat(60)}</main>`;
+    const { tpl, dropped } = toTemplate(html);
+    assert.doesNotMatch(tpl.body, /\{\{t\{\{|reviews_count/);
+    assert.match(tpl.body, /\{\{t3\}\}/);
+    assert.ok(dropped.some((d) => /malformed slot/.test(d)));
+  });
+  it("fills an old template with a nested slot without showing braces", () => {
+    const out = fill(`<p>{{t{{reviews_count}}}}</p><p>{{t3}}</p>`, { reviews_count: "12", t3: "Roof repair", t12: "secret" });
+    assert.equal(out, "<p></p><p>Roof repair</p>");
+    assert.doesNotMatch(out, /secret|\{|\}/);
+  });
+  it("takes a stray brace construct out whole and keeps well-formed slots and blocks", () => {
+    const { text, bad } = dropBadSlots("<p>{{ name }} {{#tel}}<a>{{phone}}</a>{{/tel}} {{oops</p><p>{{ not a key }} x}}y</p>");
+    assert.equal(text, "<p>{{ name }} {{#tel}}<a>{{phone}}</a>{{/tel}} </p><p> </p>");
+    assert.equal(bad.length, 3);
+  });
+  it("leaves CSS braces in a style block alone", () => {
+    const css = "<style>@media (min-width:768px){.a{color:red}}</style>";
+    assert.equal(dropBadSlots(css + "<p>{{t1}}</p>").text, css + "<p>{{t1}}</p>");
+    const { tpl } = toTemplate(`${css}<main><h1>{{name}}</h1>${"<p>x</p>".repeat(60)}</main>`);
+    assert.match(tpl.css, /@media/);
+  });
+  it("never lets a crafted slot inside an attribute through", () => {
+    const html = [
+      `<main><h1>{{name}}</h1>`,
+      `<a href="{{t{{tel}}}}">a</a>`,
+      `<a href="{{tel}}{{maps}}">b</a>`,
+      `<a href="{{maps}}}}" class="m">c</a>`,
+      `<p title="{{a{{b}}}}" class="k">t</p>`,
+      `<p title="x}}&quot; onmouseover=&quot;alert(1)">u</p>`,
+      `<p {{x}}="1" data-role="r">v</p>`,
+      `<img src="{{g1}}}}" alt="{{i{{n}}.title}}">`,
+      `<img src="{{g2}}" alt="{{i2.title}}">`,
+      "<p>x</p>".repeat(60),
+      `</main>`,
+    ].join("");
+    const { tpl } = toTemplate(html);
+    assert.doesNotMatch(tpl.body, /\{\{[^}]*\{\{|\}\}\}|\{\{x\}\}=/);
+    for (const m of tpl.body.matchAll(/\s([\w-]+)="([^"]*)"/g)) {
+      assert.doesNotMatch(m[1], /[{}]|^on/);
+      if (/\{\{|\}\}/.test(m[2])) assert.match(m[2], /^(\{\{\s*[\w.]+\s*\}\}|[^{}]*)+$/, m[0]);
+      if (m[1] === "href" || m[1] === "src") assert.ok(!/\{\{|\}\}/.test(m[2]) || /^\{\{[\w.]+\}\}$/.test(m[2]), m[0]);
+    }
+    assert.match(tpl.body, /<img src="\{\{g2\}\}" alt="\{\{i2\.title\}\}">/);
+    // filled, a crafted value from the data cannot open markup either
+    const filled = renderPage(tpl, { name: "N", g2: "https://img.example/a.jpg", "i2.title": '"><script>alert(1)</script>', tel: "tel:1" });
+    assert.doesNotMatch(filled.body, /<script/i);
+    for (const m of filled.body.matchAll(/\s([\w-]+)="[^"]*"/g)) assert.doesNotMatch(m[1], /^on/);
   });
 });

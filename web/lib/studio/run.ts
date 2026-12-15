@@ -31,18 +31,18 @@ import { brandFaults, brandFrom, brandOnPage, brandText, tooClose } from "./bran
 import { knowledgeFor, sheets } from "./library";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
-import { shortName, stuffedName } from "./names";
+import { keywordName, listingName } from "./names";
 import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, siteBlock, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
 import { BUILD_SYSTEM, CONCEPT_SYSTEM, CRITIC_SYSTEM, LAYOUT_SYSTEM, MOODBOARD_SYSTEM, REVISE_SYSTEM, SYSTEM_SYSTEM, UNDERSTAND_SYSTEM } from "./rules";
-import { openRun, recentLooks, saveDraftShots, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
+import { designerPublished, openRun, recentLooks, saveDraftShots, saveShot, saveState, type Draft, type Look, type StudioRun } from "./store";
 import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|brand:lost/; // faults that block publishing
+const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|brand:lost/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -314,16 +314,16 @@ async function nameFrom(c: Ctx, name: unknown): Promise<void> {
   };
   // a business with a listing keeps its listing name, unless that name is stuffed with search words:
   // then it goes by the name the model read from its signs, photos or reviews, or the listing's head
+  // (or, when neither is a name but a search phrase, a plain label of what they do and where)
   if (c.place) {
-    if (!stuffedName(c.place.name)) return;
-    const pick = n && n.length >= 3 && n.length <= 32 && !stuffedName(n) && grounded(n) ? n : shortName(c.place.name);
+    const pick = listingName(c.place.name, c.place.primaryType, cityOf(c.place), n && grounded(n) ? n : null);
     if (pick === c.place.name) return;
     c.pitch.display_name = pick;
     c.slots.name = c.renderSlots.name = c.input.name = pick;
     await saveDisplayName(c.slug, pick).catch(() => {});
     return;
   }
-  if (!inv || n.length < 2 || n.length > 60 || n === inv.name || !grounded(n)) return;
+  if (!inv || n.length < 2 || n.length > 60 || n === inv.name || !grounded(n) || keywordName(n)) return;
   inv.name = n;
   c.pitch.inventory = inv;
   c.slots.name = c.renderSlots.name = c.input.name = n;
@@ -739,7 +739,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
   await save(c);
   const spec = structuredClone(pick.spec);
   // no sentence the model wrote itself is published: what the repair could not replace is taken out
-  if (spec.page && c.source.length > 40) {
+  if (spec.page && c.source.length > 40 && !(await designerPublished(c.slug))) {
     const { tpl, removed } = stripOwnCopy(spec.page, c.source);
     if (removed.length) {
       console.log("studio removed own copy", c.slug, removed.length);
@@ -800,6 +800,8 @@ async function setup(args: { slug: string; base: string; budgetMs?: number }): P
 // A published page measured again with the current checks; when a fault that blocks publishing is found,
 // one repair pass fixes what was measured, and the repaired page replaces it only if it measures better.
 export async function repairPublished(args: { slug: string; base: string }): Promise<{ repaired: boolean; before: number; after: number | null }> {
+  // a page the designer published from the editor is theirs: never measured again, stripped or replaced here
+  if (await designerPublished(args.slug)) return { repaired: false, before: 0, after: null };
   const { c, refresh } = await setup({ ...args, budgetMs: 240_000 });
   await refresh();
   c.run = await openRun(args.slug);

@@ -6,6 +6,7 @@ import type { PageTemplate, SlotData } from "@/lib/couldbe/html";
 import type { Finding } from "./audit";
 import type { Inventory } from "@/lib/site/inventory";
 import { placesIn } from "./places";
+import { keywordName } from "./names";
 
 const BANNED_FACES = /\b(bricolage|inter|roboto|open sans|lato|montserrat|poppins|arial|helvetica|playfair|instrument serif|space grotesk|dancing script|pacifico|great vibes|lobster)\b/i;
 const HYPE = /\b(best|#1|number one|leading|premier|world[- ]class|unmatched|unbeatable|top[- ]rated|trusted|guarantee[ds]?|revolutionary|seamless|effortless|magic(al)?|cutting[- ]edge|state[- ]of[- ]the[- ]art|one[- ]stop|elevate|unlock|journey|look no further|second to none|experts?)\b/i;
@@ -103,14 +104,26 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
   }
   if (!/data-primary/.test(body)) add("lint:primary-action", "note", 1, "No main action marked", "mark the page's main action link with data-primary");
   const h1 = (body.match(/<h1[\s>]/g) ?? []).length;
-  if (h1 !== 1) add("lint:h1", "fix", 2, h1 ? "More than one main heading" : "No main heading", "the page needs exactly one <h1>");
+  if (h1 !== 1) add("lint:h1", "block", 4, h1 ? "More than one main heading" : "No main heading", "the page needs exactly one <h1>");
 
   const texts = ownText(body);
   const all = texts.join(" \n ");
   const src = source + " " + norm(source);
   if (/[·•|]\s|\s[·•|]/.test(all)) add("lint:dots", "fix", 6, "Facts strung together with dots or bars", "a line joins facts with · • or |: give each fact its own place");
-  const heads = (body.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g) ?? []).map((h) => h.replace(/<[^>]+>/g, "").trim());
-  if (heads.some((h) => /\?$/.test(h))) add("lint:question", "fix", 3, "A heading asks a question", "a heading ends with a question mark: say it as a statement");
+  // a heading as the visitor reads it: their text in a slot counts as much as words of its own
+  const heads = (body.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g) ?? []).map((h) =>
+    h
+      .replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => String(slots[k] ?? ""))
+      .replace(/<[^>]+>/g, "")
+      .trim(),
+  );
+  const asks = heads.find((h) => /\?/.test(h));
+  if (asks)
+    add("lint:question", "block", 6, "A heading asks a question", `the heading "${asks.slice(0, 80)}" asks a question: say it as a statement, or if it is their own question in a slot, set that slot as body text and head the part with a statement`);
+  // the main heading is never a search phrase ("Plumbers Near Me", "Best Roofer Mesa"), even when it is on their own banner
+  const main = heads[(body.match(/<h[1-4][^>]*>/g) ?? []).findIndex((h) => /^<h1/i.test(h))]?.replace(/\s+/g, " ");
+  if (main && keywordName(main, null, placesIn(source)))
+    add("lint:search-name", "block", 6, "The main heading is a search phrase", `the <h1> "${main.slice(0, 60)}" reads as words typed into a search box, not a name or a statement: head the page with {{name}} or a plain line of what they do`);
   if (/\{\{\s*phone\s*\}\}/.test(body) && !/white-space\s*:\s*nowrap/i.test(css + body)) add("lint:phone-wrap", "fix", 4, "The phone number can break across lines", "the element holding {{phone}} needs white-space: nowrap");
   if (/!/.test(all)) add("lint:bang", "fix", 2, "An exclamation mark", "exclamation marks are not used");
   if (/\p{Extended_Pictographic}/u.test(all.replace(/[★☆✓✔©®™]/g, ""))) add("lint:emoji", "fix", 3, "Emoji in the page", "emoji used as icons or decoration");
