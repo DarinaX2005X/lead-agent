@@ -146,6 +146,7 @@ export const FIXTURE_CTX: EditorContext = {
   concepts: [CONCEPT_BLUE, CONCEPT_GREEN],
   chosen: 0,
   source: "https://sunrise-bakery.example.com",
+  imageSources: { m1: "https://sunrise-bakery.example.com/img/bread.jpg" },
 };
 
 // ---------------------------------------------------------------------------

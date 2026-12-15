@@ -12,6 +12,7 @@ import { loadContext } from "@/lib/editor/context";
 import { loadState } from "@/lib/editor/store";
 import { initialState } from "@/lib/editor/doc";
 import { exportZip, zipFilename } from "@/lib/editor/export";
+import { fetchImage } from "@/lib/safe-fetch";
 
 function notFound(msg = "Not found"): NextResponse {
   return NextResponse.json({ error: msg }, { status: 404 });
@@ -38,7 +39,7 @@ export async function GET(
   // Build zip
   let zipBytes: Uint8Array;
   try {
-    zipBytes = await exportZip(state, ctx);
+    zipBytes = await exportZip(state, ctx, (url, o) => fetchImage(url, o));
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.log("editor export failed", slug, msg);

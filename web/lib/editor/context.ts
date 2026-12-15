@@ -89,6 +89,9 @@ export interface EditorContext {
   chosen: number;
   /** Source site URL or content (used by lintPage and stripOwnCopy) */
   source: string;
+  /** Where each image of their own site really lives (m<N> to its original address), for the export:
+   *  fetched through the SSRF-safe path exactly like the /p/[slug]/img/[id] photo proxy does. */
+  imageSources: Record<string, string>;
 }
 
 // loadContext: the real body, written on import (Shelled wrote the types and a stand-in).
@@ -130,5 +133,6 @@ export async function loadContext(slug: string): Promise<EditorContext | null> {
   }
   const source = [inventorySource(inv), p.site_text, p.site_title, name, ...Object.entries(slots).filter(([k]) => !/^(m|l|g)\d|\.img$|\.href$|^(tel|maps|booking|photo|mailto)$/.test(k)).map(([, v]) => v)].filter(Boolean).join(" . ");
   const description = (slots.t1 || p.makeover?.tagline || `${name}: services, reviews, hours and how to reach them.`) as string;
-  return { slug, name, title: name, description: description.slice(0, 160), published, slots, images, concepts, chosen, source };
+  const imageSources = Object.fromEntries((inv?.images ?? []).filter((im) => /^m\d{1,3}$/.test(im.id) && !(im as { broken?: boolean }).broken).map((im) => [im.id, im.src]));
+  return { slug, name, title: name, description: description.slice(0, 160), published, slots, images, concepts, chosen, source, imageSources };
 }
