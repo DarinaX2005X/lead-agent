@@ -16,10 +16,11 @@ import { knownPlace, type Place } from "@/lib/places";
 import { remember } from "@/lib/places-budget";
 import { placeDetails } from "@/lib/pitch/place";
 import { fetchPage } from "@/lib/safe-fetch";
-import { gatherContacts, withPhone, type Contacts } from "@/lib/leads/contacts";
+import { gatherContacts, hasDirect, withPhone, type Contacts } from "@/lib/leads/contacts";
+import { storyRank } from "@/lib/leads/story";
 import { leadName } from "@/lib/leads/brand";
 import { writeOpeners } from "@/lib/leads/openers";
-import { NOT_INSPECTED, toLead, type SearchOutcome, type StoredLead } from "@/lib/leads/search";
+import { NOT_INSPECTED, rankSignals, toLead, type SearchOutcome, type StoredLead } from "@/lib/leads/search";
 
 // searched_at: when the search itself ran (what the designer is told); prepared_at: when it was last made ready
 export type Memory = { key: string; niche: string; city: string; offer: Offer; offerText: string; leads: StoredLead[]; prepared_at: string; searched_at: string };
@@ -124,8 +125,11 @@ async function siteOf(l: StoredLead, place: Place | null): Promise<string | null
 
 // One earlier lead made ready to show again: its name, its site and its published contacts, kept in the
 // Places cache as a basic listing (pp:). Null when it has no real name or nothing to reach it by.
-async function hydrate(l: StoredLead, deadline: number): Promise<StoredLead | null> {
-  if (NOT_INSPECTED.test(l.reason.evidence)) return null;
+async function hydrate(raw: StoredLead, offer: Offer, deadline: number): Promise<StoredLead | null> {
+  // an earlier search may have ranked by older rules: its findings are ranked again by today's
+  const ranked = rankSignals([raw.reason, ...raw.others].filter((x) => x && !NOT_INSPECTED.test(x.evidence)), offer);
+  if (!ranked.reason || ranked.fit < 0.3) return null;
+  const l: StoredLead = { ...raw, reason: ranked.reason, others: ranked.others };
   const known = await knownPlace(l.placeId);
   const details = known ? null : await placeDetails(l.placeId, 3000).catch(() => null);
   const name = known?.name ?? details?.name;
@@ -173,21 +177,23 @@ export async function prepareMemory(a: { niche: string; city: string; offer: Off
     select leads, created_at from (select leads, created_at from searches
     where offer = ${a.offer} and lower(regexp_replace(niche, '^(small|independent|local)\\s+', '')) = ${nicheKey(a.niche)}
       and lower(split_part(city, ',', 1)) = ${cityKey(a.city)} and created_at > now() - interval '14 days'
-    order by (leads->0 ? 'contacts') desc, jsonb_array_length(leads) desc, created_at desc limit 6) s`.catch(() => [])) as { leads: StoredLead[]; created_at: string }[];
+    order by (leads->0 ? 'contacts') desc, jsonb_array_length(leads) desc, created_at desc limit 12) s`.catch(() => [])) as { leads: StoredLead[]; created_at: string }[];
   const seen = new Set<string>();
   const candidates: StoredLead[] = [];
   for (const r of rows)
     for (const l of r.leads)
-      if (!seen.has(l.placeId) && candidates.length < want * 3) {
+      if (!seen.has(l.placeId) && candidates.length < want * 5) {
         seen.add(l.placeId);
         candidates.push(l);
       }
   // a few at a time, best leads first, until enough are ready or time is up
   const out: StoredLead[] = [];
-  for (let i = 0; i < candidates.length && out.length < want && Date.now() < deadline - 3000; i += 6) {
-    const ready = await Promise.all(candidates.slice(i, i + 6).map((l) => hydrate(l, deadline).catch(() => null)));
+  for (let i = 0; i < candidates.length && out.length < want && Date.now() < deadline - 3000; i += 8) {
+    const ready = await Promise.all(candidates.slice(i, i + 8).map((l) => hydrate(l, a.offer, deadline).catch(() => null)));
     out.push(...ready.filter((x): x is StoredLead => x !== null));
   }
+  // the order a live search gives: businesses you can write to first, then the strongest story
+  out.sort((x, y) => Number(hasDirect(withPhone(y.contacts as Contacts | undefined, null))) - Number(hasDirect(withPhone(x.contacts as Contacts | undefined, null))) || storyRank(x.reason.id) - storyRank(y.reason.id));
   out.splice(want);
   // what the designer is told is when the newest of those searches ran
   const newest = rows.map((r) => new Date(r.created_at).getTime()).filter(Number.isFinite).sort((x, y) => y - x)[0];
