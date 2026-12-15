@@ -87,24 +87,12 @@ For [Merry Shipmas](https://merryshipmas.com/), Frontage uses the Fetch.ai Chat 
 
 ## How it works
 
-```mermaid
-flowchart TD
-  A["Designer in ASI:One"] --> F["Frontage"]
-  F --> S["Scout"]
-  F --> U["Site Auditor"]
-  F --> T["Studio"]
-  S --> L["Google Places or Overture"]
-  U --> W["Website checks"]
-  S --> W
-  T --> B["Chrome in Luxor"]
-  B --> D["Draft and review"]
-  D -->|Render again| B
-  D --> E["Private editor"]
-  E -->|Publish| P["Owner comparison"]
-  P -->|Reply| F
-```
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/readme/workflow-mobile.svg">
+  <img width="100%" src="docs/readme/workflow.svg" alt="Frontage routes ASI:One requests to Scout for leads, Site Auditor for evidence and Studio for a redesign. The designer edits the draft, shares the comparison and reads the owner's reply.">
+</picture>
 
-The first two branches help the designer choose a business. Building a proof page is a separate job that can take longer and use a credit.
+Scout and Site Auditor help the designer choose a business. Building a proof page is a separate job that can take longer and use a credit.
 
 1. [The coordinator](agent/frontage.py) asks the [planner](web/app/api/agent/plan/route.ts) what to do with a message. The agents track job IDs and check the returning specialist before routing the answer back to the right chat.
 2. [Scout](web/lib/leads/search.ts) checks the business’s own site. [Site Auditor](web/lib/agent/jobs.ts) combines the severity of observed findings into a score. The [recheck](web/lib/agent/recheck.ts) can revise the original reason before the designer pitches it.
