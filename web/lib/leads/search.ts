@@ -1,6 +1,7 @@
-// Lead search: Places Text Search -> each business's own homepage fetched in parallel -> site signals
-// -> ranked by fit for what the freelancer sells -> one decisive reason and an opener per lead.
-// Budget: the whole reply must land in ASI:One under 20 s; this runs in about 4-8 s.
+// Lead search: Places Text Search -> each business's own homepage fetched in parallel (failures confirmed,
+// lib/leads/verify.ts) -> site signals -> ranked by fit for what the freelancer sells -> one decisive
+// reason and an opener per lead. A single query runs in about 4-8 s; a planned search (several kinds and
+// cities, lib/leads/plan.ts) widens query by query until it has a decent list or runs out of time.
 import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Lead, Offer, Signal } from "@/lib/contracts";
@@ -10,6 +11,9 @@ import { fetchPage } from "@/lib/safe-fetch";
 import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
 import { directoryOf } from "@/lib/leads/directories";
+import { checkSite, findSite, knownBrands } from "@/lib/leads/verify";
+import type { SearchPlan } from "@/lib/leads/plan";
+import { placeDetails } from "@/lib/pitch/place";
 
 export type StoredLead = Omit<Lead, "name" | "address" | "phone" | "website" | "rating" | "reviewCount" | "mapsUrl" | "primaryType">;
 
@@ -23,6 +27,7 @@ export type SearchOutcome = {
   totalFound: number; // places returned by Google
   totalQualified: number; // places with a real reason
   shownFrom: number; // 1-based number of the first lead shown
+  queries?: number; // Maps queries run
 };
 
 const MIN_FIT = 0.3;
@@ -49,38 +54,41 @@ function placeSignals(p: Place): Signal[] {
   return out;
 }
 
+// A lead must have something a designer can honestly offer. A small signal (no tap-to-call link, no meta
+// description, a site builder) can come along as an extra, never as the reason on its own: a modern,
+// good site is not pitched for one of those.
+const SUBSTANTIVE: Record<Offer, Set<string> | null> = {
+  website: new Set(["no_website", "site_unreachable", "no_viewport_meta", "stale_copyright", "no_https", "flash_or_legacy", "no_title"]),
+  seo: new Set(["no_website", "site_unreachable", "no_title", "no_meta_description", "no_https", "no_viewport_meta", "few_reviews"]),
+  booking: new Set(["no_online_booking", "no_website"]),
+  reviews: new Set(["low_rating", "few_reviews"]),
+  other: null,
+};
+
 function rank(signals: Signal[], offer: Offer): { fit: number; reason: Signal | null; others: Signal[] } {
   if (offer === "booking" && signals.some((s) => s.id === "has_online_booking")) return { fit: 0, reason: null, others: [] };
   const relevant = signals.filter((s) => s.severity > 0 && (offer === "other" ? true : s.offers.includes(offer))).sort((a, b) => b.severity - a.severity);
-  if (!relevant.length) return { fit: 0, reason: null, others: [] };
-  const fit = Math.min(1, relevant[0].severity + 0.05 * (relevant.length - 1));
-  return { fit, reason: relevant[0], others: relevant.slice(1, 4) };
+  const must = SUBSTANTIVE[offer];
+  const reason = relevant.find((s) => !must || must.has(s.id)) ?? null;
+  if (!reason) return { fit: 0, reason: null, others: [] };
+  const others = relevant.filter((s) => s !== reason);
+  const fit = Math.min(1, reason.severity + 0.05 * others.length);
+  return { fit, reason, others: others.slice(0, 3) };
 }
 
 export function toLead(p: Place, s: StoredLead): Lead {
   return { ...s, name: p.name, address: p.address, phone: p.phone, website: p.website, rating: p.rating, reviewCount: p.reviewCount, mapsUrl: p.mapsUrl, primaryType: p.primaryType };
 }
 
-export async function runSearch(args: {
-  senderId: string;
-  sessionId?: string;
-  offer: Offer;
-  offerText: string;
-  niche: string;
-  city: string;
-  count: number;
-  deadline: number; // epoch ms by which we must have an answer
-}): Promise<SearchOutcome> {
-  // Google orders by prominence: the first 20 are the most established businesses, which rarely need
-  // help. Up to 3 pages (60 places) reach the smaller ones. Each page's homepages are fetched as soon as
-  // that page arrives, while the next page is requested, so a slow network still reaches page 3.
-  const query = `${args.niche} in ${args.city}`;
-  const msLeft = () => args.deadline - Date.now();
-  // One business often has two listings with the same site: the first seen is checked, and the one
-  // with more reviews is kept for the list.
-  const seen = new Map<string, Place>();
-  const checks: Promise<{ place: Place; fit: number; reason: Signal | null; others: Signal[] }>[] = [];
-  const check = (p: Place) => {
+type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal[] };
+
+// Checks businesses as their listings arrive: each one's own site is fetched (and a failure confirmed or
+// set aside, lib/leads/verify.ts), scored, and ranked for what the freelancer sells.
+function makeChecker(offer: Offer, msLeft: () => number) {
+  const seen = new Map<string, Place>(); // one business often has two listings with the same site
+  const checks: Promise<Scored>[] = [];
+  let browserChecks = 3; // real-browser checks of server errors per search
+  const add = (p: Place) => {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
     const prev = seen.get(key);
     if (prev) {
@@ -90,34 +98,88 @@ export async function runSearch(args: {
     seen.set(key, p);
     checks.push(
       (async () => {
-        const signals = [...placeSignals(p)];
+        let signals = [...placeSignals(p)];
+        // no website on the listing (or only a directory page): look for one under the business's name
+        // before calling it a business without a site
+        if (!p.website || directoryOf(p.website)) {
+          const own = await findSite(p.name, null, msLeft);
+          if (own) {
+            signals = signals.filter((s) => s.id !== "no_website");
+            signals.push(...scoreSite({ url: own.url, finalUrl: own.page.finalUrl, html: own.page.html, fetchError: own.page.error, httpStatus: own.page.status }).signals);
+          }
+        }
         // a directory profile is not the business's own site: nothing on it is theirs to judge
         if (p.website && !directoryOf(p.website)) {
           // slow sites are left unjudged ("not inspected"), never a stall: the answer must land in time
           const page = await fetchPage(p.website, { timeoutMs: Math.max(1500, Math.min(3500, msLeft() - 4500)), maxBytes: 1_500_000 });
-          const site = scoreSite({ url: p.website, finalUrl: page.finalUrl, html: page.html, fetchError: page.error, httpStatus: page.status });
-          signals.push(...site.signals);
+          const failed = Boolean(page.error) || (page.status ?? 200) >= 400 || !page.html;
+          const useBrowser = failed && (page.status ?? 0) >= 500 && browserChecks > 0;
+          if (useBrowser) browserChecks--;
+          const site = failed ? await checkSite(p.website, p.name, page, msLeft, useBrowser) : null;
+          if (!site?.unverified) {
+            const url = site?.url ?? p.website;
+            signals.push(...scoreSite({ url, finalUrl: site?.page.finalUrl ?? page.finalUrl, html: site ? site.html : page.html, fetchError: site ? site.error : page.error, httpStatus: site ? site.status : page.status }).signals);
+          }
         }
-        return { place: seen.get(key) ?? p, ...rank(signals, args.offer) };
+        return { place: seen.get(key) ?? p, ...rank(signals, offer) };
       })(),
     );
   };
-  const first = await searchPlaces(query, args.senderId);
-  first.places.forEach(check);
-  let nextPageToken = first.nextPageToken;
-  for (let page = 2; page <= 3 && nextPageToken && msLeft() > 6_500; page++) {
-    const more = await searchPlaces(query, args.senderId, { pageToken: nextPageToken, timeoutMs: Math.min(2500, msLeft() - 5000) }).catch(() => null);
-    if (!more) break;
-    more.places.forEach(check);
-    nextPageToken = more.nextPageToken;
-  }
-  const scored = await Promise.all(checks);
-  const places = [...seen.values()];
+  return { add, checks, seen };
+}
 
-  const qualified = scored
+const qualifiedOf = (scored: Scored[]) =>
+  scored
     .filter((x) => x.reason && x.fit >= MIN_FIT)
     // most decisive first; among equals, the more established business (more reviews) first
     .sort((a, b) => b.fit - a.fit || (b.place.reviewCount ?? 0) - (a.place.reviewCount ?? 0));
+
+// Runs Maps queries in priority order, each up to `pages` result pages, while time and the call budget
+// last, and stops early once `target` businesses qualify. Then stores the search and writes openers.
+async function runQueries(args: {
+  senderId: string;
+  sessionId?: string;
+  offer: Offer;
+  offerText: string;
+  niche: string; // the label stored and shown ("tech companies and AI startups")
+  city: string; // likewise ("Astana and Almaty")
+  queries: string[];
+  pages: number;
+  count: number;
+  target: number;
+  minQueries?: number; // run at least this many before stopping early (one per city)
+  maxCalls: number;
+  deadline: number;
+}): Promise<SearchOutcome> {
+  const msLeft = () => args.deadline - Date.now();
+  const checker = makeChecker(args.offer, msLeft);
+  let calls = 0;
+  let firstError: unknown = null;
+  let nextPageToken: string | null = null;
+  for (const [qi, query] of args.queries.entries()) {
+    if (calls >= args.maxCalls || msLeft() < 6_500) break;
+    let token: string | null = null;
+    for (let page = 1; page <= args.pages && calls < args.maxCalls && msLeft() > 6_500; page++) {
+      if (page > 1 && !token) break;
+      calls++;
+      const r: Awaited<ReturnType<typeof searchPlaces>> | null = await searchPlaces(query, args.senderId, page > 1 ? { pageToken: token!, timeoutMs: Math.min(2500, msLeft() - 5000) } : { timeoutMs: Math.min(5000, msLeft() - 4000) }).catch((e) => {
+        if (qi === 0 && page === 1) firstError = e;
+        return null;
+      });
+      if (!r) break;
+      r.places.forEach(checker.add);
+      token = r.nextPageToken;
+    }
+    if (qi === 0) nextPageToken = token;
+    if (firstError) throw firstError;
+    // stop widening once there is a decent list
+    if (args.queries.length > 1 && qi + 1 >= (args.minQueries ?? 1) && qualifiedOf(await Promise.all(checker.checks)).length >= args.target) break;
+  }
+  const scored = await Promise.all(checker.checks);
+  // a listing with no website that is really an office of a large company is not a lead
+  const noSite = qualifiedOf(scored).filter((x) => x.reason?.id === "no_website").map((x) => x.place.name);
+  const brands = await knownBrands(noSite, Math.max(3000, Math.min(5000, msLeft() - 2500)));
+  const qualified = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
     n: i + 1,
@@ -149,10 +211,61 @@ export async function runSearch(args: {
     niche: args.niche,
     city: args.city,
     leads: shown,
-    totalFound: places.length,
+    totalFound: checker.seen.size,
     totalQualified: stored.length,
     shownFrom: 1,
+    queries: Math.min(args.queries.length, Math.max(1, calls)),
   };
+}
+
+// One kind of business in one city: Google orders by prominence and the first 20 are the most established
+// businesses, which rarely need help, so up to 3 pages (60 places) reach the smaller ones.
+export async function runSearch(args: {
+  senderId: string;
+  sessionId?: string;
+  offer: Offer;
+  offerText: string;
+  niche: string;
+  city: string;
+  count: number;
+  deadline: number; // epoch ms by which we must have an answer
+}): Promise<SearchOutcome> {
+  return runQueries({ ...args, queries: [`${args.niche} in ${args.city}`], pages: 3, target: 999, maxCalls: 3 });
+}
+
+const joinWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+// A planned search (lib/leads/plan.ts): every kind in priority order, in every city, two pages per query,
+// widening to the next query only while fewer than `target` businesses qualify.
+export async function runPlannedSearch(args: {
+  senderId: string;
+  sessionId?: string;
+  offer: Offer;
+  offerText: string;
+  plan: SearchPlan;
+  count: number;
+  target?: number;
+  maxCalls?: number;
+  deadline: number;
+}): Promise<SearchOutcome> {
+  const queries: string[] = [];
+  for (const kind of args.plan.kinds) for (const q of kind.queries) for (const city of args.plan.cities) queries.push(`${q} in ${city}`);
+  const cityNames = args.plan.cities.map((c) => c.replace(/,.*$/, "").trim());
+  return runQueries({
+    senderId: args.senderId,
+    sessionId: args.sessionId,
+    offer: args.offer,
+    offerText: args.offerText,
+    niche: args.plan.label,
+    city: joinWords(cityNames),
+    queries,
+    pages: 2,
+    count: args.count,
+    target: args.target ?? 8,
+    minQueries: args.plan.cities.length, // every city gets searched
+    maxCalls: args.maxCalls ?? 16,
+    deadline: args.deadline,
+  });
 }
 
 export type StoredSearch = {
@@ -179,9 +292,12 @@ export async function moreFromLatest(senderId: string, count: number, deadline: 
   if (!s) return null;
   const next = s.leads.slice(s.shown, s.shown + count);
   if (!next.length) return { searchId: s.id, offer: s.offer, offerText: s.offer_text, niche: s.niche, city: s.city, leads: [], totalFound: s.leads.length, totalQualified: s.leads.length, shownFrom: s.shown + 1 };
-  const { places } = await searchPlaces(`${s.niche} in ${s.city}`, senderId);
-  const byId = new Map(places.map((p) => [p.placeId, p]));
-  const leads = next.filter((l) => byId.has(l.placeId)).map((l) => toLead(byId.get(l.placeId)!, l));
+  // details live from Google by id (a search may have run several queries in several cities)
+  const details = await Promise.all(next.map((l) => placeDetails(l.placeId, 3000).catch(() => null)));
+  const leads = next.flatMap((l, i) => {
+    const d = details[i];
+    return d ? [toLead({ placeId: d.placeId, name: d.name, address: d.address, phone: d.phone, website: d.website, rating: d.rating, reviewCount: d.reviewCount, mapsUrl: d.mapsUrl, primaryType: d.primaryType, status: null }, l)] : [];
+  });
   const openers = await writeOpeners(leads, s.offer_text, Math.max(1500, Math.min(6000, deadline - Date.now() - 1500)));
   leads.forEach((l, i) => (l.opener = openers[i]));
   const updated = s.leads.map((l) => {

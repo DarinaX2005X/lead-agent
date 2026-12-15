@@ -47,6 +47,7 @@ from common import (
     BrainError,
     ack,
     brain_async,
+    agent_links,
     card_message,
     chat_text,
     inert,
@@ -218,23 +219,26 @@ async def dispatch(ctx: Context, sender: str, d: dict, news: Optional[str] = Non
     to, job = d.get("to"), d.get("job") or {}
     extra = {"news": news} if news else {}
     if to == "scout":
+        plan = job.get("plan") if job.get("op") == "plan" else None
         req = LeadSearchRequest(
             job_id=jobbook.new_id("scout"),
             op=job.get("op", "search"),
-            niche=job.get("niche"),
-            city=job.get("city"),
+            niche=(job.get("niche") or "")[:200] or None,
+            city=(job.get("city") or "")[:200] or None,
             offer=job.get("offer") or "website",
             offer_text=job.get("offerText"),
             count=int(job.get("count") or 5),
             filter=job.get("filter"),
             assumed_offer=bool(job.get("assumedOffer")),
+            plan_json=json.dumps(plan) if plan else None,
             on_behalf_of=user,
         )
-        await say(ctx, sender, d.get("say") or "Searching now.")
-        await hire(ctx, sender, session, "scout", req, extra)
+        await say(ctx, sender, f"Handing this to {agent_links('scout')}. {d.get('say') or 'It is searching now.'}")
+        # a planned search takes up to about a minute: no second ask, just the direct run if it never answers
+        await hire(ctx, sender, session, "scout", req, {**extra, "wait": 80, "tries": 2} if plan else extra)
     elif to == "auditor":
         req = AuditRequest(job_id=jobbook.new_id("audit"), url=job.get("url", ""), on_behalf_of=user)
-        await say(ctx, sender, d.get("say") or "Checking the site now.")
+        await say(ctx, sender, f"Handing this to {agent_links('auditor')}. {d.get('say') or 'It is checking the site now.'}")
         await hire(ctx, sender, session, "auditor", req, extra)
     elif to == "studio":
         target = job.get("target")
@@ -261,7 +265,7 @@ async def start_pitch(ctx: Context, sender: str, p: dict, news: Optional[str] = 
         business_name=p.get("name"),
         on_behalf_of=sender_id(sender),
     )
-    await say(ctx, sender, p.get("say") or "Starting the proof page now: the link comes in a few seconds.")
+    await say(ctx, sender, f"Handing this to {agent_links('studio')}. {p.get('say') or 'It is starting the proof page now: the link comes in a few seconds.'}")
     await hire(ctx, sender, session_of(ctx), "studio", req, {"charged": how, "news": news} if news else {"charged": how})
 
 
@@ -368,7 +372,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
     if action == "search":
         url = (sel.get("url") or "").strip()
         if url and not (sel.get("niche") or "").strip():
-            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"Checking {url} now: I'm loading it the way a visitor's browser does."})
+            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"It is checking {url} the way a visitor's browser loads it."})
         else:
             await plan(ctx, sender, text, {"action": "search", "offer": sel.get("offer"), "niche": sel.get("niche"), "city": sel.get("city")})
         return True
@@ -377,7 +381,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
         if not url:
             await say(ctx, sender, "Which website should I score? Paste its address, like joesplumbing.com.")
         else:
-            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"Checking {url} now: I'm loading it the way a visitor's browser does."})
+            await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"It is checking {url} the way a visitor's browser loads it."})
         return True
     if action == "intake":
         await say(ctx, sender, "Tell me what you sell and where, and I'll find businesses whose sites are letting them down.", ("custom", cards.intake_form()))
@@ -403,7 +407,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
     if action == "redesign":
         url = sel.get("url") or sel.get("ref")
         if url:
-            await start_pitch(ctx, sender, {"url": url, "say": f"Starting the proof page for {url}: I'm opening it on a phone in a real Chrome browser. The link comes in a few seconds; the redesign takes a few minutes and I'll send it when it's ready."})
+            await start_pitch(ctx, sender, {"url": url, "say": f"It is opening {url} on a phone in a real Chrome browser and measuring it. The proof page link comes in a few seconds; the redesign takes a few minutes, and its steps will show up here as they happen."})
             return True
         return False
     if action == "buy_pack":
@@ -471,10 +475,9 @@ async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
         # the swarm: the auditor scores the leads' own sites at the same time, while the designer reads the list
         sites = [l for l in r.leads if l.website and l.host and not DIRECTORY_HOSTS.search(l.host)][:AUDIT_BATCH]
         text = with_news(job, r.text)
-        if sites:
-            text += f"\n\nFrontage Site Auditor is scoring the {len(sites)} site{'s' if len(sites) != 1 else ''} on this list at the same time; the scores follow in a few seconds."
         await to_user(ctx, job, card_message(text, "carousel", cards.leads_carousel(r, free)))
         if sites:
+            await to_user(ctx, job, text_message(f"{agent_links('auditor')} is now checking the {len(sites)} website{'s' if len(sites) != 1 else ''} on this list at the same time, the way a visitor's browser loads them. The scores follow in a few seconds."))
             await audit_batch(ctx, job, sites)
     elif r.kind == "clarify":
         await to_user(ctx, job, card_message(with_news(job, r.text), "custom", cards.intake_form()))
@@ -516,13 +519,13 @@ async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
             "id": f"lead-{x['lead']}",
             **({"image": lead["image"]} if lead.get("image") else {}),
             "title": f"{x['lead']}. {name}"[:80],
-            "subtitle": f"Score {score} · {x.get('host') or ''}"[:90],
-            "badges": [{"label": f"{x['score']}/100" if x.get("score") is not None else "not checked", "variant": "danger" if (x.get("score") or 100) < 55 else "warning" if (x.get("score") or 100) < 85 else "success"}],
+            "subtitle": (x.get("host") or "")[:90],
+            "badges": [{"label": score if x.get("score") is not None else "not checked", "variant": "danger" if (x.get("score") or 100) < 55 else "warning" if (x.get("score") or 100) < 85 else "success"}],
             "secondary_text": (x.get("finding") or "Nothing clearly broken on the homepage")[:140],
             "primary_cta": {"label": "Make proof page", "selection": {"action": "pick_lead", "lead": f"lead-{x['lead']}"}},
         })
-    text = "**Site scores** from Frontage Site Auditor, checked at the same time (lowest first):\n" + "\n".join(lines)
-    await send_in_session(ctx, batch["user"], card_message(text, "carousel", {"title": "Site scores", "subtitle": "Each site read the way a visitor's browser asks for it", "items": items}), batch.get("session"))
+    text = f"**Site scores** from {agent_links('auditor')}, checked at the same time (lowest first):\n" + "\n".join(lines)
+    await send_in_session(ctx, batch["user"], card_message(text, "carousel", {"title": "Site scores", "subtitle": "Checked by Frontage Site Auditor, the way a visitor's browser loads each site", "items": items}), batch.get("session"))
 
 
 @audit_jobs.on_message(AuditResult)
@@ -714,7 +717,9 @@ async def run_directly(ctx: Context, job_id: str, job: dict) -> None:
     try:
         if job["to"] == "scout":
             body = {"senderId": job["sid"], "job": {"op": req.get("op"), "niche": req.get("niche"), "city": req.get("city"), "offer": req.get("offer"), "offerText": req.get("offer_text"), "count": req.get("count"), "filter": req.get("filter")}}
-            r = await brain_async("/api/agent/scout", body, timeout=17, retries=0)
+            if req.get("plan_json"):
+                body["job"]["plan"] = json.loads(req["plan_json"])
+            r = await brain_async("/api/agent/scout", body, timeout=58 if req.get("op") == "plan" else 17, retries=0)
             await deliver_leads(ctx, job, result_from(job_id, r))
         elif job["to"] == "auditor":
             r = await brain_async("/api/agent/audit", {"url": req.get("url")}, timeout=15, retries=0)
@@ -792,7 +797,7 @@ async def watchdog(ctx: Context):
             if age < 60:
                 keep.append(job_id)
             continue
-        wait = STUDIO_WAIT_S if job.get("to") == "studio" else SPECIALIST_WAIT_S
+        wait = float(job.get("wait") or (STUDIO_WAIT_S if job.get("to") == "studio" else SPECIALIST_WAIT_S))
         if age < wait:
             keep.append(job_id)
             continue

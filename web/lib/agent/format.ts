@@ -33,11 +33,11 @@ export function formatLeads(o: SearchOutcome, isMore: boolean, pitchWord = "pitc
   if (!o.leads.length) {
     return isMore
       ? `That was everything with a clear reason from this search. Try another city or a nearby niche, for example "${o.niche} in a neighbouring city".`
-      : `I checked ${o.totalFound} ${o.niche} in ${o.city} and none of them shows a clear need for ${o.offerText}: their sites are current and work on phones. Try another niche or a smaller town, where fewer businesses have invested in their site.`;
+      : `I checked ${o.totalFound} businesses (${o.niche} in ${o.city}${(o.queries ?? 1) > 1 ? `, ${o.queries} Google Maps searches` : ""}) and none of them shows something you could honestly offer to fix: their sites are current and work on phones. Try another kind of business or a smaller town, where fewer businesses have invested in their site.`;
   }
   const head = isMore
     ? `**More ${o.niche} in ${o.city}** (${o.shownFrom}–${o.shownFrom + o.leads.length - 1} of ${o.totalQualified})`
-    : `**${o.leads.length} ${o.niche} in ${o.city} that could use ${o.offerText}**\nI checked ${o.totalFound} businesses and their websites; ${o.totalQualified} show a concrete reason. Strongest first:`;
+    : `**${o.leads.length} ${o.niche} in ${o.city} that could use ${o.offerText}**\nI checked ${o.totalFound} businesses${(o.queries ?? 1) > 1 ? ` from ${o.queries} Google Maps searches` : ""} and their websites; ${o.totalQualified} show something you can honestly offer to fix. Strongest first:`;
   const tail = [
     `Say **"${pitchWord} #${o.leads[0].n}"** and I'll open their site on a phone in a real browser, measure it, and write the email with a proof page.`,
     hasMore(o) ? `Say **"more"** for the next ones.` : null,
@@ -50,8 +50,8 @@ export const hasMore = (o: SearchOutcome) => o.totalQualified > o.shownFrom + o.
 
 // A phone-sized picture of a website for cards: a public screenshot service behind our own address,
 // so the provider can change without touching the agents. No website: a plain tile with the name.
-export function siteImage(site: string | null, name: string): string {
-  const q = site ? `u=${encodeURIComponent(site)}` : `name=${encodeURIComponent(name.slice(0, 60))}`;
+export function siteImage(site: string | null, name: string, why?: "down"): string {
+  const q = site ? `u=${encodeURIComponent(site)}` : `name=${encodeURIComponent(name.slice(0, 60))}${why ? `&why=${why}` : ""}`;
   return `${baseUrl()}/api/agent/lead-shot?${q}`;
 }
 
@@ -88,6 +88,7 @@ export function leadOut(l: Lead): LeadOut {
     reason: bare(l.reason.evidence),
     others: l.others.map((o) => bare(o.evidence)),
     opener: l.opener,
-    image: siteImage(l.website, l.name),
+    // a site that did not load would only give an empty or error screenshot: the name tile instead
+    image: l.reason.id === "site_unreachable" ? siteImage(null, l.name, "down") : siteImage(l.website, l.name),
   };
 }

@@ -85,7 +85,7 @@ def leads_carousel(result, free_left: Optional[int]) -> dict:
     for it in items:
         if not it["image"]:
             del it["image"]
-    sub = f"Checked {result.total_found} businesses and their sites; {result.total_qualified} show a concrete reason."
+    sub = f"Found by Frontage Scout: {result.total_found} businesses and their sites checked, {result.total_qualified} with something to fix."
     if free_left is not None:
         sub += f" {free_left} free proof page{'s' if free_left != 1 else ''} left."
     return {"title": f"{result.niche.capitalize() if result.niche else 'Businesses'} in {result.city or ''}".strip()[:80], "subtitle": sub[:160], "items": items}
@@ -144,7 +144,8 @@ def audit_detail(a, can_redesign: bool = True, intake: bool = True) -> dict:
         rows.append({"label": "Footer year", "value": str(a.copyright_year)})
     for i, f in enumerate(a.findings[:5], 1):
         rows.append({"label": f"Finding {i}", "value": f.evidence[:140]})
-    card = {"title": f"{a.host}: {a.score}/100" if a.score is not None else (a.host or "Website"), "summary_rows": rows, "ctas": []}
+    rows.append({"label": "Checked by", "value": "Frontage Site Auditor"})
+    card = {"title": a.host or "Website", "summary_rows": rows, "ctas": []}
     if a.image:
         card["hero_image"] = a.image
     if can_redesign and a.url:
@@ -178,6 +179,7 @@ def pitch_card(u, done: bool) -> dict:
     if u.link:
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": u.link}})
     children.append({"type": "button", "label": "How are my pitches?", "action": {"selection": {"action": "status"}}})
+    children.append({"type": "text", "value": "Captured and rebuilt by Frontage Studio" + (", checked by Frontage Site Auditor" if u.readings else ""), "style": "muted"})
     return {"root": {"type": "section", "title": "Proof page" + (" with the redesign" if done else ""), "children": children}}
 
 
@@ -199,6 +201,7 @@ def draft_card(u) -> dict:
     else:
         children.append({"type": "image", "src": u.draft_image, "alt": "The latest draft on a phone", "aspect_ratio": "9:19"})
     children.append({"type": "badge", "label": "Still improving", "variant": "info"})
+    children.append({"type": "text", "value": "Frontage Studio is building it now", "style": "muted"})
     if u.link:
         children.append({"type": "button", "label": "Watch it on the proof page", "action": {"redirect": u.link}})
     return {"root": {"type": "section", "title": "The redesign, in progress", "children": children}}

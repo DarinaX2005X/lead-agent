@@ -17,14 +17,15 @@ from uagents import Model, Protocol
 
 class LeadSearchRequest(Model):
     job_id: str
-    op: str = "search"  # search | more | filter | text
-    niche: Optional[str] = None  # "plumbers"
-    city: Optional[str] = None  # "Phoenix, AZ"
+    op: str = "search"  # search | plan | more | filter | text
+    niche: Optional[str] = None  # "plumbers", or for op "plan" the person's own words ("any, prefer tech")
+    city: Optional[str] = None  # "Phoenix, AZ", or for op "plan" several ("Astana, Almaty")
     offer: str = "website"  # website | seo | booking | reviews | other
     offer_text: Optional[str] = None  # the seller's own words, "websites"
     count: int = 5
     filter: Optional[str] = None  # no_website | no_online_booking | low_rating | not_mobile | old_site
     text: Optional[str] = None  # op == "text": a free-text request
+    plan_json: Optional[str] = None  # op == "plan": cities and kinds in priority order, when already planned
     assumed_offer: bool = False
     on_behalf_of: Optional[str] = None
 

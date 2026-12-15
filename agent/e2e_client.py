@@ -231,7 +231,7 @@ async def scenario_designer(ctx: Context):
     t = await send_text(ctx, "frontage", json.dumps(sel))
     first = await wait_for(lambda k, s, b: k == "chat", 20, "what Frontage is doing now")
     expect(first is not None and time.perf_counter() - t < 20, f"progress message under 20 s ({time.perf_counter() - t:.1f} s)")
-    leads = await wait_for(lambda k, s, b: card_of((k, s, b), "carousel") is not None, 45, "the leads carousel")
+    leads = await wait_for(lambda k, s, b: card_of((k, s, b), "carousel") is not None, 120, "the leads carousel")
     expect(leads is not None, f"leads carousel from the scout ({time.perf_counter() - t:.1f} s after the form)")
     if not leads:
         return

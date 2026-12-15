@@ -46,9 +46,9 @@ const AGENTS = {
     description:
       "Finds local businesses whose website is losing them customers, scores each site with evidence, and makes a proof page with a redesign you can send as your pitch. For freelance web designers and small studios.",
     prompts: [
-      "I sell websites, find plumbers in Phoenix who need one",
-      "I'm a freelance web designer looking for clients in Austin, TX",
-      "Score joesplumbing.com and show me what a redesign could look like",
+      "I'm a freelance web designer and I need more clients. Where do I start?",
+      "I sell websites, find roofers in Mesa, AZ who need one",
+      "Score johnsonroofingaz.com and show me what a redesign could look like",
       "How are my pitches doing?",
     ],
   },

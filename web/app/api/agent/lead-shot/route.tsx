@@ -30,9 +30,9 @@ export async function GET(request: Request) {
         <div style={{ display: "flex", flexDirection: "column", marginTop: "auto", marginBottom: "auto" }}>
           <div style={{ fontSize: 54, fontWeight: 700, lineHeight: 1.1 }}>{name}</div>
           <div style={{ display: "flex", marginTop: 32 }}>
-            <div style={{ fontSize: 30, fontWeight: 700, padding: "12px 22px", borderRadius: 14, background: C.yellow, color: C.ink }}>No website</div>
+            <div style={{ fontSize: 30, fontWeight: 700, padding: "12px 22px", borderRadius: 14, background: C.yellow, color: C.ink }}>{q.get("why") === "down" ? "Site down" : "No website"}</div>
           </div>
-          <div style={{ fontSize: 28, marginTop: 24, color: C.quiet }}>Its Google listing has no site to open.</div>
+          <div style={{ fontSize: 28, marginTop: 24, color: C.quiet }}>{q.get("why") === "down" ? "Its website did not open when checked." : "Its Google listing has no site to open."}</div>
         </div>
       </div>
     ),

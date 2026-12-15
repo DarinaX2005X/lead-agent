@@ -8,7 +8,8 @@ import "server-only";
 import { after } from "next/server";
 import type { AgentReply, Offer } from "@/lib/contracts";
 import { OFFERS } from "@/lib/contracts";
-import { moreFromLatest, latestSearch, runSearch, type SearchOutcome } from "@/lib/leads/search";
+import { moreFromLatest, latestSearch, runPlannedSearch, runSearch, type SearchOutcome } from "@/lib/leads/search";
+import { planSearch, type SearchPlan } from "@/lib/leads/plan";
 import { parseRequest, defaultOfferText } from "@/lib/leads/parse";
 import { FILTER_WORDS, filteredLeads } from "@/lib/agent/filter";
 import { FILTERS, type Filter } from "@/lib/agent/conversation";
@@ -30,7 +31,10 @@ export type ScoutJob =
   | { op: "more" }
   | { op: "filter"; filter: Filter }
   // free text from someone who hired the scout directly ("dentists in Austin with weak websites")
-  | { op: "text"; text: string };
+  | { op: "text"; text: string }
+  // several kinds and/or cities, "any, prefer X": a plan of queries (lib/leads/plan.ts), made here when
+  // only the raw words come in
+  | { op: "plan"; offer: Offer; offerText: string; niche: string; city: string; plan?: SearchPlan | null; count?: number };
 
 export type ScoutResult = {
   kind: AgentReply["kind"];
@@ -87,6 +91,13 @@ export function parseScoutJob(v: unknown): ScoutJob | null {
     const text = str(o.text, 800);
     return text ? { op: "text", text } : null;
   }
+  if (o.op === "plan") {
+    const niche = str(o.niche, 200) ?? "";
+    const city = str(o.city, 200);
+    if (!city) return null;
+    const offer = (OFFERS as readonly string[]).includes(String(o.offer)) ? (o.offer as Offer) : "website";
+    return { op: "plan", offer, offerText: str(o.offerText, 30) ?? defaultOfferText(offer), niche, city, plan: parsePlan(o.plan), count: Math.min(10, Math.max(1, Number(o.count) || 6)) };
+  }
   if (o.op === "search") {
     const niche = str(o.niche, 50);
     const city = str(o.city, 60);
@@ -98,9 +109,26 @@ export function parseScoutJob(v: unknown): ScoutJob | null {
   return null;
 }
 
+function parsePlan(v: unknown): SearchPlan | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const words = (x: unknown, n: number) => (Array.isArray(x) ? x.map((y) => String(y).trim().slice(0, 60)).filter(Boolean).slice(0, n) : []);
+  const cities = words(o.cities, 4);
+  const kinds = (Array.isArray(o.kinds) ? o.kinds : [])
+    .map((k) => ({ label: String((k as Record<string, unknown>)?.label ?? "").slice(0, 50), queries: words((k as Record<string, unknown>)?.queries, 3) }))
+    .filter((k) => k.label && k.queries.length)
+    .slice(0, 6);
+  return cities.length && kinds.length ? { cities, kinds, label: String(o.label ?? kinds[0].label).slice(0, 60), broadened: o.broadened === true } : null;
+}
+
 export async function scoutJob(senderId: string, job: ScoutJob, deadline: number, sessionId?: string): Promise<ScoutResult> {
   const started = Date.now();
   try {
+    if (job.op === "plan") {
+      const plan = job.plan ?? (await planSearch({ offer: job.offer, offerText: job.offerText, niche: job.niche, city: job.city }));
+      const o = await runPlannedSearch({ senderId, sessionId, offer: job.offer, offerText: job.offerText, plan, count: job.count ?? 6, deadline });
+      return fromOutcome(o, false, started);
+    }
     if (job.op === "more") {
       const o = await moreFromLatest(senderId, 5, deadline);
       if (!o) return none("clarify", `I don't have a recent search for you yet. Tell me what you sell and where, like "${EXAMPLE}".`, started);
@@ -232,7 +260,7 @@ export async function auditSite(raw: string): Promise<AuditResult> {
       .filter(Boolean)
       .join(", "),
   ].filter(Boolean);
-  return { kind: "audit", text: lines.join("\n\n"), url: u.href, finalUrl: page.finalUrl, host, reachable: sig.reachable, score, grade, findings, facts, image: siteImage(page.finalUrl || u.href, host), elapsedMs: Date.now() - started };
+  return { kind: "audit", text: lines.join("\n\n"), url: u.href, finalUrl: page.finalUrl, host, reachable: sig.reachable, score, grade, findings, facts, image: sig.reachable ? siteImage(page.finalUrl || u.href, host) : null, elapsedMs: Date.now() - started };
 }
 
 // ---------- studio ----------

@@ -84,13 +84,13 @@ const PREFIX: Record<PayingAgent, string> = { frontage: "fr", auditor: "au", stu
 // GRACE after it expires, so a late payment never matches someone else's new quote. Limits that do not
 // depend on who asks: at most POOL_CAP payable quotes per network and price (past half of it, new quotes
 // live SHORT_TTL_S instead of their usual time) and QUOTES_PER_HOUR_ALL new quotes per agent and network
-// in a clock hour; per requester: one open quote per agent (asking again returns it) and QUOTES_PER_DAY a
+// in any 60 minutes (sliding); per requester: one open quote per agent (asking again returns it) and QUOTES_PER_DAY a
 // day. A request that ends without a quote does not count.
 export const TAG_SPACE = 999_999;
 export const POOL_CAP = 20_000;
 export const SHORT_TTL_S = 600;
 export const QUOTES_PER_DAY = 12;
-export const QUOTES_PER_HOUR_ALL = 600; // new quotes per agent and network in a clock hour, from everyone together
+export const QUOTES_PER_HOUR_ALL = 600; // new quotes per agent and network in any 60 minutes, from everyone together
 const GRACE = "24 hours";
 
 export type Issued = { reference: string; amountAtto: string; fet: string; baseFet: string; createdAt: number; expiresAt: number; reused: boolean };
@@ -131,15 +131,15 @@ export async function issueQuote(a: {
   // per requester (a day), and for everyone together (an hour, sized far above real traffic); a request
   // that ends without a quote gives both back
   const mine = `quote:${a.agent}:${a.requester}`;
-  const all = `quotes:${a.agent}:${a.net}:${new Date().toISOString().slice(0, 13)}`;
+  // everyone together: the quotes this agent issued on this network in the last 60 minutes (a sliding
+  // window over the quotes themselves, so a request that made no quote never counts)
+  const lastHour = Number(
+    ((await sql`select count(*)::int as n from payment_quotes where agent = ${a.agent} and net = ${a.net} and created_at > now() - interval '1 hour'`) as { n: number }[])[0]?.n ?? 0,
+  );
+  if (lastHour >= (a.aggregateCap ?? QUOTES_PER_HOUR_ALL)) return { error: "busy" };
   if (!(await takeQuota(mine, QUOTES_PER_DAY))) {
     await giveBack(mine);
     return { error: "rate_limited" };
-  }
-  if (!(await takeQuota(all, a.aggregateCap ?? QUOTES_PER_HOUR_ALL))) {
-    await giveBack(mine);
-    await giveBack(all);
-    return { error: "busy" };
   }
   const ttlS = payable * 2 >= cap ? Math.min(a.ttlS, SHORT_TTL_S) : a.ttlS;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -153,7 +153,6 @@ export async function issueQuote(a: {
     if (rows[0]) return { reference: rows[0].reference, amountAtto: amount.toString(), fet: fmtFet(amount), baseFet: fmtFet(base), createdAt: rows[0].created, expiresAt: rows[0].expires, reused: false };
   }
   await giveBack(mine);
-  await giveBack(all);
   return { error: "busy" };
 }
 

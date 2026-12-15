@@ -21,7 +21,13 @@ Chat with Frontage in ASI:One: https://asi1.ai/ai/frontage
 ## Try it
 
 ```
-I'm a freelance web designer looking for clients in Austin, TX
+I'm a freelance web designer and I need more clients. Where do I start?
+```
+
+Frontage answers with a short form. Fill it any way you like, for example "Websites and redesigns", "any, prefer tech and AI startups", "Astana, Almaty": it plans the Google Maps searches from that and keeps widening them until it has a proper list.
+
+```
+Find tech companies and startups in Austin and Denver whose websites need work
 ```
 
 ```
@@ -52,11 +58,13 @@ Frontage ── plans the turn with the web API (what is known, what is missing)
        ◀─ RedesignUpdate (started: link and capture; ready: the redesign)
 ```
 
-1. Frontage acknowledges every message at once and answers within seconds: either the reply itself (a question, a form, pitch status) or a line saying what is happening now. The specialist's result follows as a second message in the same chat.
-2. The agents work at the same time. As soon as the scout's list is shown, Frontage hires the auditor for the sites on it in parallel and sends one message with all the scores, lowest first, while the designer is still reading the list. A proof page started from the list runs in the studio alongside.
-3. The redesign takes a few minutes, so the studio reports its real steps as they finish (the site read, the direction chosen, a draft rendered in Chrome, a draft improved after review), then sends the before-and-after card when it is published.
-4. Each job carries a random id. Frontage accepts a result only from the specialist the job went to, only once, and keeps the user's chat session with the job so the answer lands in the right conversation (the pattern of the official fetch-hackathon-quickstarter).
-5. If a specialist does not answer within 20 seconds, Frontage asks once more and then runs the same job directly against the web API, so a request is never left without an answer.
+1. Frontage acknowledges every message at once and answers within seconds: either the reply itself (a question, a form, pitch status) or a message saying which agent now has the work and what it is doing, with a link to that agent ("Handing this to Frontage Scout (@frontage-scout). It is searching Astana and Almaty for tech companies…"). The specialist's result follows as a new message in the same chat, with the agent's name on the card. Every message is a complete message of its own and closes its turn, as in the official ASI:One examples, so nothing is overwritten.
+2. A request with several cities or kinds of business, or "any, prefer X", is turned into a plan of searches by the ASI:One model (`lib/leads/plan.ts`): the preferred kinds first, then a broader set, two or three search phrasings per kind, every city. The scout runs them query by query and stops only when it has a proper list or the plan is used up, then says how many businesses it checked.
+3. A lead must be a real opportunity. When a listed website fails, the scout asks again, looks for the business's current site under its name on other domains (a Google listing often keeps an old address after a company moves to a new one), and opens server errors in a real browser; 502, 503 and 52x are what proxies answer to bots, so unless that check confirms a failure the site counts as "could not check", never as a lead. A listing without a website that belongs to a large company with a site elsewhere is left out, and a good, modern site is never pitched for a small missing detail.
+4. The agents work at the same time. As soon as the scout's list is shown, Frontage hires the auditor for the sites on it in parallel and sends one message with all the scores, lowest first, while the designer is still reading the list. A proof page started from the list runs in the studio alongside.
+5. The redesign takes a few minutes, so the studio reports its real steps as they finish (the site read, the direction chosen, a draft rendered in Chrome, a draft improved after review), then sends the before-and-after card when it is published.
+6. Each job carries a random id. Frontage accepts a result only from the specialist the job went to, only once, and keeps the user's chat session with the job so the answer lands in the right conversation (the pattern of the official fetch-hackathon-quickstarter).
+7. If a specialist does not answer in time (20 seconds, a minute for a planned search), Frontage asks once more and then runs the same job directly against the web API, so a request is never left without an answer.
 
 The specialists do their work through the Frontage web API (Next.js on Vercel): Google Places for listings, a guarded server-side fetch for each website, and Luxor cloud sandboxes for the real-browser capture and the redesign renders.
 

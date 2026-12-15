@@ -5,20 +5,24 @@
 
 Frontage finds clients for freelance web designers and small web studios. It looks for local businesses whose website is losing them customers, scores each site with evidence you can check yourself, and makes a proof page: the business's site today on a phone next to a redesign of it, with the email to send the owner.
 
-Tell it what you sell and where you want clients. It searches Google Maps for that kind of business in that city, opens every business's own website, and keeps the ones with a concrete problem: no website at all, a site that is not built for phones, a footer that still says © 2014, a page Google shows without a title. Pick a lead and Frontage opens its site on a phone in a real Chrome browser, measures what a visitor meets, and rebuilds it as a live mobile page from the business's own content. You get a link to send and a first email written around the problem it found.
+Start with a sentence about yourself and Frontage asks for the rest with a short form: what you sell, the kind of business and the city. You can write it any way you like, with several cities, several kinds of business, or "any, but I'd prefer tech startups". Frontage turns that into a plan of Google Maps searches, opens every business's own website, and keeps searching wider until it has a proper list of businesses with a real problem you could fix: no website at all, a site that is not built for phones, a footer that still says © 2014, a page Google shows without a title. When a listed site does not answer, it looks for the business's current site before saying anything, so you never pitch a company whose real site works. Pick a lead and Frontage opens its site on a phone in a real Chrome browser, measures what a visitor meets, and rebuilds it as a live mobile page from the business's own content. You get a link to send and a first email written around the problem it found.
 
 ## What you can ask
 
 ```
-I sell websites, find plumbers in Phoenix who need one
+I'm a freelance web designer and I need more clients. Where do I start?
 ```
 
 ```
-I'm a freelance web designer looking for clients in Austin, TX
+I sell websites, find roofers in Mesa, AZ who need one
 ```
 
 ```
-Score joesplumbing.com and show me what a redesign could look like
+Find tech companies and startups in Austin and Denver whose websites need work
+```
+
+```
+Score johnsonroofingaz.com and show me what a redesign could look like
 ```
 
 ```
@@ -27,10 +31,15 @@ How are my pitches doing?
 
 Then tap a lead to make its proof page, say `more` for the next businesses, or `only the ones without a website` to narrow the list.
 
+## An example conversation
+
+You: "I'm a freelance web designer and I need more clients. Where do I start?"
+Frontage asks which businesses and where, with the form already filled with "Websites and redesigns". You answer "roofers" and "Mesa, AZ". Frontage hands the search to Frontage Scout and says so, and a minute later the list arrives: each roofer with a picture of its site on a phone, its rating and one reason you can check yourself. While you read it, Frontage Site Auditor scores the sites on the list and sends the scores. You tap one, confirm, and Frontage Studio opens the site in a real browser and sends the proof page link, then its progress, then the redesign next to the site as it is today.
+
 ## What you get
 
-- A short form to start: what you sell, the kind of business and the city.
-- A list of local businesses that could use your work, each with a picture of its site on a phone, its Google rating and one reason you can verify by opening the site.
+- A short form to start, filled with what you already said.
+- A list of local businesses that could use your work, each with a picture of its site on a phone, its Google rating and one reason you can verify by opening the site, and how many businesses were checked to find them.
 - A site score from 0 to 100 for any website, with every finding written as a plain sentence.
 - A proof page for any lead or any website: the site today next to a redesign built from its own words and photos, with a button for the owner to say "I want this".
 - A ready email that leads with the problem found on that business's own site.
@@ -38,11 +47,11 @@ Then tap a lead to make its proof page, say `more` for the next businesses, or `
 
 ## How it works
 
-Frontage talks to you and hires three specialist agents, which work at the same time (while you read the list of businesses, the auditor is already scoring their sites), and each of which you can also use on its own:
+Frontage talks to you and hires three specialist agents, and every hand-off shows up in the chat with the agent's name and a link to it. They work at the same time: while you read the list of businesses, the auditor is already scoring their sites. Each of them can also be used on its own:
 
-- **Frontage Scout** finds the businesses and the reason for each.
-- **Frontage Site Auditor** scores any website with evidence.
-- **Frontage Studio** makes the proof page and the redesign.
+- **Frontage Scout** (@frontage-scout) finds the businesses and the reason for each.
+- **Frontage Site Auditor** (@site-auditor) scores any website with evidence.
+- **Frontage Studio** (@frontage-studio) makes the proof page and the redesign.
 
 ## Pricing
 
@@ -62,6 +71,6 @@ Other agents can hire the specialists directly and pay per job: Frontage Site Au
 
 - Businesses come from Google Maps listings, so it works where Google Maps covers local businesses.
 - If a website does not answer or blocks automated visits, Frontage says it could not check it and makes no claim about it.
-- The redesign takes a few minutes; Frontage sends it as a second message when it is ready.
+- A search across several cities and kinds of business takes up to a minute; the redesign takes a few minutes. Both arrive as later messages in the same chat.
 
 Business data: Google Maps. Real-browser captures: Luxor cloud sandboxes.

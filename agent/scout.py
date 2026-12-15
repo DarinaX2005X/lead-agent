@@ -11,6 +11,7 @@ footer still saying (c) 2016, no online booking...), strongest first, each with 
 Lead search is free; it is the top of the funnel for the paid redesigns.
 """
 
+import json
 import os
 
 from typing import Optional
@@ -33,7 +34,9 @@ jobs = protocol(scout_protocol_name)
 
 async def run_job(user: str, job: dict, job_id: str) -> LeadSearchResult:
     try:
-        r = await brain_async("/api/agent/scout", {"senderId": user, "job": job}, timeout=17, retries=1)
+        # a planned search (several kinds and cities) widens query by query for up to about 45 s
+        long = job.get("op") == "plan"
+        r = await brain_async("/api/agent/scout", {"senderId": user, "job": job}, timeout=58 if long else 17, retries=0 if long else 1)
         if "error" in r and "text" not in r:
             return LeadSearchResult(job_id=job_id, ok=False, kind="clarify", text="I need a kind of business and a city, like \"plumbers in Phoenix\".")
         return result_from(job_id, r)
@@ -53,6 +56,13 @@ async def on_request(ctx: Context, sender: str, req: LeadSearchRequest):
         job.update(filter=req.filter)
     elif req.op == "text":
         job.update(text=req.text or "")
+    elif req.op == "plan":
+        job.update(niche=req.niche or "", city=req.city or "", offer=req.offer, offerText=req.offer_text, count=req.count)
+        if req.plan_json:
+            try:
+                job["plan"] = json.loads(req.plan_json)
+            except ValueError:
+                pass
     ctx.logger.info(f"job {req.job_id} op={req.op} from {sender[:16]}")
     result = await run_job(user, job, req.job_id)
     ctx.logger.info(f"job {req.job_id} kind={result.kind} leads={len(result.leads)} ms={result.elapsed_ms}")

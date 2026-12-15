@@ -31,6 +31,7 @@ from uagents import Context
 from uagents_core.contrib.protocols.chat import (
     ChatAcknowledgement,
     ChatMessage,
+    EndSessionContent,
     MetadataContent,
     TextContent,
 )
@@ -84,8 +85,10 @@ def inert(text: Optional[str], links: bool = False) -> str:
     return re.sub(r"([\\`*_{}\[\]()#+\-!<>|~])", r"\\\1", out)
 
 
+# Every message is complete on its own and closes its turn, as in the official ASI:One examples
+# (EndSessionContent), so ASI:One shows it as its own message instead of updating an earlier one.
 def text_message(text: str) -> ChatMessage:
-    return ChatMessage(timestamp=now(), msg_id=uuid4(), content=[TextContent(type="text", text=text)])
+    return ChatMessage(timestamp=now(), msg_id=uuid4(), content=[TextContent(type="text", text=text), EndSessionContent(type="end-session")])
 
 
 def card_message(text: str, kind: str, payload: dict, terminal: bool = False, width: int = 560) -> ChatMessage:
@@ -102,7 +105,7 @@ def card_message(text: str, kind: str, payload: dict, terminal: bool = False, wi
         meta["is_terminal"] = "true"
     if len(meta["card_payload"]) > 60000:  # ASI:One rejects payloads over 64 KB; the text still arrives
         return text_message(text)
-    return ChatMessage(timestamp=now(), msg_id=uuid4(), content=[TextContent(type="text", text=text), MetadataContent(type="metadata", metadata=meta)])
+    return ChatMessage(timestamp=now(), msg_id=uuid4(), content=[TextContent(type="text", text=text), MetadataContent(type="metadata", metadata=meta), EndSessionContent(type="end-session")])
 
 
 async def ack(ctx: Context, sender: str, msg: ChatMessage) -> None:
@@ -258,3 +261,24 @@ def list_drop(ctx: Context, key: str, gone: list) -> None:
 
 def new_job_id(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex}"  # 128 random bits: a job id cannot be guessed
+
+
+# ---------- the agents, by name, with their public pages ----------
+
+AGENT_INFO = {
+    "scout": ("Frontage Scout", "frontage-scout", "SCOUT_ADDRESS"),
+    "auditor": ("Frontage Site Auditor", "site-auditor", "AUDITOR_ADDRESS"),
+    "studio": ("Frontage Studio", "frontage-studio", "STUDIO_ADDRESS"),
+}
+
+
+def agent_name(kind: str) -> str:
+    return AGENT_INFO[kind][0]
+
+
+def agent_links(kind: str) -> str:
+    """"[Frontage Scout](agentverse profile) (@frontage-scout in ASI:One)": who is doing the work, linked."""
+    name, handle, var = AGENT_INFO[kind]
+    address = secret(var)
+    profile = f"https://agentverse.ai/agents/details/{address}/profile" if address else f"https://asi1.ai/ai/{handle}"
+    return f"**[{name}]({profile})** ([@{handle}](https://asi1.ai/ai/{handle}))"

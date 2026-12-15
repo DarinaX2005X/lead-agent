@@ -15,6 +15,7 @@ import { getSigner, setSigner } from "@/lib/pitch/store";
 import { newsLines, parsePitchRef, parseSigner, parseSiteRef, statusReply, type PitchRef } from "@/lib/pitch/chat";
 import { EXAMPLE } from "@/lib/agent/format";
 import { scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
+import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
 
 const BUDGET_MS = 11_000; // hosted agent + Fetch delivery add ~4-6 s; ASI:One must see the answer under 20 s
 // A pitch reply waits for the browser at most this long, then goes out with the link (the page fills in).
@@ -87,14 +88,19 @@ async function planSearchForm(msg: AgentMessage, sel: Selection, started: number
   const latest = await latestSearch(msg.senderId).catch(() => null);
   const known = await loadKnown(msg.senderId, latest);
   const offer = (sel.offer && OFFER_WORDS[sel.offer.toLowerCase()]) || known.offer || "website";
-  const niche = sel.niche?.trim().toLowerCase().slice(0, 50) || known.niche;
-  const city = sel.city?.trim().slice(0, 60) || known.city;
+  const niche = sel.niche?.trim().toLowerCase().slice(0, 200) || known.niche;
+  const city = sel.city?.trim().slice(0, 200) || known.city;
   const offerText = sel.offerText?.trim().slice(0, 30) || (offer === known.offer ? known.offerText : null) || defaultOfferText(offer);
   const next: Known = { offer, offerText, niche: niche ?? null, city: city ?? null, proposedNiche: null };
   if (!niche || !city) {
     next.proposedNiche = niche ? null : startingNiche(offer).niche;
     await saveKnown(msg.senderId, next);
     return { ...reply("clarify", askFallback({ city: !city, niche: !niche }, next, Math.floor(Date.now() / 1000))), card: { kind: "intake", offer, niche: niche ?? next.proposedNiche, city: city ?? null } };
+  }
+  if (needsPlan(niche, city)) {
+    const p = await plannedJob({ offer, offerText, niche, city });
+    await saveKnown(msg.senderId, { ...next, niche: p.plan.label, city: listWords(p.plan.cities.map((c) => c.replace(/,.*$/, "").trim())) });
+    return handOn(p.job, msg, started);
   }
   await saveKnown(msg.senderId, next);
   return handOn(searchJob({ offer, offerText, niche, city, count: 5, filter: null, assumedOffer: false }), msg, started);
@@ -104,7 +110,24 @@ function searchJob(a: { offer: Offer | null; offerText: string | null; niche: st
   return {
     to: "scout",
     job: { op: "search", offer: a.offer ?? "website", offerText: a.offerText ?? defaultOfferText(a.offer ?? "website"), niche: a.niche, city: a.city, count: a.count, filter: a.filter, assumedOffer: a.assumedOffer },
-    say: `Looking for ${a.niche} in ${a.city} now: I'm pulling the Google Maps listings and opening each business's own website, which takes about ten seconds.`,
+    say: `It is looking for ${a.niche} in ${a.city}: the Google Maps listings first, then each business's own website. That takes about ten seconds.`,
+  };
+}
+
+const listWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+// Several cities or kinds, "any", "prefer X": the request becomes a plan of searches (lib/leads/plan.ts).
+async function plannedJob(a: { offer: Offer; offerText: string; niche: string; city: string }): Promise<{ job: Job; plan: SearchPlan }> {
+  const plan = await planSearch(a, 4500);
+  const cities = listWords(plan.cities.map((c) => c.replace(/,.*$/, "").trim()));
+  const kinds = listWords(plan.kinds.slice(0, plan.broadened ? 2 : 4).map((k) => k.label));
+  return {
+    plan,
+    job: {
+      to: "scout",
+      job: { op: "plan", offer: a.offer, offerText: a.offerText, niche: a.niche, city: a.city, plan, count: 6 },
+      say: `It is searching ${cities} for ${kinds}${plan.broadened ? ` first, then other businesses that often need ${a.offerText}` : ""}, opening every business's own website as it goes. That takes up to a minute, and it keeps widening the search until there is a proper list.`,
+    },
   };
 }
 
@@ -143,7 +166,7 @@ async function resolveTarget(msg: AgentMessage, ref: PitchRef): Promise<{ target
 }
 
 const pitchSay = (name: string | null) =>
-  `Starting the proof page${name ? ` for ${name}` : ""}: I'm opening the site on a phone in a real Chrome browser and measuring it. The link comes in a few seconds and the page fills in by itself; the redesign takes a few minutes and I'll tell you when it's ready.`;
+  `It is opening ${name ? `${name}'s site` : "the site"} on a phone in a real Chrome browser and measuring it. The proof page link comes in a few seconds and fills in by itself; the redesign takes a few minutes, and its steps will show up here as they happen.`;
 
 async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promise<TurnResult> {
   const deadline = started + BUDGET_MS;
@@ -167,7 +190,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
       const wantsRedesign = /\b(redesign|re-design|rebuild|pitch|proof|mock|could)\b/i.test(msg.text);
       // a bare address or "check it" gets the score first, with the redesign one tap away
       if (!wantsRedesign)
-        return exec({ to: "auditor", job: { url: site }, say: `Checking ${site} now: I'm loading it the way a visitor's browser does and reading what it shows.` }, msg, started);
+        return exec({ to: "auditor", job: { url: site }, say: `It is checking ${site} the way a visitor's browser loads it.` }, msg, started);
       return exec({ to: "studio", job: { op: "site", url: site }, say: pitchSay(null) }, msg, started);
     }
     const ref = parsePitchRef(msg.text);
@@ -207,7 +230,7 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
 
     // "only the ones without a website" on the search already shown
     if (u.filter && !u.niche && !u.city && latest)
-      return exec({ to: "scout", job: { op: "filter", filter: u.filter }, say: `Narrowing your ${latest.niche} in ${latest.city} down now.` }, msg, started);
+      return exec({ to: "scout", job: { op: "filter", filter: u.filter }, say: `It is narrowing your ${latest.niche} in ${latest.city} down.` }, msg, started);
 
     // "another city" / "a different kind of business" without naming it: ask for just that
     if (!u.city && /\b(another|different|other|new)\s+(city|town|place|area)\b/i.test(msg.text))
@@ -239,6 +262,11 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
       return reply("clarify", ask ?? askFallback(missing, next, Math.floor(Date.now() / 1000)), intake({ ...next, niche: next.niche ?? next.proposedNiche }));
     }
 
+    if (needsPlan(next.niche!, next.city!) && !u.filter) {
+      const p = await plannedJob({ offer: offer ?? "website", offerText: next.offerText ?? defaultOfferText(offer ?? "website"), niche: next.niche!, city: next.city! });
+      await saveKnown(msg.senderId, { ...next, offer: offer ?? "website", offerText: next.offerText ?? "websites", niche: p.plan.label, city: listWords(p.plan.cities.map((c) => c.replace(/,.*$/, "").trim())), proposedNiche: null });
+      return exec(p.job, msg, started);
+    }
     await saveKnown(msg.senderId, { ...next, offer: offer ?? "website", offerText: next.offerText ?? "websites", proposedNiche: null });
     return exec(searchJob({ offer, offerText: next.offerText, niche: next.niche!, city: next.city!, count: u.count ?? 5, filter: u.filter, assumedOffer: !offer }), msg, started);
   } catch (e) {
@@ -264,5 +292,5 @@ function sellerOffer(text: string): Offer | null {
 async function moreTurn(msg: AgentMessage, started: number, exec: Exec): Promise<TurnResult> {
   const s = await latestSearch(msg.senderId).catch(() => null);
   if (!s) return { kind: "clarify", text: `I don't have a recent search for you yet. Tell me what you sell and where, like "${EXAMPLE}".`, elapsedMs: Date.now() - started };
-  return exec({ to: "scout", job: { op: "more" }, say: `Getting the next ${s.niche} in ${s.city}.` }, msg, started);
+  return exec({ to: "scout", job: { op: "more" }, say: `It is getting the next ${s.niche} in ${s.city}.` }, msg, started);
 }
