@@ -7,7 +7,7 @@
  *     slug text,
  *     n    int,
  *     state jsonb,          -- EditorState JSON
- *     note  text,           -- human label / redo-cap counter embedded here
+ *     note  text,           -- built on the server from the edit (never from the browser)
  *     published boolean default false,
  *     created_at timestamptz default now(),
  *     primary key (slug, n)
@@ -20,7 +20,7 @@
  *   listVersions(slug)           → VersionMeta[]
  *   markPublished(slug, n)       → void
  *   latestPublished(slug)        → { n: number; state: EditorState } | null
- *   redoCount(slug)              → number  (today's redo calls from note field)
+ *   redoCount(slug)              → number  (today's redo calls, table editor_redo_counts)
  *   bumpRedoCount(slug)          → number  (increments and returns new total)
  */
 
@@ -96,7 +96,7 @@ export async function loadState(slug: string): Promise<EditorState | null> {
   // and reading it would drop every edit back to the original design.
   const rows = (await sql`
     SELECT state FROM editor_versions
-    WHERE slug = ${slug} AND note NOT LIKE 'redo-cap:%'
+    WHERE slug = ${slug} AND NOT (state ? '_cap')
     ORDER BY n DESC
     LIMIT 1
   `) as Row[];
@@ -206,57 +206,44 @@ export async function latestPublished(
 }
 
 // ---------------------------------------------------------------------------
-// Redo cap (20 per day, stored in a note row keyed "redo-cap:<date>")
+// ---------------------------------------------------------------------------
+// Redo cap: 20 Studio redos per pitch per day, counted in its own table with one atomic upsert
+// (changed on import after review: the count used to live in note-only rows of editor_versions, which a
+// crafted note could forge and which the version history had to skip).
 // ---------------------------------------------------------------------------
 
-function todayKey(): string {
-  return `redo-cap:${new Date().toISOString().slice(0, 10)}`;
-}
+export const REDO_CAP = 20;
+let capTableCreated = false;
 
-/**
- * redoCount: how many redo calls have been made today for this slug.
- * Reads the note field of the special cap row; returns 0 if none.
- */
-export async function redoCount(slug: string): Promise<number> {
-  await ensureTable();
-  const sql = db();
-  const key = todayKey();
-  const rows = (await sql`
-    SELECT note FROM editor_versions
-    WHERE slug = ${slug} AND note LIKE ${`${key}:%`}
-    ORDER BY n DESC
-    LIMIT 1
-  `) as Row[];
-  if (rows.length === 0) return 0;
-  const note = String(rows[0].note);
-  const m = note.match(/:(\d+)$/);
-  return m ? parseInt(m[1], 10) : 0;
-}
-
-/**
- * bumpRedoCount: increment redo count for today, persisting as a note-only row.
- * Returns the new total. Throws if cap reached (≥ 20).
- */
-export async function bumpRedoCount(slug: string): Promise<number> {
-  await ensureTable();
-  const current = await redoCount(slug);
-  if (current >= 20) throw new Error("redo-cap-exceeded");
-  const next = current + 1;
-  const key = todayKey();
-  const sql = db();
-  // Find max n to avoid PK collision
-  const maxRows = (await sql`
-    SELECT n FROM editor_versions
-    WHERE slug = ${slug}
-    ORDER BY n DESC
-    LIMIT 1
-  `) as Row[];
-  const n = maxRows.length > 0 ? Number(maxRows[0].n) + 1 : 1;
-  // Store a minimal state placeholder so jsonb constraint passes
-  const capState = JSON.stringify({ _cap: true });
-  await sql`
-    INSERT INTO editor_versions (slug, n, state, note, published)
-    VALUES (${slug}, ${n}, ${capState}, ${`${key}:${next}`}, ${false})
+async function ensureCapTable(): Promise<void> {
+  if (capTableCreated) return;
+  await db()`
+    CREATE TABLE IF NOT EXISTS editor_redo_counts (
+      slug  text NOT NULL,
+      day   date NOT NULL DEFAULT current_date,
+      count int  NOT NULL DEFAULT 0,
+      PRIMARY KEY (slug, day)
+    )
   `;
-  return next;
+  capTableCreated = true;
+}
+
+/** Today's Studio redos for this pitch. */
+export async function redoCount(slug: string): Promise<number> {
+  await ensureCapTable();
+  const rows = (await db()`select count from editor_redo_counts where slug = ${slug} and day = current_date`) as Row[];
+  return rows.length ? Number(rows[0].count) : 0;
+}
+
+/** Takes one redo from today's allowance atomically; throws "redo-cap-exceeded" when none is left. */
+export async function bumpRedoCount(slug: string): Promise<number> {
+  await ensureCapTable();
+  const rows = (await db()`
+    insert into editor_redo_counts (slug, day, count) values (${slug}, current_date, 1)
+    on conflict (slug, day) do update set count = editor_redo_counts.count + 1
+    where editor_redo_counts.count < ${REDO_CAP}
+    returning count
+  `) as Row[];
+  if (!rows.length) throw new Error("redo-cap-exceeded");
+  return Number(rows[0].count);
 }

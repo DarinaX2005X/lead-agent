@@ -11,7 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { checkEditToken } from "@/lib/editor/token";
 import { loadContext } from "@/lib/editor/context";
 import { loadState, saveState } from "@/lib/editor/store";
-import { parseClientOps } from "@/lib/editor/ops";
+import { parseClientOps, versionNote } from "@/lib/editor/ops";
 import {
   initialState,
   applyOps,
@@ -60,9 +60,8 @@ function parsePostBody(
       return { ok: false, error: "op name too long (max 50 chars)." };
     }
   }
-  const note = typeof obj.note === "string" ? obj.note : "";
-  if (note.length > 200) return { ok: false, error: "note too long (max 200 chars)." };
-  return { ok: true, data: { ops: obj.ops as ParsedPostBody["ops"], note } };
+  // A note from the browser is ignored: the server writes the version's note from the checked edits.
+  return { ok: true, data: { ops: obj.ops as ParsedPostBody["ops"], note: "" } };
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +133,7 @@ export async function POST(
     return badRequest(parsed.error);
   }
 
-  const { ops: rawOps, note = "" } = parsed.data;
+  const { ops: rawOps } = parsed.data;
 
   // Load current state
   let state = await loadState(slug);
@@ -156,6 +155,9 @@ export async function POST(
     return badRequest(`Op error: ${msg}`);
   }
 
+  // The note is built here from the validated op names only ("edit:setText,hide"), so no client text can
+  // look like a "restore:N" row or anything else the history reads.
+  const note = versionNote(checked.ops);
   const n = await saveState(slug, newState, note);
 
   const sections = describeState(newState);

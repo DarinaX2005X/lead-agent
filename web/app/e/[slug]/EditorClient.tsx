@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { isCopySlot } from "@/lib/editor/copy-slots";
 import { applyOps, bake, describe, imageSlotsOf, textSlotsOf, type EditorState, type Op, type SectionDesc } from "@/lib/editor/doc";
 import { familyName } from "@/lib/editor/palette";
 import { pageDocument, type SlotData } from "@/lib/couldbe/html";
@@ -76,7 +77,6 @@ function sectionName(s: SectionDesc): string {
 }
 
 // Addresses, images and Google's own facts (rating, reviews, hours) are not text the designer rewrites.
-const NOT_TEXT = /^(tel|maps|booking|mailto|photo|photo_credit|l\d+|g\d+|m\d+|i\d+|rating|stars|reviews_count|review\d+|open|open_word|hours)$|^review\d+\.|\.(img|href|credit|stars)$/;
 const NAMED: Record<string, string> = { phone: "Phone", address: "Address", street: "Street", name: "Business name", email: "Email" };
 const ROLE: Record<string, string> = {
   h1: "Main heading",
@@ -805,7 +805,7 @@ function SectionFields({
   onImage: (key: string, to: string) => void;
 }) {
   const texts = textSlotsOf(section.html)
-    .filter(({ key }) => !NOT_TEXT.test(key))
+    .filter(({ key }) => isCopySlot(key))
     .map(({ key, tag, tags }) => ({ key, tag, tags, value: view.texts[key] ?? slots[key] ?? "", original: slots[key] ?? "" }))
     .filter((t) => t.original || view.texts[t.key] !== undefined);
   const photos = imageSlotsOf(section.html).filter((key) => slots[key] || view.imageSwaps[key]);
