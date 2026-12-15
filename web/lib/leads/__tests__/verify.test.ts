@@ -32,6 +32,7 @@ describe("the business's real site", () => {
     assert.equal(namesBusiness(page("<title>Другая компания</title>"), 'ТОО "Арман Строй"'), false);
     assert.equal(candidates("", "СтроимДом", "kz")[0], "https://stroimdom.kz");
     assert.deepEqual(placeWords("ул. Абая 10, Astana 010000, Kazakhstan"), ["astan"]);
+    assert.deepEqual(placeWords("3110 E Thomas Rd, Phoenix, AZ 85016, USA"), ["phoen"]);
   });
 });
 

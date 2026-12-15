@@ -64,7 +64,10 @@ function socialOf(u: URL): Channel | null {
     return digits.length >= 7 && digits.length <= 15 ? { kind: "whatsapp", value: `+${digits}`, url: `https://wa.me/${digits}` } : null;
   }
   if (host === "instagram.com" && first && !VENDOR_SOCIAL.test(first)) return { kind: "instagram", value: `@${first}`, url: `https://instagram.com/${first}` };
-  if ((host === "facebook.com" || host === "fb.com") && first && !VENDOR_SOCIAL.test(first) && !first.includes(".php"))
+  const fbId = parts[2] && /^\d{5,20}$/.test(parts[2]) ? parts[2] : null;
+  if ((host === "facebook.com" || host === "fb.com") && first === "people" && handle(parts[1]) && fbId)
+    return { kind: "facebook", value: handle(parts[1])!, url: `https://facebook.com/people/${handle(parts[1])}/${fbId}` };
+  if ((host === "facebook.com" || host === "fb.com") && first && first !== "people" && !VENDOR_SOCIAL.test(first) && !first.includes(".php"))
     return { kind: "facebook", value: first, url: `https://facebook.com/${first}` };
   const company = handle(parts[1]);
   if (host === "linkedin.com" && first === "company" && company) return { kind: "linkedin", value: company, url: `https://linkedin.com/company/${company}` };

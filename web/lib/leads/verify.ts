@@ -116,7 +116,8 @@ export function candidates(listed: string, name: string, country: string | null 
 // Cyrillic once that page is transliterated ("…, Astana 010000, Kazakhstan" -> "astan", found in "в Астане").
 export function placeWords(address: string | null): string[] {
   const parts = (address ?? "").split(",").map((x) => toLatin(x.replace(/[0-9]/g, "")).replace(/[^a-z\s-]/g, "").trim());
-  const city = parts.length >= 3 ? parts[parts.length - 2] : "";
+  // from the end: skip the country and a state code with its zip ("Phoenix, AZ 85008, USA" -> phoenix)
+  const city = parts.slice(1, -1).reverse().find((x) => x.replace(/[^a-z]/g, "").length >= 4) ?? "";
   return city.length >= 4 ? [city.slice(0, 5)] : [];
 }
 
