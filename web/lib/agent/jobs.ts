@@ -32,7 +32,7 @@ import { channelsForPitch, rememberContacts } from "@/lib/agent/pitch-contacts";
 import { describe } from "@/lib/leads/contacts";
 import { emailFor, esc, kitFor, kitInput, kitText } from "@/lib/agent/kit";
 import { pitchName } from "@/lib/agent/names";
-import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, siteImage, type LeadOut } from "@/lib/agent/format";
+import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, md, siteImage, type LeadOut } from "@/lib/agent/format";
 
 // ---------- scout ----------
 
@@ -209,8 +209,8 @@ async function fromClosest(senderId: string, sessionId: string | undefined, nich
   if (o.leads.length <= have) return null;
   const same = nicheKey(m.niche) === nicheKey(niche) && cityKey(m.city) === cityKey(city);
   const head = have
-    ? `A fresh search found only ${have} today (Frontage stays inside Google's free allowance, and today's detailed lookups are spent), so here is ${same ? "the same search" : "the closest one"} from ${whenSaid(m.searched_at)}: ${m.niche} in ${m.city}.`
-    : `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so here is ${same ? "this search as I ran it" : "the closest search I ran"} ${whenSaid(m.searched_at)}: ${m.niche} in ${m.city}. New searches open again tomorrow.`;
+    ? `A fresh search found only ${have} today (Frontage stays inside Google's free allowance, and today's detailed lookups are spent), so here is ${same ? "the same search" : "the closest one"} from ${whenSaid(m.searched_at)}: ${md(m.niche)} in ${md(m.city)}.`
+    : `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so here is ${same ? "this search as I ran it" : "the closest search I ran"} ${whenSaid(m.searched_at)}: ${md(m.niche)} in ${md(m.city)}. New searches open again tomorrow.`;
   const tail = `\n\nScoring a website and making its proof page need no lookup, so you can still paste any address, like "redesign joesplumbing.com".`;
   return { ...fromOutcome(o, false, started), text: `${head}\n\n${formatLeads(o, false)}${tail}` };
 }
@@ -222,8 +222,8 @@ async function filtered(senderId: string, filter: Filter, started: number, note 
   const { leads, total } = await filteredLeads(s, filter);
   const base = { niche: s.niche, city: s.city, offerText: s.offer_text, totalFound: s.leads.length, totalQualified: total, shownFrom: 1, hasMore: false };
   if (!leads.length)
-    return { ...none("leads", `This search found no ${s.niche} in ${s.city} ${FILTER_WORDS[filter]}. A smaller town nearby or another kind of business may have some.`, started), ...base };
-  const head = `**${s.niche.charAt(0).toUpperCase() + s.niche.slice(1)} in ${s.city} ${FILTER_WORDS[filter]}** (${leads.length}${total > leads.length ? ` of ${total}` : ""}, with their numbers from the list)`;
+    return { ...none("leads", `This search found no ${md(s.niche)} in ${md(s.city)} ${FILTER_WORDS[filter]}. A smaller town nearby or another kind of business may have some.`, started), ...base };
+  const head = `**${md(s.niche.charAt(0).toUpperCase() + s.niche.slice(1))} in ${md(s.city)} ${FILTER_WORDS[filter]}** (${leads.length}${total > leads.length ? ` of ${total}` : ""}, with their numbers from the list)`;
   const text = [head, ...leads.map(leadBlock), `Say **"pitch #${leads[0].n}"** for a proof page and the email. _Business data: Google Maps._`].join("\n\n");
   return { kind: "leads", text: note + text, leads: leads.map(leadOut), ...base, elapsedMs: Date.now() - started };
 }

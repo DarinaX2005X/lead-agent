@@ -9,7 +9,8 @@
 // Serving copies the leads into the designer's own search, so "pitch 3", "more" and filters work as usual.
 import "server-only";
 import { randomBytes } from "node:crypto";
-import type { Lead, Offer } from "@/lib/contracts";
+import { OFFERS, type Lead, type Offer } from "@/lib/contracts";
+import { defaultOfferText } from "@/lib/leads/parse";
 import { db } from "@/lib/db";
 import { knownPlace, type Place } from "@/lib/places";
 import { remember } from "@/lib/places-budget";
@@ -28,13 +29,29 @@ export const nicheKey = (n: string) => n.toLowerCase().replace(/^(small|independ
 export const cityKey = (c: string) => c.toLowerCase().replace(STATE, "").replace(/\s+/g, " ").trim();
 export const memoryKey = (niche: string, city: string, offer: Offer) => `${offer}|${nicheKey(niche)}|${cityKey(city)}`;
 
+// The memory is shared by every designer, so it holds only canonical words, never what one person typed:
+// the kind of business in lower case and the city in title case, letters, digits and a few marks only.
+const SAFE = /^[\p{L}\p{N}][\p{L}\p{N} &'.-]{1,59}$/u;
+export function canonicalNiche(n: string): string | null {
+  const k = nicheKey(n);
+  return SAFE.test(k) ? k : null;
+}
+export function canonicalCity(c: string): string | null {
+  const k = cityKey(c);
+  if (!SAFE.test(k)) return null;
+  return k.replace(/(^|[\s-])(\p{L})/gu, (_m, a: string, b: string) => a + b.toUpperCase());
+}
+
 export async function keepSearch(a: { niche: string; city: string; offer: Offer; offerText: string; leads: StoredLead[]; searchedAt?: string }): Promise<void> {
-  if (a.leads.length < 3) return;
+  const niche = canonicalNiche(a.niche);
+  const city = canonicalCity(a.city);
+  if (a.leads.length < 3 || !niche || !city || !(OFFERS as readonly string[]).includes(a.offer)) return;
   const at = a.searchedAt ?? new Date().toISOString();
+  // the offer's own plain name, never the designer's words; on a repeat only the leads and times change
   await db()`
     insert into search_memory (key, niche, city, offer, offer_text, leads, searched_at)
-    values (${memoryKey(a.niche, a.city, a.offer)}, ${a.niche}, ${a.city}, ${a.offer}, ${a.offerText}, ${JSON.stringify(a.leads)}::jsonb, ${at})
-    on conflict (key) do update set niche = excluded.niche, city = excluded.city, offer_text = excluded.offer_text, leads = excluded.leads, prepared_at = now(), searched_at = excluded.searched_at
+    values (${memoryKey(niche, city, a.offer)}, ${niche}, ${city}, ${a.offer}, ${defaultOfferText(a.offer)}, ${JSON.stringify(a.leads)}::jsonb, ${at})
+    on conflict (key) do update set leads = excluded.leads, prepared_at = now(), searched_at = excluded.searched_at
       where jsonb_array_length(excluded.leads) >= least(jsonb_array_length(search_memory.leads), 5)`.catch((e) => console.error("search not kept", (e as Error).message));
 }
 

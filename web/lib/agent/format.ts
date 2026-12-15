@@ -20,6 +20,10 @@ export function host(url: string | null): string | null {
   }
 }
 
+// Words that came from someone else (a business name, a site's text, a niche or city a person typed) as
+// plain text in Markdown: every formatting character escaped, line breaks flattened.
+export const md = (s: string | null | undefined) => (s ?? "").replace(/[\r\n\u2028\u2029]+/g, " ").replace(/([\\`*_{}[\]()#+!<>|~])/g, "\\$1");
+
 // evidence sentences may already end in a full stop; the list adds its own punctuation
 export const bare = (s: string) => s.trim().replace(/[.;\s]+$/, "");
 const lower1 = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
@@ -27,14 +31,15 @@ const lower1 = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 export function leadBlock(l: Lead): string {
   const facts = [l.rating !== null ? `${l.rating.toFixed(1)}★ (${l.reviewCount ?? 0})` : null, host(l.website) ?? "no website"].filter(Boolean);
   return [
-    `**${l.n}. ${l.name}**: ${facts.join(" · ")}`,
+    `**${l.n}. ${md(l.name)}**: ${md(facts.join(" · "))}`,
     `**Reach them:** ${describe(channelsOfLead(l))}`,
-    `**Why:** ${bare(l.reason.evidence)}.${l.others.length ? ` Also: ${l.others.map((o) => lower1(bare(o.evidence))).join("; ")}.` : ""}`,
-    `**First line:** "${l.opener}"`,
+    `**Why:** ${md(bare(l.reason.evidence))}.${l.others.length ? ` Also: ${md(l.others.map((o) => lower1(bare(o.evidence))).join("; "))}.` : ""}`,
+    `**First line:** "${md(l.opener)}"`,
   ].join("\n");
 }
 
-export function formatLeads(o: SearchOutcome, isMore: boolean, pitchWord = "pitch"): string {
+export function formatLeads(raw: SearchOutcome, isMore: boolean, pitchWord = "pitch"): string {
+  const o = { ...raw, niche: md(raw.niche), city: md(raw.city), offerText: md(raw.offerText) };
   if (!o.leads.length) {
     return isMore
       ? `That was everything with a clear reason from this search. Try another city or a nearby niche, for example "${o.niche} in a neighbouring city".`

@@ -18,7 +18,7 @@ import { exportUrl, findPitch, pipelineFor } from "@/lib/agent/pipeline";
 import { markSent, markWon } from "@/lib/agent/pipeline-store";
 import { esc, kitFor, kitText } from "@/lib/agent/kit";
 import { getPitch } from "@/lib/pitch/store";
-import { EXAMPLE } from "@/lib/agent/format";
+import { EXAMPLE, md } from "@/lib/agent/format";
 import { QUOTA_TEXT, scoutJob, studioStart, type ScoutJob } from "@/lib/agent/jobs";
 import { needsPlan, planSearch, type SearchPlan } from "@/lib/leads/plan";
 import { findMemory, whenSaid } from "@/lib/leads/memory";
@@ -168,7 +168,7 @@ function searchJob(a: { offer: Offer | null; offerText: string | null; niche: st
   return {
     to: "scout",
     job: { op: "search", offer: a.offer ?? "website", offerText: a.offerText ?? defaultOfferText(a.offer ?? "website"), niche: a.niche, city: a.city, count: a.count, filter: a.filter, assumedOffer: a.assumedOffer },
-    say: `It is looking for ${a.niche} in ${a.city}: the Google Maps listings first, then each business's own website. That takes about ten seconds.`,
+    say: `It is looking for ${md(a.niche)} in ${md(a.city)}: the Google Maps listings first, then each business's own website. That takes about ten seconds.`,
   };
 }
 
@@ -200,7 +200,7 @@ async function plannedJob(a: { offer: Offer; offerText: string; niche: string; c
     job: {
       to: "scout",
       job: { op: "plan", offer: a.offer, offerText: a.offerText, niche: a.niche, city: a.city, plan, count: 6 },
-      say: `It is searching ${cities} for ${kinds}${plan.broadened ? ` first, then other businesses that often need ${a.offerText}` : ""}, opening every business's own website as it goes. That takes up to a minute, and it keeps widening the search until there is a proper list.`,
+      say: `It is searching ${md(cities)} for ${md(kinds)}${plan.broadened ? ` first, then other businesses that often need ${md(a.offerText)}` : ""}, opening every business's own website as it goes. That takes up to a minute, and it keeps widening the search until there is a proper list.`,
     },
   };
 }
@@ -216,13 +216,13 @@ async function resolveTarget(msg: AgentMessage, ref: PitchRef): Promise<{ target
     if (!lead)
       return {
         clarify: s.leads.length
-          ? `Your last search (${s.niche} in ${s.city}) has leads #1 to #${s.leads.length}. Which one should I pitch?`
-          : `Your last search (${s.niche} in ${s.city}) found no leads to pitch. Try another niche or city.`,
+          ? `Your last search (${md(s.niche)} in ${md(s.city)}) has leads #1 to #${s.leads.length}. Which one should I pitch?`
+          : `Your last search (${md(s.niche)} in ${md(s.city)}) found no leads to pitch. Try another niche or city.`,
       };
     return { target: { placeId: lead.placeId, leadN: lead.n, searchId: s.id, offer: s.offer, niche: s.niche, reason: lead.reason, others: lead.others, opener: lead.opener || null }, name: null };
   }
   const found = await findByName(ref.name, s?.city ?? null, msg.senderId);
-  if (!found) return { clarify: `I couldn't find "${ref.name}" on Google Maps${s ? ` near ${s.city}` : ""}. Say its number from the list, like "pitch 3", or its full name and city.` };
+  if (!found) return { clarify: `I couldn't find "${md(ref.name)}" on Google Maps${s ? ` near ${md(s.city)}` : ""}. Say its number from the list, like "pitch 3", or its full name and city.` };
   const lead = s?.leads.find((l) => l.placeId === found.placeId);
   return {
     target: {
@@ -240,7 +240,7 @@ async function resolveTarget(msg: AgentMessage, ref: PitchRef): Promise<{ target
 }
 
 const pitchSay = (name: string | null) =>
-  `It is opening ${name ? `${name}'s site` : "the site"} on a phone in a real Chrome browser and measuring it. The proof page link comes in a few seconds and fills in by itself; the redesign takes a few minutes, and its steps will show up here as they happen.`;
+  `It is opening ${name ? `${md(name)}'s site` : "the site"} on a phone in a real Chrome browser and measuring it. The proof page link comes in a few seconds and fills in by itself; the redesign takes a few minutes, and its steps will show up here as they happen.`;
 
 async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promise<TurnResult> {
   const deadline = started + BUDGET_MS;
@@ -307,13 +307,13 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
 
     // "only the ones without a website" on the search already shown
     if (u.filter && !u.niche && !u.city && latest)
-      return exec({ to: "scout", job: { op: "filter", filter: u.filter }, say: `It is narrowing your ${latest.niche} in ${latest.city} down.` }, msg, started);
+      return exec({ to: "scout", job: { op: "filter", filter: u.filter }, say: `It is narrowing your ${md(latest.niche)} in ${md(latest.city)} down.` }, msg, started);
 
     // "another city" / "a different kind of business" without naming it: ask for just that
     if (!u.city && /\b(another|different|other|new)\s+(city|town|place|area)\b/i.test(msg.text))
-      return reply("clarify", next.niche ? `Which city should I check ${next.niche} in next?` : "Which city should I look in next?");
+      return reply("clarify", next.niche ? `Which city should I check ${md(next.niche)} in next?` : "Which city should I look in next?");
     if (!u.niche && /\b(another|different|other)\s+(kind|type|niche|industry|business)/i.test(msg.text))
-      return reply("clarify", next.city ? `Which kind of business should I check in ${next.city} next?` : "Which kind of business should I look at next?");
+      return reply("clarify", next.city ? `Which kind of business should I check in ${md(next.city)} next?` : "Which kind of business should I look at next?");
 
     // nothing new and this exact search already shown ("thanks", "ok", "find me clients" again): say what can come next
     const tookProposal = !known.niche && Boolean(known.proposedNiche) && next.niche === known.proposedNiche;
@@ -325,8 +325,8 @@ async function handleTurn(msg: AgentMessage, started: number, exec: Exec): Promi
       return reply(
         "clarify",
         u.offer
-          ? `Got it. Last time I looked at ${next.niche} in ${next.city} for you: say **"more"** for the next ones, name another city or kind of business, or say **"pitch"** with a number from that list.`
-          : `Say **"more"** for the next ${next.niche} in ${next.city}, name another city or kind of business, or say **"pitch"** with a number from the list.`,
+          ? `Got it. Last time I looked at ${md(next.niche)} in ${md(next.city)} for you: say **"more"** for the next ones, name another city or kind of business, or say **"pitch"** with a number from that list.`
+          : `Say **"more"** for the next ${md(next.niche)} in ${md(next.city)}, name another city or kind of business, or say **"pitch"** with a number from the list.`,
         intake(next),
       );
 
@@ -369,5 +369,5 @@ function sellerOffer(text: string): Offer | null {
 async function moreTurn(msg: AgentMessage, started: number, exec: Exec): Promise<TurnResult> {
   const s = await latestSearch(msg.senderId).catch(() => null);
   if (!s) return { kind: "clarify", text: `I don't have a recent search for you yet. Tell me what you sell and where, like "${EXAMPLE}".`, elapsedMs: Date.now() - started };
-  return exec({ to: "scout", job: { op: "more" }, say: `It is getting the next ${s.niche} in ${s.city}.` }, msg, started);
+  return exec({ to: "scout", job: { op: "more" }, say: `It is getting the next ${md(s.niche)} in ${md(s.city)}.` }, msg, started);
 }
