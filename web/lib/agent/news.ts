@@ -9,9 +9,11 @@ import { hostOf } from "@/lib/pitch/readings";
 import { pageUrl, senderUrl } from "@/lib/pitch/run";
 import { getPitch, statusRows, takeUntold, type StatusRow } from "@/lib/pitch/store";
 import { handoffLinks } from "@/lib/agent/handoff";
+import { channelsForPitch } from "@/lib/agent/pitch-contacts";
+import { describe } from "@/lib/leads/contacts";
 
 export type NewsEvent =
-  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string; edit: string | null; download: string | null }
+  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string; edit: string | null; download: string | null; reach: string | null }
   | { senderId: string; kind: "removed"; slug: string; name: string }
   | { senderId: string; kind: "opened"; slug: string; name: string; opens: number; seconds: number; lastOpen: string | null; link: string };
 
@@ -34,6 +36,8 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
         // an owner who wants the site: the designer's editor and the site download for the hand-over
         const full = r.response === "want" ? await getPitch(r.slug).catch(() => null) : null;
         const h = full ? handoffLinks(full, senderId) : null;
+        // the business's own published channels, next to the contact the owner left
+        const channels = full ? await channelsForPitch(full).catch(() => []) : [];
         out.push({
           senderId,
           kind: "answer",
@@ -50,6 +54,7 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
           pageUrl: pageUrl(r.slug),
           edit: h?.edit ?? null,
           download: h?.download ?? null,
+          reach: channels.length ? describe(channels) : null,
         });
       }
       for (const r of rows) {

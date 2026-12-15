@@ -45,6 +45,9 @@ class Lead(Model):
     others: List[str] = []
     opener: str = ""  # a first line for a cold email, built only on the reason
     image: Optional[str] = None  # the site on a phone-sized screen
+    contact: str = ""  # where to reach them, best channel first: "Email: joe@acme.example · then Instagram DM: @acme"
+    contact_best: Optional[str] = None  # "Email: joe@acme.example", "Contact form", "Instagram DM: @acme", "Phone: …"
+    contact_direct: bool = False  # an email, form, social account or WhatsApp, not only a phone
 
 
 class LeadSearchResult(Model):
@@ -127,6 +130,9 @@ class RedesignUpdate(Model):
     draft_image: Optional[str] = None  # progress: the first rendered draft's screen, when there is one
     edit_link: Optional[str] = None  # ready: the requester's private editor for the redesign, never for the business
     download_link: Optional[str] = None  # ready: the site as files, for the hand-over
+    contact: Optional[str] = None  # ready: where to send the proof page, best channel first (only what the business published)
+    outreach_channel: Optional[str] = None  # ready: the channel the first message below is written for
+    outreach_text: Optional[str] = None  # ready: a first message with the public proof page; the designer sends it
 
 
 # Protocols that carry these messages (handlers are attached in each agent).

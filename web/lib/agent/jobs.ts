@@ -23,6 +23,8 @@ import { pitchReply } from "@/lib/pitch/chat";
 import { studioProgress } from "@/lib/studio/store";
 import { hostOf } from "@/lib/pitch/readings";
 import { editNote, handoffLinks } from "@/lib/agent/handoff";
+import { channelsForPitch, rememberContacts } from "@/lib/agent/pitch-contacts";
+import { describe, outreachFor } from "@/lib/leads/contacts";
 import { EXAMPLE, bare, formatLeads, hasMore, leadBlock, leadOut, siteImage, type LeadOut } from "@/lib/agent/format";
 
 // ---------- scout ----------
@@ -283,6 +285,9 @@ export type StudioResult = {
   // private to the designer who made the pitch, once the redesign exists: the editor and the site download
   edit: string | null;
   download: string | null;
+  // once the redesign is ready, for the pitch's own designer: where to send it and a first message for that channel
+  contact: string | null;
+  outreach: { channel: string; text: string } | null;
   // the redesign studio's finished steps so far, in its own words ({ stage: "concept", label: "Chose one of 3 directions: …" })
   steps: { stage: string; label: string }[];
   draft: string | null; // the latest rendered draft's phone screen while the studio works
@@ -297,6 +302,8 @@ function studioFields(p: PitchRow, name: string | null, requester: string): Omit
   return {
     edit: h?.edit ?? null,
     download: h?.download ?? null,
+    contact: null,
+    outreach: null,
     slug: p.slug,
     link: senderUrl(p.slug),
     pageUrl: pageUrl(p.slug),
@@ -327,6 +334,8 @@ const studioNone = (kind: AgentReply["kind"], text: string, started: number): St
   email: null,
   edit: null,
   download: null,
+  contact: null,
+  outreach: null,
   steps: [],
   draft: null,
   details: null,
@@ -341,6 +350,8 @@ export async function studioStart(senderId: string, what: { url: string } | { ta
     if (o.kind === "bad_url") return studioNone("clarify", `"${"url" in what ? what.url : ""}" doesn't look like a public website address I can open. Paste the full address, like https://example.com.`, started);
     if (o.kind === "no_place") return studioNone("error", "Google Maps did not give me that business's details just now. Please say the same thing again in a moment.", started);
     if (o.kind === "bad_site") return studioNone("error", `The website on ${o.name}'s Google listing is not a public web address, so I won't open it. Pick another lead.`, started);
+    // the business's published contacts go with the page (from the lead, or read from the site)
+    if (!o.reused) after(() => rememberContacts(o.pitch).catch((e) => console.error("contacts failed", (e as Error).message)));
     return {
       kind: o.kind === "done" ? "pitch" : "pitch_pending",
       text: pitchReply(o, Boolean(me.name)),
@@ -380,9 +391,19 @@ export async function studioStatus(senderId: string, slug: string): Promise<Stud
   const steps = (prog?.view.steps ?? []).filter((x) => x.state === "done").map((x) => ({ stage: x.key.replace(/^\d+-/, ""), label: x.label }));
   const draft = prog?.draftUrl ? `${baseUrl()}${prog.draftUrl}` : null;
   const details = prog?.details ?? null;
+  // ready: where to send it, best channel first, and a first message for that channel (the designer sends it)
+  if (now.couldbe_status === "ready" && f.pageUrl) {
+    const [channels, me] = await Promise.all([channelsForPitch(now).catch(() => []), getSigner(senderId).catch(() => ({ name: null, contact: null }))]);
+    if (channels.length) {
+      f.contact = describe(channels);
+      const finding = (now.readings ?? []).map((r) => r.fact).find(Boolean) ?? null;
+      f.outreach = outreachFor(channels[0], { name, pageUrl: f.pageUrl, finding, signer: [me.name, me.contact].filter(Boolean).join(", ") || null, email: now.email });
+    }
+  }
+  const sendIt = f.contact ? `\n\n**Where to send it:** ${f.contact}${f.outreach ? `\n\n**A first message for ${f.outreach.channel}** (you send it yourself, Frontage never contacts the business):\n\n${f.outreach.text.split("\n").map((l) => `> ${l}`).join("\n")}` : ""}` : "";
   const text =
     now.couldbe_status === "ready"
-      ? `**The redesign for ${name} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
+      ? `**The redesign for ${name} is ready.** The proof page now shows the site today next to the rebuilt version: [open it](${f.link}).${sendIt}${f.edit && f.pageUrl ? `\n\n${editNote(f.edit, f.pageUrl)}` : ""}`
       : now.status === "capturing"
         ? `I'm still opening ${f.host ?? "the site"} in the browser. The page fills in by itself: [open it](${f.link}).`
         : `The proof page is live and the redesign is still being built: [open it](${f.link}).`;

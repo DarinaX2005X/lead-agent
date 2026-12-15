@@ -404,7 +404,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
             ctx,
             sender,
             f"{inert(lead['name'])}: {lead['reason']}. Shall I make the proof page?",
-            ("review", cards.confirm_pitch(lead["name"], lead.get("host") or "no website", lead.get("reason"), cost_line(a), f"lead-{lead['n']}")),
+            ("review", cards.confirm_pitch(lead["name"], lead.get("host") or "no website", lead.get("reason"), cost_line(a), f"lead-{lead['n']}", lead.get("contact"))),
         )
         return True
     if action == "confirm_pitch":
@@ -465,7 +465,7 @@ async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
 
 def remember_leads(ctx: Context, user: str, leads: list) -> None:
     a = account(ctx, user)
-    a["leads"] = {str(l.n): {"n": l.n, "name": l.name, "host": l.host, "reason": l.reason, "image": l.image, "website": l.website} for l in leads}
+    a["leads"] = {str(l.n): {"n": l.n, "name": l.name, "host": l.host, "reason": l.reason, "image": l.image, "website": l.website, "contact": l.contact} for l in leads}
     save_account(ctx, user, a)
 
 
@@ -616,6 +616,11 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
             text = f"{with_news(job, u.text)}\n\nThe redesign is already on the page, next to the site as it is today."
         else:
             text = f"**The redesign for {inert(u.name or u.host) or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
+        if u.contact and u.contact not in text:
+            text += f"\n\n**Where to send it:** {u.contact}"
+            if u.outreach_text:
+                quoted = "\n".join(f"> {line}" for line in u.outreach_text.split("\n"))
+                text += f"\n\n**A first message for {u.outreach_channel}** (you send it yourself, Frontage never contacts the business):\n\n{quoted}"
         if u.edit_link and u.page_url and u.edit_link not in text:
             text += f"\n\nBefore you send it, you can adjust the redesign in your private editor: [Edit before you send]({u.edit_link}). That link is only for you, so don't forward it to the business. The link to send the owner is the proof page: {u.page_url}"
         await to_user(ctx, job, card_message(text, "custom", cards.pitch_card(u, done=True)))
@@ -873,6 +878,8 @@ async def proof_page_news(ctx: Context):
         name = inert(e.get("name")) or "A business"
         if e["kind"] == "answer" and e.get("response") == "want" and not e.get("fromSender"):
             text = f"**{name} wants the new site.** The owner tapped \"I want this\" on your proof page." + (f" Contact: {inert(e['contact'], links=True)}." if e.get("contact") else "") + (f" They wrote: \"{inert(e['comment'])}\"" if e.get("comment") else "") + (f" ({int(e['others'])} other answer{'s' if int(e['others']) != 1 else ''} on the page.)" if e.get("others") else "") + "\n\nNext step: write to them today with your price and two times you can talk; the proof page stays up for them."
+            if e.get("reach"):
+                text += f"\n\nTheir own published contacts: {e['reach']}"
             if e.get("edit") and e.get("download"):
                 text += f"\n\nTo hand the site over, adjust it in your editor ([edit the site]({e['edit']})) and then [download the site]({e['download']}) as files. Both links are private to you, so don't forward them."
             await send_in_session(ctx, addr, card_message(text, "custom", cards.owner_answer_card(e)), session)

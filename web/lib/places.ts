@@ -70,9 +70,12 @@ export async function searchPlaces(
   opts: { pageToken?: string; timeoutMs?: number } = {},
 ): Promise<{ places: Place[]; nextPageToken: string | null }> {
   if (!env.googleMapsKey) throw new PlacesError("not_configured");
+  // the product's owner testing it (OWNER_SENDER_IDS, the agents' pseudonymous ids) is not held to the
+  // shared daily cap, only to a larger cap of their own
+  const owner = (process.env.OWNER_SENDER_IDS ?? "").split(",").map((x) => x.trim()).includes(senderId);
   const [global, mine] = await Promise.all([
-    takeQuota("places:all", env.placesDailyCap),
-    takeQuota(`places:${senderId}`, env.placesDailyCapPerSender),
+    owner ? Promise.resolve(true) : takeQuota("places:all", env.placesDailyCap),
+    takeQuota(`places:${senderId}`, owner ? 150 : env.placesDailyCapPerSender),
   ]);
   if (!global || !mine) throw new PlacesError("quota");
   let res: Response;

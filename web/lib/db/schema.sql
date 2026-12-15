@@ -201,3 +201,11 @@ create table if not exists payment_reviews (
   seen_at timestamptz not null default now(),
   resolved_reference text
 );
+
+-- Where a designer can reach the business behind a proof page: only what the business published on its
+-- own site (email, contact form, social accounts, WhatsApp). The listing's phone is read live, not kept.
+create table if not exists pitch_contacts (
+  slug text primary key,
+  contacts jsonb not null,               -- { channels: [{ kind, value, url }], checked: [urls] }
+  updated_at timestamptz not null default now()
+);

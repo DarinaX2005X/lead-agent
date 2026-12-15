@@ -4,6 +4,10 @@ import "server-only";
 import type { Lead } from "@/lib/contracts";
 import type { SearchOutcome } from "@/lib/leads/search";
 import { baseUrl } from "@/lib/pitch/run";
+import { channelLabel, describe, hasDirect, withPhone, type Contacts } from "@/lib/leads/contacts";
+
+// The lead's channels, best first: what its site published, then its listing's phone (read live).
+export const channelsOfLead = (l: Pick<Lead, "contacts" | "phone">) => withPhone(l.contacts as Contacts | undefined, l.phone);
 
 export const EXAMPLE = "I sell websites, find plumbers in Phoenix who need one";
 
@@ -21,9 +25,10 @@ export const bare = (s: string) => s.trim().replace(/[.;\s]+$/, "");
 const lower1 = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export function leadBlock(l: Lead): string {
-  const facts = [l.rating !== null ? `${l.rating.toFixed(1)}★ (${l.reviewCount ?? 0})` : null, host(l.website) ?? "no website", l.phone].filter(Boolean);
+  const facts = [l.rating !== null ? `${l.rating.toFixed(1)}★ (${l.reviewCount ?? 0})` : null, host(l.website) ?? "no website"].filter(Boolean);
   return [
     `**${l.n}. ${l.name}**: ${facts.join(" · ")}`,
+    `**Reach them:** ${describe(channelsOfLead(l))}`,
     `**Why:** ${bare(l.reason.evidence)}.${l.others.length ? ` Also: ${l.others.map((o) => lower1(bare(o.evidence))).join("; ")}.` : ""}`,
     `**First line:** "${l.opener}"`,
   ].join("\n");
@@ -37,7 +42,7 @@ export function formatLeads(o: SearchOutcome, isMore: boolean, pitchWord = "pitc
   }
   const head = isMore
     ? `**More ${o.niche} in ${o.city}** (${o.shownFrom}–${o.shownFrom + o.leads.length - 1} of ${o.totalQualified})`
-    : `**${o.leads.length} ${o.niche} in ${o.city} that could use ${o.offerText}**\nI checked ${o.totalFound} businesses${(o.queries ?? 1) > 1 ? ` from ${o.queries} Google Maps searches` : ""} and their websites; ${o.totalQualified} show something you can honestly offer to fix. Strongest first:`;
+    : `**${o.leads.length} ${o.niche} in ${o.city} that could use ${o.offerText}**\nI checked ${o.totalFound} businesses${(o.queries ?? 1) > 1 ? ` from ${o.queries} Google Maps searches` : ""} and their websites; ${o.totalQualified} show something you can honestly offer to fix and have a way to reach them${o.droppedNoContact ? ` (${o.droppedNoContact} more were left out because they publish no phone, email, form or social account)` : ""}. The ones you can write to come first:`;
   const tail = [
     `Say **"${pitchWord} #${o.leads[0].n}"** and I'll open their site on a phone in a real browser, measure it, and write the email with a proof page.`,
     hasMore(o) ? `Say **"more"** for the next ones.` : null,
@@ -71,6 +76,9 @@ export type LeadOut = {
   others: string[];
   opener: string;
   image: string;
+  contact: string; // the best channel first, then the others ("Email: joe@acme.com · then Instagram DM: @acme")
+  contactBest: string | null; // "Email: joe@acme.com", "Contact form", "Instagram DM: @acme", "Phone: …"
+  contactDirect: boolean; // an email, form, social account or WhatsApp, not only a phone
 };
 
 export function leadOut(l: Lead): LeadOut {
@@ -90,5 +98,8 @@ export function leadOut(l: Lead): LeadOut {
     opener: l.opener,
     // a site that did not load would only give an empty or error screenshot: the name tile instead
     image: l.reason.id === "site_unreachable" ? siteImage(null, l.name, "down") : siteImage(l.website, l.name),
+    contact: describe(channelsOfLead(l)).replace(/\[([^\]]+)\]\([^)]*\)/g, "$1"),
+    contactBest: channelsOfLead(l)[0] ? channelLabel(channelsOfLead(l)[0]) : null,
+    contactDirect: hasDirect(channelsOfLead(l)),
   };
 }

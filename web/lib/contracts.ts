@@ -107,6 +107,8 @@ export type Lead = {
   others: Signal[]; // other findings, weaker
   fit: number; // 0..1 ranking score
   opener: string; // ready first line, built on `reason`
+  // what the business published on its own site to reach it (lib/leads/contacts.ts); the phone is not stored
+  contacts?: { channels: { kind: string; value: string; url: string | null }[]; checked: string[] };
 };
 
 export type LeadSearch = {

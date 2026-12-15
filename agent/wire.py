@@ -22,6 +22,9 @@ def lead_from(d: dict) -> Lead:
         others=[str(x) for x in d.get("others") or []],
         opener=str(d.get("opener") or ""),
         image=d.get("image"),
+        contact=str(d.get("contact") or ""),
+        contact_best=d.get("contactBest"),
+        contact_direct=bool(d.get("contactDirect")),
     )
 
 
@@ -86,4 +89,7 @@ def update_from(job_id: str, r: dict, stage: str, price_fet: str = "") -> Redesi
         price_fet=price_fet or None,
         edit_link=r.get("edit"),
         download_link=r.get("download"),
+        contact=r.get("contact"),
+        outreach_channel=(r.get("outreach") or {}).get("channel"),
+        outreach_text=(r.get("outreach") or {}).get("text"),
     )

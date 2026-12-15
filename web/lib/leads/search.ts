@@ -12,6 +12,7 @@ import { scoreSite } from "@/lib/signals";
 import { writeOpeners } from "@/lib/leads/openers";
 import { directoryOf } from "@/lib/leads/directories";
 import { checkSite, countryTld, findSite, knownBrands, placeWords, type LookupBudget } from "@/lib/leads/verify";
+import { gatherContacts, hasDirect, withPhone, type Contacts } from "@/lib/leads/contacts";
 import type { SearchPlan } from "@/lib/leads/plan";
 import { placeDetails } from "@/lib/pitch/place";
 
@@ -26,6 +27,7 @@ export type SearchOutcome = {
   leads: Lead[]; // only the ones shown now
   totalFound: number; // places returned by Google
   totalQualified: number; // places with a real reason
+  droppedNoContact?: number; // qualified, but no way to reach them was published anywhere
   shownFrom: number; // 1-based number of the first lead shown
   queries?: number; // Maps queries run
 };
@@ -80,7 +82,7 @@ export function toLead(p: Place, s: StoredLead): Lead {
   return { ...s, name: p.name, address: p.address, phone: p.phone, website: p.website, rating: p.rating, reviewCount: p.reviewCount, mapsUrl: p.mapsUrl, primaryType: p.primaryType };
 }
 
-type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal[] };
+type Scored = { place: Place; fit: number; reason: Signal | null; others: Signal[]; contacts?: Contacts };
 
 // Checks businesses as their listings arrive: each one's own site is fetched (and a failure confirmed or
 // set aside, lib/leads/verify.ts), scored, and ranked for what the freelancer sells.
@@ -103,11 +105,13 @@ function makeChecker(offer: Offer, msLeft: () => number) {
     checks.push(
       (async () => {
         let signals = [...placeSignals(p)];
+        let judged: { url: string; html: string | null } | null = null; // the site read for this business
         // no website on the listing (or only a directory page): look for one under the business's name
         // before calling it a business without a site
         if (!p.website || directoryOf(p.website)) {
           const own = lookups-- > 0 ? await findSite(p.name, countryTld(p.address), msLeft, budget, placeWords(p.address)) : null;
           if (own) {
+            judged = { url: own.page.finalUrl || own.url, html: own.page.html };
             signals = signals.filter((s) => s.id !== "no_website");
             signals.push(...scoreSite({ url: own.url, finalUrl: own.page.finalUrl, html: own.page.html, fetchError: own.page.error, httpStatus: own.page.status }).signals);
           }
@@ -123,21 +127,27 @@ function makeChecker(offer: Offer, msLeft: () => number) {
           const site = failed ? (lookups-- > 0 ? await checkSite(p.website, p.name, page, msLeft, useBrowser, budget, placeWords(p.address), countryTld(p.address)) : { url: p.website, page, movedFrom: null, html: null, status: page.status, error: page.error, unverified: true }) : null;
           if (!site?.unverified) {
             const url = site?.url ?? p.website;
+            judged = { url: (site ? site.page.finalUrl : page.finalUrl) || url, html: site ? site.html : page.html };
             signals.push(...scoreSite({ url, finalUrl: site?.page.finalUrl ?? page.finalUrl, html: site ? site.html : page.html, fetchError: site ? site.error : page.error, httpStatus: site ? site.status : page.status }).signals);
           }
         }
-        return { place: seen.get(key) ?? p, ...rank(signals, offer) };
+        const ranked = rank(signals, offer);
+        // where the designer can reach a business worth pitching: what its own site published
+        const contacts = ranked.reason ? await gatherContacts(judged, p.website, Math.min(2500, msLeft() - 3000)).catch(() => undefined) : undefined;
+        return { place: seen.get(key) ?? p, ...ranked, contacts };
       })(),
     );
   };
   return { add, checks, seen };
 }
 
+const channelsOf = (x: Scored) => withPhone(x.contacts, x.place.phone);
 const qualifiedOf = (scored: Scored[]) =>
   scored
     .filter((x) => x.reason && x.fit >= MIN_FIT)
-    // most decisive first; among equals, the more established business (more reviews) first
-    .sort((a, b) => b.fit - a.fit || (b.place.reviewCount ?? 0) - (a.place.reviewCount ?? 0));
+    // a business that can be written to (email, form, social, WhatsApp) before one with only a phone;
+    // then the most decisive reason; among equals, the more established business (more reviews)
+    .sort((a, b) => Number(hasDirect(channelsOf(b))) - Number(hasDirect(channelsOf(a))) || b.fit - a.fit || (b.place.reviewCount ?? 0) - (a.place.reviewCount ?? 0));
 
 // Runs Maps queries in priority order, each up to `pages` result pages, while time and the call budget
 // last, and stops early once `target` businesses qualify. Then stores the search and writes openers.
@@ -204,7 +214,9 @@ async function runQueries(args: {
   const brandsCall = knownBrands(noSite, Math.max(1500, Math.min(7000, msLeft() - 2000)));
   const scored = await Promise.all(checker.checks);
   const brands = await brandsCall;
-  const qualified = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
+  const worth = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
+  // a business nobody can reach is not a lead: no phone on its listing and nothing on its own site
+  const qualified = worth.filter((x) => channelsOf(x).length > 0);
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
     n: i + 1,
@@ -213,6 +225,7 @@ async function runQueries(args: {
     others: x.others,
     fit: Math.round(x.fit * 100) / 100,
     opener: "",
+    ...(x.contacts ? { contacts: x.contacts } : {}),
   }));
   const shownCount = Math.min(args.count, stored.length);
   const shown = qualified.slice(0, shownCount).map((x, i) => toLead(x.place, stored[i]));
@@ -247,6 +260,7 @@ async function runQueries(args: {
     leads: shown,
     totalFound: checker.seen.size,
     totalQualified: stored.length,
+    droppedNoContact: worth.length - qualified.length,
     shownFrom: 1,
     queries: Math.min(args.queries.length, Math.max(1, calls)),
   };

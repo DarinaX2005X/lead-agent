@@ -6,6 +6,7 @@ Selections carry an "action" plus short, distinctive ids (lead-3, a URL), so the
 whether ASI:One sends the tap as JSON (direct chat) or retells it in prose (planner-routed).
 """
 
+import re
 from typing import Optional
 
 from common import defang
@@ -77,8 +78,8 @@ def leads_carousel(result, free_left: Optional[int]) -> dict:
                 "image": lead.image or "",
                 "title": f"{lead.n}. {lead.name}"[:80],
                 "subtitle": " · ".join(facts)[:90],
-                "badges": [{"label": REASON_LABELS.get(lead.reason_id, "Needs work"), "variant": "warning"}],
-                "secondary_text": lead.reason[:140],
+                "badges": [{"label": REASON_LABELS.get(lead.reason_id, "Needs work"), "variant": "warning"}] + ([{"label": reach_label(lead), "variant": "info" if lead.contact_direct else "warning"}] if lead.contact_best else []),
+                "secondary_text": (lead.reason[:120] + (f" Reach them: {lead.contact_best}" if lead.contact_best else ""))[:200],
                 "primary_cta": {"label": "Make proof page", "selection": {"action": "pick_lead", "lead": f"lead-{lead.n}"}},
             }
         )
@@ -91,11 +92,19 @@ def leads_carousel(result, free_left: Optional[int]) -> dict:
     return {"title": f"{result.niche.capitalize() if result.niche else 'Businesses'} in {result.city or ''}".strip()[:80], "subtitle": sub[:160], "items": items}
 
 
-def confirm_pitch(name: str, where: str, reason: Optional[str], cost_line: str, ref: str) -> dict:
+def reach_label(lead) -> str:
+    """The best channel as a short badge: "Email", "Contact form", "Instagram DM", or "Phone only"."""
+    best = (lead.contact_best or "").split(":")[0]
+    return best if lead.contact_direct else "Phone only"
+
+
+def confirm_pitch(name: str, where: str, reason: Optional[str], cost_line: str, ref: str, contact: Optional[str] = None) -> dict:
     """Confirmation before the slow step: a real browser visit, the proof page and the redesign."""
     rows = [{"label": "Business", "value": name[:80]}, {"label": "Site", "value": where[:80]}]
     if reason:
         rows.append({"label": "Why", "value": reason[:120]})
+    if contact:
+        rows.append({"label": "Reach them", "value": contact[:140]})
     rows += [
         {"label": "What happens", "value": "Opened on a phone in a real Chrome, measured, then rebuilt as a live page"},
         {"label": "Time", "value": "Link in about 10 s, redesign in a few minutes"},
@@ -178,6 +187,9 @@ def pitch_card(u, done: bool) -> dict:
         children.append({"type": "badge", "label": "Redesign in progress", "variant": "info"})
     if u.link:
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": u.link}})
+    if done and getattr(u, "contact", None):
+        best = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", u.contact.split(" · then ")[0])
+        children.append({"type": "text", "value": f"Send it by: {best}"[:200], "style": "emphasis"})
     if done and getattr(u, "edit_link", None):
         children.append({"type": "button", "label": "Edit before you send", "action": {"redirect": u.edit_link}})
         children.append({"type": "text", "value": "The editor link is private to you: don't forward it. Send the owner the proof page link.", "style": "muted"})
