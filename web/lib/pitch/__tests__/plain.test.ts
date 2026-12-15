@@ -51,3 +51,14 @@ describe("designer profile", () => {
     assert.equal(priceLine(1500), "From $1,500");
   });
 });
+
+describe("site and listing disagree", () => {
+  it("names the number and town their site shows against the listing", async () => {
+    const { listingMismatch } = await import("../mismatch");
+    const m = listingMismatch("All Aloha Plumbing San Diego (619) 613-2147 Page not found", { phone: "(480) 447-8153", city: "Tempe" });
+    assert.equal(m?.fact, "Their website shows a San Diego number, (619) 613-2147, but their Google listing gives (480) 447-8153 in Tempe.");
+    assert.equal(listingMismatch("Call (480) 447-8153 or 480.447.8153", { phone: "+1 480-447-8153", city: "Tempe" }), null);
+    assert.equal(listingMismatch("No phone on the page", { phone: "(480) 447-8153", city: "Tempe" }), null);
+    assert.equal(listingMismatch("Call 555 123 4567", { phone: null, city: "Tempe" }), null);
+  });
+});

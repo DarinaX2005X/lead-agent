@@ -21,10 +21,11 @@ import { baseUrl, previewToken } from "@/lib/pitch/run";
 import { VISITOR_COOKIE, sameString, visitorFromCookieHeader } from "@/lib/pitch/visitor";
 import { parseCouldBeSpec } from "@/lib/couldbe";
 import { studioProgress } from "@/lib/studio/store";
-import { businessName, pageDataFor } from "@/lib/studio/data";
+import { businessName, cityOf, pageDataFor } from "@/lib/studio/data";
 import { parseInventory } from "@/lib/site/inventory";
 import { getDesigner, priceLine } from "@/lib/pitch/designer";
 import { plainReading, vagueLegacy } from "@/lib/pitch/plain";
+import { listingMismatch } from "@/lib/pitch/mismatch";
 import { ProofClient, RemoveControl } from "./ProofClient";
 
 type Props = PageProps<"/p/[slug]">;
@@ -121,7 +122,11 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
   const snags: Snag[] =
     p.status === "capturing"
       ? []
-      : (p.readings ?? [])
+      : [
+          // their own site and their Google listing disagree (another office's number on the site): said first
+          ...(p.kind === "site" && p.status === "ready" ? [listingMismatch(p.site_text, place ? { phone: place.phone, city: cityOf(place) } : null)].filter((m) => m != null).map((m) => ({ ...m, at: null })) : []),
+          ...(p.readings ?? []),
+        ]
           // a finding that does not say what was found is not shown until it is measured again
           .filter((r) => !vagueLegacy(r))
           .map((r) => ({ ...r, ...plainReading(r) }))
@@ -220,12 +225,13 @@ async function Proof({ params, searchParams }: { params: Props["params"]; search
             replyInitial={replyInitial}
             couldBeSpec={couldBeSpec}
             studio={{ endpoint: `/api/p/${p.slug}/design`, initial: studio?.view ?? null, details: studio?.details ?? null, draftUrl: studio?.draftUrl ?? null }}
-            couldBeNote={stored ? (studio?.note ?? null) : null}
+            couldBeNote={stored ? [studio?.note, place ? "The phone number, address and hours on the new page come from their Google listing." : null].filter(Boolean).join(" ") || null : null}
             todayViews={todayViews}
             initialDevice={mobile ? "phone" : "desktop"}
             posters={posters}
             fullScreen={stored?.page ? `/p/${p.slug}/site` : null}
             price={price}
+            timeline={designer?.timeline ?? null}
             shareTitle={`${name}: their site today, and what it could be`}
             from={fromBlock}
           />

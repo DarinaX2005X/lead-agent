@@ -120,6 +120,7 @@ export function ProofStage({
   posters,
   fullScreen,
   price,
+  timeline,
   shareTitle,
   from,
 }: {
@@ -146,6 +147,7 @@ export function ProofStage({
   posters?: Partial<Record<"390" | "768" | "1440", string>>;
   fullScreen?: string | null; // the redesign on its own, to scroll like a real site
   price?: string | null;
+  timeline?: string | null;
   shareTitle?: string;
   from?: ReactNode; // who sent the page, beside the answer
 }) {
@@ -256,7 +258,7 @@ export function ProofStage({
       </div>
 
       <div className="ft-stage__reply">
-        <Reply sender={sender} contact={contact} endpoint={replyEndpoint} initial={replyInitial} demo={demo} price={price} shareTitle={shareTitle} />
+        <Reply sender={sender} contact={contact} endpoint={replyEndpoint} initial={replyInitial} demo={demo} price={price} timeline={timeline} shareTitle={shareTitle} />
         {from}
       </div>
     </div>

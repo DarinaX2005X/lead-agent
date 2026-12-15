@@ -19,6 +19,7 @@ export function Reply({
   demo,
   force,
   price,
+  timeline,
   shareTitle,
 }: {
   // The freelancer's real name, "Dana Reyes" or "Dana". null when the agent does not know it yet:
@@ -30,6 +31,7 @@ export function Reply({
   demo?: boolean; // kit only: answers succeed locally without a request
   force?: "hover" | "active" | "focus";
   price?: string | null; // the designer's own "From $1,500", when their profile gives it
+  timeline?: string | null; // the designer's usual "2 weeks", when their profile gives it
   shareTitle?: string; // what "Send to my partner" shares, with this page's address
 }) {
   const [state, setState] = useState<ReplyState>(initial);
@@ -201,7 +203,7 @@ export function Reply({
     <section className="ft-reply" data-state={state} aria-live="polite">
       <h2 className="ft-title">Would you like a site like this?</h2>
       <p className="ft-body ft-quiet ft-reply__next">
-        {`If you tap “I want this”, you leave an email or a phone number and ${who} gets it straight away, then writes to you to agree on what the site needs and the price${price ? ` (${price.charAt(0).toLowerCase() + price.slice(1)})` : ""}. Nothing is charged here, and nothing changes on your current site until you say yes.`}
+        {`If you tap “I want this”, you leave an email or a phone number and ${who} gets it straight away, then writes to you to agree on what the site needs and the price. Nothing is charged here, and nothing changes on your current site until you say yes.`}
       </p>
       <div className="ft-reply__actions">
         <Button
@@ -212,6 +214,15 @@ export function Reply({
         >
           I want this
         </Button>
+        <p className="ft-small ft-reply__price">
+          {price && timeline
+            ? `${price}, usually ready in ${timeline.replace(/^usually\s+(ready\s+in\s+)?/i, "")}.`
+            : price
+              ? `${price}.`
+              : timeline
+                ? `Usually ready in ${timeline.replace(/^usually\s+(ready\s+in\s+)?/i, "")}.`
+                : `${Who === "The designer" ? "Your designer" : Who} will send the price and timeline, with no obligation.`}
+        </p>
         <Button variant="plain" wide onClick={() => setState("ask-no")}>
           Not interested
         </Button>
