@@ -12,6 +12,7 @@ import { hostOf } from "@/lib/pitch/readings";
 import { photoList, type PlaceDetails } from "@/lib/pitch/place";
 import type { PitchRow } from "@/lib/pitch/store";
 import { inventorySlots, parseInventory } from "@/lib/site/inventory";
+import { websitePhone } from "./website-phone";
 import { keywordName, listingName } from "./names";
 
 export function businessName(p: PitchRow, place: PlaceDetails | null): string {
@@ -33,12 +34,6 @@ export async function pageDataFor(p: PitchRow, place: PlaceDetails | null, prepa
   const data = couldBeDataFor(p, place, photos, preparedBy);
   const inv = parseInventory(p.inventory);
   const slots: SlotData = { ...slotsOf(data), ...inventorySlots(inv, imageRoute(base, p.slug)) };
-  // a site that shows its own phone number and has no listing: the call link is theirs
-  const tel = inv?.contact.tel[0];
-  if (!slots.phone && tel && tel.replace(/\D/g, "").length >= 7) {
-    slots.phone = tel;
-    slots.tel = `tel:${tel.replace(/[^\d+]/g, "")}`;
-  }
   return { ...data, slots };
 }
 
@@ -50,7 +45,7 @@ export function couldBeDataFor(p: PitchRow, place: PlaceDetails | null, photos: 
     open: place?.open ?? null,
     rating: place?.rating ?? null,
     reviewCount: place?.reviewCount ?? null,
-    phone: place?.phone ?? null,
+    phone: place?.phone || websitePhone(p),
     bookingUrl: p.booking_url,
     bookLabel: p.makeover?.cta ?? null,
     mapsUrl: place?.mapsUrl ?? null,
@@ -76,7 +71,7 @@ export function specInputFor(p: PitchRow, place: PlaceDetails | null): CouldBeSp
     services: p.makeover?.services ?? [],
     cta: p.makeover?.cta ?? null,
     has: {
-      phone: Boolean(place?.phone),
+      phone: Boolean(place?.phone || websitePhone(p)),
       booking: Boolean(p.booking_url),
       maps: Boolean(place?.mapsUrl),
       address: Boolean(place?.address),

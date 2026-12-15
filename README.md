@@ -20,6 +20,12 @@ The planner accepts `open data: plumbers in Phoenix` to force a fresh website ch
 
 A regular single-city search can reuse a previous search, use the directory when detailed Google lookups run out, or use Google Places for coverage beyond the directory. Reviews require a Google listing. The local directory covers parts of Austin, Chandler, Denver, Gilbert, Glendale (AZ), Mesa, Phoenix, Scottsdale, Tempe and Tucson. It contains 4,262 websites in 41 categories, with different coverage per city. It is an extract of [Overture Maps Places](https://docs.overturemaps.org/guides/places/), November 2026. See [the data file](web/lib/leads/alternative-directory.ts) for the source and CDLA-Permissive 2.0 license.
 
+## See Chrome running in Luxor
+
+Open [the dental practice example](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU). **Today** shows a phone capture of the original website. Chrome found the listed phone number in plain text outside a call link. **Could be** uses the practice's photograph and puts the same number in a call link. You can inspect the [mobile capture](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU/could-be/shot.jpg), [desktop capture](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU/could-be/shot.jpg?w=1440) or [interactive page](https://lead-agent-mu.vercel.app/p/woV17CtJxMUU/site) without signing in. The images are saved results of a sandbox run. Opening them does not start a paid job.
+
+[Chrome in the sandbox](sandbox/capture-server.mjs) captures the original and checks the new HTML. [Studio's render client](web/lib/studio/render.ts) sends the draft to the sandbox, and [Studio](web/lib/studio/run.ts) checks the result at 390, 768 and 1440 pixels. The [phone fallback](web/lib/studio/website-phone.ts) can use a number previously verified against a listing and still present in the captured site text.
+
 ## Code and verification
 
 - [Agentverse agents](agent/README.md) handle the chat, search, website checks, design and handoff. The planner and specialist routes live under `web/app/api/agent`. These routes require a shared server token.

@@ -2,6 +2,7 @@
 // later; when it does, change AGENT_URL here and every action on the page follows.
 export const AGENT_URL = "https://asi1.ai/ai/agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q";
 export const EXAMPLE_REQUEST = "I sell websites, find plumbers in Phoenix who need one";
+export const SOURCE_URL = "https://github.com/DarinaX2005X/lead-agent";
 export const AUDITOR_URL = "https://asi1.ai/ai/site-auditor";
 
 // The showcase is hand-picked, never "the latest pitches": a real user's proof page belongs to them and
