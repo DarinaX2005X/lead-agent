@@ -83,13 +83,14 @@ const PREFIX: Record<PayingAgent, string> = { frontage: "fr", auditor: "au", stu
 // among held quotes (the partial unique index), and a quote holds its amount while it can be paid and for
 // GRACE after it expires, so a late payment never matches someone else's new quote. Limits that do not
 // depend on who asks: at most POOL_CAP payable quotes per network and price (past half of it, new quotes
-// live SHORT_TTL_S instead of their usual time) and QUOTES_PER_DAY_ALL new quotes per agent and network a
-// day; per requester: one open quote per agent (asking again returns it) and QUOTES_PER_DAY a day.
+// live SHORT_TTL_S instead of their usual time) and QUOTES_PER_HOUR_ALL new quotes per agent and network
+// in a clock hour; per requester: one open quote per agent (asking again returns it) and QUOTES_PER_DAY a
+// day. A request that ends without a quote does not count.
 export const TAG_SPACE = 999_999;
 export const POOL_CAP = 20_000;
 export const SHORT_TTL_S = 600;
 export const QUOTES_PER_DAY = 12;
-export const QUOTES_PER_DAY_ALL = 2_000; // new quotes per agent and network a day, from everyone together
+export const QUOTES_PER_HOUR_ALL = 600; // new quotes per agent and network in a clock hour, from everyone together
 const GRACE = "24 hours";
 
 export type Issued = { reference: string; amountAtto: string; fet: string; baseFet: string; createdAt: number; expiresAt: number; reused: boolean };
@@ -127,9 +128,19 @@ export async function issueQuote(a: {
     ((await sql`select count(*)::int as n from payment_quotes where held and paid_tx is null and expires_at > now() and net = ${a.net} and amount_atto > ${base.toString()} and amount_atto < ${top.toString()}`) as { n: number }[])[0]?.n ?? 0,
   );
   if (payable >= Math.min(cap, space)) return { error: "busy" };
-  // per requester, and for everyone together (whoever asks)
-  if (!(await takeQuota(`quote:${a.agent}:${a.requester}`, QUOTES_PER_DAY))) return { error: "rate_limited" };
-  if (!(await takeQuota(`quotes:${a.agent}:${a.net}`, a.aggregateCap ?? QUOTES_PER_DAY_ALL))) return { error: "busy" };
+  // per requester (a day), and for everyone together (an hour, sized far above real traffic); a request
+  // that ends without a quote gives both back
+  const mine = `quote:${a.agent}:${a.requester}`;
+  const all = `quotes:${a.agent}:${a.net}:${new Date().toISOString().slice(0, 13)}`;
+  if (!(await takeQuota(mine, QUOTES_PER_DAY))) {
+    await giveBack(mine);
+    return { error: "rate_limited" };
+  }
+  if (!(await takeQuota(all, a.aggregateCap ?? QUOTES_PER_HOUR_ALL))) {
+    await giveBack(mine);
+    await giveBack(all);
+    return { error: "busy" };
+  }
   const ttlS = payable * 2 >= cap ? Math.min(a.ttlS, SHORT_TTL_S) : a.ttlS;
   for (let attempt = 0; attempt < 20; attempt++) {
     const amount = base + BigInt(randomInt(1, space + 1)) * TAG_UNIT;
@@ -141,7 +152,14 @@ export async function issueQuote(a: {
       returning reference, extract(epoch from created_at)::float8 as created, extract(epoch from expires_at)::float8 as expires`) as { reference: string; created: number; expires: number }[];
     if (rows[0]) return { reference: rows[0].reference, amountAtto: amount.toString(), fet: fmtFet(amount), baseFet: fmtFet(base), createdAt: rows[0].created, expiresAt: rows[0].expires, reused: false };
   }
+  await giveBack(mine);
+  await giveBack(all);
   return { error: "busy" };
+}
+
+// Undo one takeQuota for today's counter of this key.
+async function giveBack(key: string): Promise<void> {
+  await db()`update usage_counters set count = greatest(count - 1, 0) where day = current_date and key = ${key}`.catch(() => {});
 }
 
 // Unpaid quotes still holding an amount (open, or expired within the grace period) that equal a paid

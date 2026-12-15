@@ -575,7 +575,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
   await save(c);
   const spec = structuredClone(pick.spec);
   // no sentence the model wrote itself is published: what the repair could not replace is taken out
-  if (spec.page) {
+  if (spec.page && c.source.length > 40) {
     const { tpl, removed } = stripOwnCopy(spec.page, c.source);
     if (removed.length) {
       console.log("studio removed own copy", c.slug, removed.length);

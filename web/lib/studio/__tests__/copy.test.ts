@@ -1,0 +1,29 @@
+// No sentence the model wrote itself reaches a published page: their own wording and short labels stay,
+// slots stay, an invented sentence goes. Run from app/web: `npx tsx --test lib/studio/__tests__/copy.test.ts`
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { lintPage, stripOwnCopy } from "../lint";
+
+const source = "Shearer Hill Farm B&B is a small working farm and Vermont bed and breakfast that's off the beaten path. We serve baked apples with maple syrup for breakfast.";
+const tpl = {
+  css: "",
+  fonts: [],
+  body: `<h1>{{name}}</h1><h2>The rooms</h2><p>A cosy retreat where every guest feels like family and memories are made.</p><p>{{t3}}</p><p>We serve baked apples with maple syrup for breakfast.</p><a href="{{tel}}">Call us today for the warmest welcome in Vermont {{phone}}</a><svg><text>a long drawn caption inside an svg stays as it is drawn</text></svg>`,
+};
+
+describe("own copy", () => {
+  it("is a blocking finding", () => {
+    const f = lintPage(tpl, { name: "x", t3: "y", phone: "1", tel: "tel:1" }, source).find((x) => x.id === "lint:copy");
+    assert.equal(f?.level, "block");
+  });
+  it("is taken out before publishing, keeping their words, labels and slots", () => {
+    const { tpl: out, removed } = stripOwnCopy(tpl, source);
+    assert.equal(removed.length, 2, removed.join(" | "));
+    assert.doesNotMatch(out.body, /cosy retreat|warmest welcome/);
+    assert.match(out.body, /<h2>The rooms<\/h2>/);
+    assert.match(out.body, /\{\{t3\}\}/);
+    assert.match(out.body, /We serve baked apples with maple syrup/);
+    assert.match(out.body, /<a href="\{\{tel\}\}">\{\{phone\}\}<\/a>/);
+    assert.match(out.body, /long drawn caption inside an svg/);
+  });
+});

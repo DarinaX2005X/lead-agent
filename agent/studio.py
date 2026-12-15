@@ -243,7 +243,10 @@ async def follow_up(ctx: Context):
             continue
         # what the redesign studio has decided and done since the last look, in its own words
         told = list(job.get("told") or [])
-        name = inert(job.get("name") or r.get("host")) or "the site"
+        raw_name = job.get("name") or ""
+        if not raw_name or re.fullmatch(r"(?i)(home|welcome|index|home page|homepage|untitled)", raw_name.strip()):
+            raw_name = r.get("host") or raw_name  # a page title like "Home" says nothing; the address does
+        name = inert(raw_name) or "the site"
         d = r.get("details") or {}
         notes = []
         if d.get("purpose") and "purpose" not in told:
@@ -251,7 +254,10 @@ async def follow_up(ctx: Context):
             told.append("purpose")
         c = d.get("concept") or {}
         if c.get("idea") and "concept" not in told:
-            look = [f"Direction: {c['idea'].rstrip('.')}."]
+            idea = c["idea"].strip()
+            if not idea.endswith((".", "!", "?")) and ". " in idea:
+                idea = idea[: idea.rfind(". ") + 1]  # the studio caps it; end on a whole sentence
+            look = [f"Direction: {idea.rstrip('.')}."]
             if c.get("colours"):
                 look.append(f"Palette {', '.join(c['colours'][:4])}.")
             if c.get("display"):

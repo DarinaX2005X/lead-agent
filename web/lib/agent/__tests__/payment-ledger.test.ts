@@ -84,9 +84,14 @@ describe("payment registry", () => {
     ok(await issue("auditor", who("x4"), base, { poolCap: 3 }));
   });
 
-  it("limits new quotes from everyone together", async () => {
-    // a cap below what this agent and network have already issued today: busy, whoever asks
-    assert.deepEqual(await issue("frontage", who("agg"), price(), { aggregateCap: 1 }), { error: "busy" });
+  it("limits new quotes from everyone together, and gives the count back when no quote is made", async () => {
+    const hour = new Date().toISOString().slice(0, 13);
+    const count = async () => Number(((await db()`select count from usage_counters where day = current_date and key = ${`quotes:frontage:testnet:${hour}`}`) as { count: number }[])[0]?.count ?? 0);
+    ok(await issue("frontage", who("agg0"), price())); // at least one quote this hour
+    const before = await count();
+    // a cap below what this agent and network have already issued this hour: busy, whoever asks
+    assert.deepEqual(await issue("frontage", who("agg"), price(), { aggregateCap: Math.max(1, before) }), { error: "busy" });
+    assert.equal(await count(), before); // the refused request was given back
   });
 
   it("shortens new quotes when the pool is under pressure", async () => {

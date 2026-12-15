@@ -1,0 +1,34 @@
+/* /work layout. Only this page's classes (wk-), values from styles/tokens.css; the kit styles every ft- part.
+   Built with Shelled. Changed on import, and why: the grid places the text, the device switch and the pair
+   explicitly (Shelled's auto placement dropped the pair under the text once the switch appeared); the field
+   comes from the kit's .ft-field, so .wk-field no longer paints a flat colour over its light and grain; the
+   text column, window and footer got the spacing the kit's type needs; the one raw width (48rem) became tokens. */
+.wk-field { color: var(--text); min-height: 100vh; }
+.wk-shell { width: min(var(--content), calc(100% - 2 * var(--margin-phone))); margin: 0 auto; }
+.wk-header { display: flex; justify-content: space-between; align-items: center; gap: var(--s-3); padding: var(--s-5) 0; }
+.wk-opening { display: grid; gap: var(--s-5); padding: var(--s-9) 0 var(--s-8); max-width: calc(var(--s-10) * 4); }
+.wk-gallery { display: grid; gap: var(--s-9); padding-bottom: var(--s-10); }
+.wk-item { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); row-gap: var(--s-5); align-items: start; }
+.wk-item__info { grid-column: 1 / 5; grid-row: 1 / span 2; display: grid; gap: var(--s-3); align-content: start; padding-top: var(--s-4); }
+.wk-item__info .ft-title { margin-top: var(--s-4); }
+.wk-item__info .ft-link, .wk-item__info a { justify-self: start; margin-top: var(--s-2); }
+.wk-devices { grid-column: 5 / -1; grid-row: 1; justify-self: start; }
+.wk-item__pair { grid-column: 5 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); }
+.wk-item[data-device="tablet"] .wk-item__pair, .wk-item[data-device="desktop"] .wk-item__pair { grid-column: 1 / -1; grid-row: 3; gap: var(--s-7); }
+.wk-window { min-width: 0; display: grid; justify-items: center; align-content: start; gap: var(--s-3); }
+.wk-switch-mobile { display: none; }
+.wk-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wk-footer { background: var(--field-deep); color: var(--text); padding: var(--s-7) 0; }
+.wk-footer__inner { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); }
+.wk-sign { display: inline-flex; align-items: center; gap: var(--s-2); }
+@media (max-width: 63.99rem) {
+  .wk-item { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .wk-item__info, .wk-devices, .wk-item__pair, .wk-item[data-device="tablet"] .wk-item__pair, .wk-item[data-device="desktop"] .wk-item__pair { grid-column: 1; grid-row: auto; }
+  .wk-item__info { padding-bottom: var(--s-2); }
+  .wk-item__pair { display: block; }
+  .wk-window { display: none; }
+  .wk-window.is-active { display: grid; }
+  .wk-switch-mobile { display: block; justify-self: center; }
+  .wk-devices { justify-self: center; }
+}
+@media (max-width: 30rem) { .wk-shell { width: min(100% - 2 * var(--margin-phone), 100%); } .wk-header { gap: var(--s-3); } }

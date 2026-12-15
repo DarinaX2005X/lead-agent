@@ -28,6 +28,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -97,7 +98,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     if not same and sent_sessions:
         foreign_sessions.append(str(ctx.session))
     show("chat" + (f" + {card['kind']} card" if card else "") + ("" if same else " [different session]"), sender, text[:1500] + (f"\n  card: {json.dumps(card['payload'])[:700]}" if card else ""))
-    if same or not sent_sessions:  # a late message for an earlier chat of this client is shown, not used
+    if same or SCENARIO == "listen":  # a late message for an earlier chat (or a backlog before we sent) is shown, not used
         await inbox.put(("chat", sender, {"text": text, "card": card, "same": same}))
 
 
@@ -247,7 +248,7 @@ async def scenario_designer(ctx: Context):
     if not review:
         return
     t = await send_text(ctx, "frontage", json.dumps(card_of(review)["payload"]["approve_cta"]["selection"]))
-    page = await wait_for(lambda k, s, b: k == "chat" and "/p/" in b["text"], 60, "the proof page link")
+    page = await wait_for(lambda k, s, b: k == "chat" and re.search(r"\]\(https?://[^)]+/p/[A-Za-z0-9_-]+", b["text"]), 60, "the proof page link")
     expect(page is not None, f"proof page from the studio ({time.perf_counter() - t:.1f} s after confirming)")
     def is_ready(k, s, b):
         c = card_of((k, s, b), "custom")
@@ -267,7 +268,7 @@ async def scenario_audit_site(ctx: Context):
         return
     cta = next(c for c in card_of(detail)["payload"]["ctas"] if c["selection"].get("action") == "redesign")
     t = await send_text(ctx, "frontage", json.dumps(cta["selection"]))
-    page = await wait_for(lambda k, s, b: k == "chat" and "/p/" in b["text"], 60, "the proof page link")
+    page = await wait_for(lambda k, s, b: k == "chat" and re.search(r"\]\(https?://[^)]+/p/[A-Za-z0-9_-]+", b["text"]), 60, "the proof page link")
     expect(page is not None, f"proof page after the audit ({time.perf_counter() - t:.1f} s)")
 
 
@@ -292,7 +293,7 @@ async def scenario_pack(ctx: Context):
     await pay(ctx, req[2], "frontage")
     done = await wait_for(lambda k, s, b: k in ("complete", "cancel"), 60, "CompletePayment")
     expect(done is not None and done[0] == "complete", "payment verified on-chain, CompletePayment")
-    page = await wait_for(lambda k, s, b: k == "chat" and "/p/" in b["text"], 60, "the proof page that was waiting")
+    page = await wait_for(lambda k, s, b: k == "chat" and re.search(r"\]\(https?://[^)]+/p/[A-Za-z0-9_-]+", b["text"]), 60, "the proof page that was waiting")
     expect(page is not None, "the waiting proof page runs from the pack")
 
 
@@ -341,7 +342,15 @@ async def scenario_hire_studio(ctx: Context):
     expect(ready is not None and ready[2].stage == "ready" and ready[2].after_image, "redesign ready with the after image")
 
 
+async def scenario_listen(ctx: Context):
+    """Send nothing; print what the agents push on their own (an owner's answer, a finished redesign)."""
+    want = os.getenv("E2E_EXPECT", "")
+    got = await wait_for(lambda k, s, b: k == "chat" and want.lower() in b["text"].lower(), float(os.getenv("E2E_LINGER", "90")), f"a pushed message{' with ' + repr(want) if want else ''}")
+    expect(got is not None, "a message pushed by the agent without being asked")
+
+
 SCENARIOS = {
+    "listen": scenario_listen,
     "chat": scenario_chat,
     "designer": scenario_designer,
     "audit-site": scenario_audit_site,

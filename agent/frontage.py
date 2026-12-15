@@ -767,7 +767,6 @@ async def on_nudge(ctx: Context, sender: str, n: Nudge):
                 await deliver_redesign(ctx, n.job_id, accepted, update_from(n.job_id, r, "ready"))
 
 
-@agent.on_interval(period=10.0)
 async def watchdog(ctx: Context):
     """Quick pass, no network calls: which jobs are late, and what to do about each."""
     me = str(ctx.agent.address)
@@ -826,7 +825,6 @@ async def watchdog(ctx: Context):
 
 # ---------- news from the proof pages, pushed to the designer ----------
 
-@agent.on_interval(period=30.0)
 async def proof_page_news(ctx: Context):
     """An owner answered on a proof page, or opened it for the first time: tell the designer now, in the
     chat they last used. Each answer is taken once by the web API; each first open is announced once."""
@@ -860,11 +858,23 @@ async def proof_page_news(ctx: Context):
             await send_in_session(ctx, addr, text_message(f"**{name} opened your proof page**" + (f" and spent {secs} s on it" if secs >= 5 else "") + f". [See it]({e['link']}). I'll tell you if they answer."), session)
 
 
-@agent.on_interval(period=600.0)
 async def keep_wallet_funded(ctx: Context):
     # Frontage's own wallet only settles with the studio, on the testnet
     if await asyncio.to_thread(payments.top_up_from_faucet, wallet()):
         ctx.logger.info("wallet topped up from the testnet faucet")
+
+
+# Agentverse hosted agents may have at most two interval handlers: one timer runs all three jobs.
+@agent.on_interval(period=10.0)
+async def timer(ctx: Context):
+    await watchdog(ctx)
+    now = time.time()
+    if now - float(load(ctx, "news_at", 0) or 0) >= 30:
+        save(ctx, "news_at", now)
+        await proof_page_news(ctx)
+    if now - float(load(ctx, "wallet_at", 0) or 0) >= 600:
+        save(ctx, "wallet_at", now)
+        await keep_wallet_funded(ctx)
 
 
 agent.include(chat, publish_manifest=True)

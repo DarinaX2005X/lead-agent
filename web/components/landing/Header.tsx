@@ -12,12 +12,15 @@ export function Header() {
         <a className="lp-head__home" href="#top" aria-label="Frontage, back to the top">
           <Logo size={26} />
         </a>
-        <nav className="lp-head__nav" aria-label="On this page">
+        <nav className="lp-head__nav" aria-label="Site">
           <ButtonLink href="#how" variant="quiet" size="s">
             How it works
           </ButtonLink>
           <ButtonLink href="#proofs" variant="quiet" size="s">
             Real proof pages
+          </ButtonLink>
+          <ButtonLink href="/work" variant="quiet" size="s">
+            Redesigns
           </ButtonLink>
         </nav>
         <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" size="s" className="lp-head__go">
