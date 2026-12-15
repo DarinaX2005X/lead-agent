@@ -82,7 +82,7 @@ export function slotList(s: SlotData): string {
     `{{name}} = ${q("name")}`,
     `{{phone}} = ${q("phone")}; {{tel}} ${s.tel ? "exists" : "none"}`,
     `{{address}} = ${q("address")}; {{street}} = ${q("street")}; {{maps}} ${s.maps ? "exists" : "none"}`,
-    `{{booking}} ${s.booking ? "exists: they take bookings online" : "none: they book by phone"}`,
+    `{{booking}} ${s.booking ? "exists: they take bookings online" : "none: omit the booking link unless their website supplies one"}`,
     `{{open}} = ${q("open")}`,
     `{{rating}} = ${q("rating")}; {{reviews_count}} = ${q("reviews_count")}`,
   ];

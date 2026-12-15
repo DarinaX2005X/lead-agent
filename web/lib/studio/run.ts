@@ -33,7 +33,7 @@ import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } 
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
 import { keywordName, listingName } from "./names";
 import { coverageFindings, coverageOf, lintPage, stripOwnCopy } from "./lint";
-import { nextCheck, publishable } from "./checked";
+import { bestDraft, finalSpec, nextCheck, publishable } from "./checked";
 import { chatText, htmlOf, type Seen } from "./llm";
 import { buildUser, conceptUser, criticUser, layoutUser, reviseUser, siteBlock, understandUser, type StudioInput } from "./prompts";
 import { renderDraft } from "./render";
@@ -43,7 +43,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|brand:lost|brand:dark|squeeze/; // faults that block publishing
+const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|lint:dead-link|brand:lost|brand:dark|squeeze/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -621,7 +621,7 @@ async function renderAndAudit(c: Ctx, draft: Draft): Promise<boolean> {
       }
       const primary = existing(c, ((plan(c).understand?.primary ?? {}) as Record<string, unknown>).ids).slice(0, 40);
       if (gone.length) for (const v of [r, ...Object.values(r.views ?? {})]) v.images.broken = [`${gone.map((i) => `{{${i.id}}}`).join(", ")} (broken on their own site, now removed: use another of their images or none)`];
-      const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
+      const findings = [...findingsOf(r), ...viewFindings(r), ...lintPage(draft.spec.page, c.slots, c.source, primary, r), ...coverageFindings(coverageOf(draft.spec.page, c.input.inventory))];
       const lost = brandOnPage(c.run.state.brand ?? null, [r.palette, ...Object.values(r.views ?? {}).map((v) => v.palette)]);
       if (lost) findings.push({ id: "brand:lost", level: "block", weight: 8, text: "Their brand colours are gone", detail: `${lost}: carry at least one of their own colours (as the accent, a surface or the field), lifted, so the owner recognises their business` });
       const dark = darkFlip(c.run.state.brand ?? null, [r, ...Object.values(r.views ?? {})].map((v) => ({ width: v.width ?? 390, palette: v.palette })));
@@ -725,13 +725,9 @@ async function revise(c: Ctx, draft: Draft, cr: Critique, repair = false): Promi
 }
 
 // ---------- publish the best measured draft ----------
-function best(drafts: Draft[]): Draft {
-  const pages = drafts.filter((d) => d.spec.page);
-  const measured = pages.filter((d) => d.rendered && typeof d.score === "number");
-  if (!measured.length) return pages[pages.length - 1] ?? drafts[drafts.length - 1];
-  // measured faults decide; a later draft wins a tie (it carries the critic's fixes)
-  const faults = (d: Draft) => (d.findings ?? []).filter((f) => f.level !== "note").reduce((s, f) => s + f.weight, 0);
-  return measured.reduce((a, b) => (faults(b) <= faults(a) ? b : a));
+async function readySpec(c: Ctx, draft: Draft): Promise<CouldBeSpec> {
+  const edited = draft.spec.page && c.source.length > 40 && await designerPublished(c.slug);
+  return finalSpec(draft, edited ? "" : c.source);
 }
 
 async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "fallback" } | { unchecked: true }> {
@@ -754,7 +750,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
     st.steps = st.steps.filter((s) => s.stage !== "check");
   }
   if (!st.drafts.length) st.drafts.push({ n: 1, spec: fallbackCouldBeSpec(c.fallbackInput), by: "fallback", changed: [] });
-  const pick = best(st.drafts);
+  const pick = bestDraft(st.drafts);
   const checks = st.drafts.filter((d) => d.rendered).length;
   const shot = c.shots.get(pick.n);
   if (shot && st.shotDraft !== pick.n) await saveShot(c.slug, shot).then(() => (st.shotDraft = pick.n)).catch(() => {});
@@ -762,19 +758,7 @@ async function publish(c: Ctx): Promise<{ spec: CouldBeSpec; source: "model" | "
   st.final = { n: pick.n, source, rendered: Boolean(pick.rendered), checks, at: new Date().toISOString() };
   st.steps.push({ stage: "publish", round: pick.n, label: pick.rendered ? `Showing draft ${pick.n}, the one that measured best` : "Showing the page", state: "done", at: new Date().toISOString() });
   await save(c);
-  const spec = structuredClone(pick.spec);
-  // no sentence the model wrote itself is published: what the repair could not replace is taken out
-  if (spec.page && c.source.length > 40 && !(await designerPublished(c.slug))) {
-    const { tpl, removed } = stripOwnCopy(spec.page, c.source);
-    if (removed.length) {
-      console.log("studio removed own copy", c.slug, removed.length);
-      spec.page = tpl;
-    }
-  }
-  const n = pick.numbers as { height?: number; heights?: Record<string, number> } | undefined;
-  if (spec.page && n?.height) spec.page.height = n.height;
-  if (spec.page && n?.heights) spec.page.heights = n.heights;
-  return { spec, source };
+  return { spec: await readySpec(c, pick), source };
 }
 
 export type StudioOutcome = { spec: CouldBeSpec; source: "model" | "fallback" } | { paused: true } | { unchecked: true } | { waiting: true };
@@ -859,14 +843,7 @@ export async function repairPublished(args: { slug: string; base: string }): Pro
   st.drafts.push(next);
   st.final = { ...st.final!, n: next.n, checks: st.final!.checks + 1, at: new Date().toISOString() };
   await save(c);
-  const spec = structuredClone(next.spec);
-  const n = next.numbers as { height?: number; heights?: Record<string, number> } | undefined;
-  if (spec.page) {
-    if (n?.height) spec.page.height = n.height;
-    if (n?.heights) spec.page.heights = n.heights;
-    if (c.source.length > 40) spec.page = stripOwnCopy(spec.page, c.source).tpl;
-  }
-  await updateDesign(args.slug, spec);
+  await updateDesign(args.slug, finalSpec(next, c.source));
   return { repaired: true, before, after };
 }
 
@@ -881,7 +858,7 @@ export async function runStudio(args: { slug: string; base: string; budgetMs?: n
     st.steps = st.steps.filter((s) => s.state !== "now"); // a step a dead worker left running is done again
     if (st.final) {
       const d = st.drafts.find((x) => x.n === st.final!.n) ?? st.drafts[st.drafts.length - 1];
-      if (d) return { spec: structuredClone(d.spec), source: st.final.source };
+      if (d) return { spec: await readySpec(c, d), source: st.final.source };
     }
     st.calls = (st.calls ?? 0) + 1;
     if (Date.now() - c.run.startedAt > RUN_MAX_AGE_MS || st.calls > MAX_CALLS) return await publish(c);

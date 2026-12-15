@@ -2,8 +2,8 @@
 // browser cannot measure (a banned face, a dot separator, a left stripe, words that are not theirs, an
 // invented number, a missing photo credit, content the plan made primary left out). Pure. Findings go
 // to the critic with the measured ones; none quotes Google content.
-import type { PageTemplate, SlotData } from "@/lib/couldbe/html";
-import type { Finding } from "./audit";
+import { resolveBody, type PageTemplate, type SlotData } from "@/lib/couldbe/html";
+import { actionFindings, type Finding, type RenderAudit } from "./audit";
 import type { Inventory } from "@/lib/site/inventory";
 import { placesIn } from "./places";
 import { keywordName } from "./names";
@@ -66,7 +66,7 @@ export function stripOwnCopy(tpl: PageTemplate, source: string): { tpl: PageTemp
   return { tpl: { ...tpl, body }, removed };
 }
 
-export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, primaryIds: string[] = []): Finding[] {
+export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, primaryIds: string[] = [], audit?: RenderAudit): Finding[] {
   const f: Finding[] = [];
   const add = (id: string, level: Finding["level"], weight: number, text: string, detail = text) => f.push({ id, level, weight, text, detail });
   const css = tpl.css;
@@ -102,7 +102,21 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
     const used = primaryIds.filter((id) => new RegExp(`\\{\\{\\s*[#^]?${id.replace(".", "\\.")}(\\.|\\s*\\}\\})`).test(body));
     if (used.length < Math.min(primaryIds.length, 3) * 0.67) add("lint:primary", "fix", 5, "The primary content of the site is mostly missing", `the plan makes ${primaryIds.slice(0, 12).join(", ")} the spine of the page; only ${used.length} of them are on it`);
   }
-  if (!/data-primary/.test(body)) add("lint:primary-action", "note", 1, "No main action marked", "mark the page's main action link with data-primary");
+  const actions = resolveBody(tpl, slots);
+  if (actions.primary && audit) {
+    for (const view of [audit, ...Object.values(audit.views ?? {})]) f.push(...actionFindings(view));
+  }
+  if (actions.broken) {
+    add("lint:dead-link", actions.brokenPrimary ? "block" : "fix", actions.brokenPrimary ? 10 : 4,
+      actions.brokenPrimary ? "The main action has no usable link or label" : "A link has no usable destination or label",
+      `${actions.broken} link(s) disappear or lose their button styling after filling the slots. Check every <a> for a visible label and a supplied href slot or an existing #id. A bare # does nothing. Keep the content, and remove unsupported controls.`);
+  }
+  if (!actions.primary && !actions.brokenPrimary && actions.links) {
+    add("lint:primary-action", "fix", 3, "No main action marked", "mark the first useful, visible action link with data-primary so the browser can measure it");
+  }
+  if (!actions.links && !actions.broken && (slots.tel || slots.booking || slots.mailto || slots.maps)) {
+    add("lint:dead-link", "block", 9, "Visitors have no way to reach the business", "use an available contact or booking slot as a visible link with data-primary");
+  }
   const h1 = (body.match(/<h1[\s>]/g) ?? []).length;
   if (h1 !== 1) add("lint:h1", "block", 4, h1 ? "More than one main heading" : "No main heading", "the page needs exactly one <h1>");
 

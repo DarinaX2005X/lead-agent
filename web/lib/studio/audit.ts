@@ -111,13 +111,31 @@ export function numbersOf(a: RenderAudit): AuditNumbers {
     colors: a.distinct.colors,
     foldWords: a.fold.words,
     foldThings: a.fold.things,
-    actionAboveFold: a.fold.action ? a.fold.action.bottom <= H : null,
+    actionAboveFold: a.fold.action ? a.fold.action.top >= 0 && a.fold.action.bottom <= H : null,
     height: a.pageHeight,
     heights: Object.fromEntries([[String(a.width ?? 390), a.pageHeight], ...Object.entries(a.views ?? {}).map(([w, v]) => [w, v.pageHeight])]),
     headlineLines: a.fold.headlineLines,
     screens: Math.round((a.pageHeight / H) * 10) / 10,
     renderMs: a.elapsedMs,
   };
+}
+
+// A marked action must be visible in full at the actual breakpoint, not just start above the fold.
+export function actionFindings(view: Pick<RenderAudit, "viewport"> & { fold: Pick<RenderAudit["fold"], "action"> }): Finding[] {
+  const { width, height } = view.viewport;
+  const box = view.fold.action;
+  const id = width === 390 ? "action" : `w${width}:action`;
+  const issue = (text: string, detail: string): Finding[] => [{
+    id, level: "fix", weight: 4, text: `At ${width} px: ${text}`, detail: `At ${width} px: ${detail}`,
+  }];
+  if (!box) return issue("The main action is hidden", "make the data-primary link visible at this width");
+  if (box.top < 0 || box.bottom > height) {
+    return issue("The main action is outside the first screen", `the action runs from ${box.top} to ${box.bottom} px. Keep it fully within the first ${height} px by tightening the header, crop or spacing without shrinking its label`);
+  }
+  if (width <= 768 && box.height < 44) {
+    return issue("The main action is too small to tap", `the action is ${box.height} px high. Give the link itself at least 44 px of tap height`);
+  }
+  return [];
 }
 
 export function findingsOf(a: RenderAudit): Finding[] {
@@ -147,8 +165,6 @@ export function findingsOf(a: RenderAudit): Finding[] {
   for (const c of a.clipped.slice(0, 3)) f.push({ id: `clipped:${c.cls || c.tag}`, level: "fix", weight: 4, text: "Some text is cut off by its box", detail: `"${c.text}" is cut off (${c.tag}.${c.cls})` });
   if (a.images.broken.length) f.push({ id: "images", level: "block", weight: 8 * a.images.broken.length, text: `${a.images.broken.length} image${a.images.broken.length > 1 ? "s do" : " does"} not load`, detail: a.images.broken.join(", ") });
   if (a.emptySections) f.push({ id: "empty", level: "fix", weight: 3 * a.emptySections, text: `${a.emptySections} empty block${a.emptySections > 1 ? "s" : ""}`, detail: "a section or list renders with nothing in it" });
-  if (a.fold.action && a.fold.action.top >= H)
-    f.push({ id: "action-below", level: "note", weight: 2, text: "The main action is below the first screen", detail: `the data-primary link starts at ${a.fold.action.top}px, the first screen ends at ${H}px` });
   if (!a.fold.name || a.fold.name.top >= H) f.push({ id: "h1-below", level: "block", weight: 10, text: "The main heading is not on the first screen", detail: a.fold.name ? `<h1> starts at ${a.fold.name.top}px, below the first screen` : "the <h1> is hidden or missing at 390 px" });
   if ((a.fold.headlineLines ?? 0) > 4)
     f.push({ id: "headline-long", level: "fix", weight: 3, text: `The headline runs to ${a.fold.headlineLines} lines`, detail: `<h1> wraps to ${a.fold.headlineLines} lines at its size` });

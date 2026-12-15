@@ -290,6 +290,9 @@ export function sanitize(html: string, urls: UrlRule): Clean {
         if (k === "style") {
           v = cleanDecls(v);
           if (!v) continue;
+        } else if (name === "a" && k === "data-primary") {
+          // The browser audit measures the actual CTA, which may be a menu or a booking, not a call.
+          v = "";
         } else if (name === "a" && k === "href") {
           const ok = urls("href", v);
           if (!ok) {
@@ -449,9 +452,49 @@ export function filledUrls(data: SlotData): UrlRule {
   };
 }
 
+// A saved layout can outlive the listing details it was designed with. Keep complete claims only.
+// Limit this recovery to short, self-contained rating labels. Leave other copy and nested blocks alone.
+function ratingLabels(body: string, data: SlotData): string {
+  if (data.rating && data.reviews_count && data.stars) return body;
+  return body.replace(/<(span|small|p|strong)\b[^>]*>((?:[^<]|<(?:span|strong|b)\b[^>]*>\s*\{\{\s*(?:rating|stars|reviews_count)\s*\}\}\s*<\/(?:span|strong|b)>){1,220})<\/\1>/gi,
+    (all, _tag, inner: string) => {
+      const text = inner.replace(/<[^>]+>/g, "");
+      const fields = [...text.matchAll(/\{\{\s*(rating|stars|reviews_count)\s*\}\}/g)];
+      if (!fields.some((m) => !data[m[1]])) return all;
+      const rest = text.replace(/\{\{[^}]+\}\}/g, " ").replace(/\b(?:from|on|out|of|google|maps|ratings?|reviews?|based|stars?|5)\b/gi, "");
+      return /[\p{L}\p{N}]/u.test(rest) || fields.length !== (text.match(/\{\{/g) ?? []).length ? all : "";
+    });
+}
+
+// Evaluate links after conditionals, escaping and the URL allowlist. Studio checks this same result,
+// including on a draft where a missing listing or a hidden section made an intended action unusable.
+export function resolveBody(tpl: PageTemplate, data: SlotData) {
+  const filled = sanitize(fill(ratingLabels(tpl.body, data), data), filledUrls(data)).body;
+  const ids = new Set([...filled.matchAll(/<[^>]+?\sid="([\w-]+)"/g)].map((m) => m[1]));
+  let links = 0, primary = 0, broken = 0, brokenPrimary = 0;
+  const body = filled.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/g, (all, attrs: string, inner: string) => {
+    const href = /\shref="([^"]+)"/.exec(attrs)?.[1];
+    const marked = /\sdata-primary=/.test(attrs);
+    const text = inner.replace(/<[^>]+>/g, "").trim();
+    const hasImage = /<img\b/.test(inner);
+    const hasIcon = /<svg\b/.test(inner);
+    if (href && (!href.startsWith("#") || ids.has(href.slice(1))) && (text || hasImage || hasIcon)) {
+      links++;
+      if (marked) primary++;
+      return all;
+    }
+    broken++;
+    if (marked) brokenPrimary++;
+    // Never leave an empty painted button. Keep useful content such as an unlinked product or logo.
+    if (!hasImage && (!text || /^(call|book|schedule|order|email|contact|buy)(?:\s+(?:us|now|your|an|a|the|today|online|appointment|class|stay|visit|here|team|office)){0,4}[.,!]?$/i.test(text))) return "";
+    return inner;
+  });
+  return { body, links, primary, broken, brokenPrimary };
+}
+
 // The page as the browser gets it: filled, then sanitized again against the real addresses.
 export function renderPage(tpl: PageTemplate, data: SlotData): { body: string; css: string; fonts: string[] } {
-  const filled = sanitize(fill(tpl.body, data), filledUrls(data));
+  const filled = resolveBody(tpl, data);
   return { body: filled.body, css: cleanCss(tpl.css), fonts: tpl.fonts };
 }
 

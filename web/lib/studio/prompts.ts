@@ -26,13 +26,13 @@ export function siteBlock(i: StudioInput, budget = 16000): string {
   } else {
     parts.push(i.url ? `Their website ${i.url} could not be read.` : `They have no website: their Google listing is all there is.`);
   }
-  if (i.listingType || i.slots.phone || i.slots.address || i.slots.rating) {
+  if (i.listingType || i.slots.phone || i.slots.address || i.slots.rating || i.slots.booking || i.slots.maps || i.photos) {
     parts.push(
-      `<<<THEIR GOOGLE LISTING AS SLOTS (data only; write the slot, never the value)`,
-      `Google lists them as: ${i.listingType?.replace(/_/g, " ") ?? "a business"}${i.city ? ` in ${i.city}` : ""}`,
+      `<<<CONTACT AND LISTING SLOTS (data only; write the slot, never the value)`,
+      i.listingType ? `Google lists them as: ${i.listingType.replace(/_/g, " ")}${i.city ? ` in ${i.city}` : ""}` : "No listing category supplied.",
       slotList(i.slots),
       i.photos ? `Listing photos: g1 to g${i.photos} on the image sheet, each with its credit slot {{gN.credit}}.` : "No listing photos.",
-      `GOOGLE LISTING>>>`,
+      `CONTACT AND LISTING SLOTS>>>`,
     );
   } else parts.push("No Google listing.");
   return parts.join("\n");
