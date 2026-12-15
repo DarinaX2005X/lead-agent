@@ -172,7 +172,7 @@ export async function prepareMemory(a: { niche: string; city: string; offer: Off
     select leads, created_at from (select leads, created_at from searches
     where offer = ${a.offer} and lower(regexp_replace(niche, '^(small|independent|local)\\s+', '')) = ${nicheKey(a.niche)}
       and lower(split_part(city, ',', 1)) = ${cityKey(a.city)} and created_at > now() - interval '14 days'
-    order by jsonb_array_length(leads) desc, created_at desc limit 4) s`.catch(() => [])) as { leads: StoredLead[]; created_at: string }[];
+    order by (leads->0 ? 'contacts') desc, jsonb_array_length(leads) desc, created_at desc limit 6) s`.catch(() => [])) as { leads: StoredLead[]; created_at: string }[];
   const seen = new Set<string>();
   const candidates: StoredLead[] = [];
   for (const r of rows)
