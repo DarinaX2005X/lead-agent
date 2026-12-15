@@ -13,6 +13,7 @@ import { parseCouldBeSpec, type CouldBeSpec } from "@/lib/couldbe";
 import { tradeOf, type CouldBeData } from "@/components/ui/CouldBe";
 import type { Snag } from "@/components/ui/Capture";
 import type { LeadRowData } from "@/components/ui/Lead";
+import { listingName } from "@/lib/studio/names";
 import { HERO_SLUG, PROOF_SLUGS } from "./config";
 
 export type LandingProof = {
@@ -119,7 +120,8 @@ async function searchFor(row: PitchRow): Promise<LandingData["search"]> {
     if (!d || !l.reason?.evidence) return; // no name, no row: we never guess a business's name
     leads.push({
       n: l.n,
-      name: d.name,
+      // a keyword-stuffed listing ("Plumbers Near Me, Water Heater, ...") shows the studio's clean name
+      name: listingName(d.name, d.primaryType, s.city.split(",")[0].trim()),
       trade: tradeOf(d.primaryType),
       reason: l.reason.evidence,
       rating: d.rating,
