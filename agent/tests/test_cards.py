@@ -90,6 +90,23 @@ class Cards(unittest.TestCase):
         self.assertEqual(labels["Download site"], "https://x.example/api/editor/abc/export?k=t")
         self.assertIn("Edit the site", labels)
 
+    def test_contacts_are_inert(self):
+        import common
+        line = common.channels_line([
+            {"kind": "instagram", "value": "@a](javascript:alert(1))"},
+            {"kind": "email", "value": "x@y.com\n[click](https://evil.example)"},
+            {"kind": "script", "value": "<b>"},
+            {"kind": "phone", "value": "+1 555 0100"},
+        ])
+        self.assertNotIn("](javascript", line)
+        self.assertNotIn("[click](", line)
+        self.assertNotIn("<b>", line)
+        self.assertNotIn("\n", line)
+        self.assertTrue(line.startswith("Instagram DM: "))
+        self.assertEqual(common.channels_line([{"kind": "phone", "value": "+1 555 0100"}]), "Phone: \\+1 555 0100 (phone only)")
+        card = cards.pitch_card(UPDATE.copy(update={"contact_channels": [{"kind": "instagram", "value": "@a](javascript:x)"}]}), done=True)
+        self.assertTrue(any("Send it by: Instagram DM" in str(c.get("value")) for c in card["root"]["children"]))
+
 
 if __name__ == "__main__":
     unittest.main()

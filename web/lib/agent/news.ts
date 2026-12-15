@@ -13,7 +13,7 @@ import { channelsForPitch } from "@/lib/agent/pitch-contacts";
 import { describe } from "@/lib/leads/contacts";
 
 export type NewsEvent =
-  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string; edit: string | null; download: string | null; reach: string | null }
+  | { senderId: string; kind: "answer"; slug: string; name: string; response: "want" | "not_interested"; fromSender: boolean; contact: string | null; comment: string | null; others: number; link: string; pageUrl: string; edit: string | null; download: string | null; reach: string | null; reachChannels: { kind: string; value: string; url: string | null }[] }
   | { senderId: string; kind: "removed"; slug: string; name: string }
   | { senderId: string; kind: "opened"; slug: string; name: string; opens: number; seconds: number; lastOpen: string | null; link: string };
 
@@ -55,6 +55,7 @@ export async function newsFor(senderIds: string[]): Promise<NewsEvent[]> {
           edit: h?.edit ?? null,
           download: h?.download ?? null,
           reach: channels.length ? describe(channels) : null,
+          reachChannels: channels,
         });
       }
       for (const r of rows) {

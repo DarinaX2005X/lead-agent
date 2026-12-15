@@ -49,6 +49,26 @@ describe("published contacts", () => {
     assert.match(describeChannels(phoneOnly), /phone only/);
     assert.equal(withPhone(null, null).length, 0);
   });
+  it("takes nothing hostile: handles, emails and phones are checked, links are rebuilt, markdown is escaped", () => {
+    const hostile = `<a href="https://instagram.com/x](javascript:alert(1))">a</a>
+      <a href="https://www.facebook.com/%5Bfree%5D(https://evil.example)">b</a>
+      <a href="https://linkedin.com/company/a%0Ab">c</a>
+      <a href="javascript:alert(1)">d</a>
+      <a href="mailto:a](https://evil.example)@x.com">e</a>
+      <a href="mailto:evil@x.com%0A[click](https://evil.example)">f</a>
+      <a href="https://wa.me/1(555)[x]">g</a>
+      <a href="https://instagram.com/good_handle.1">h</a>`;
+    const r = contactsFromPage(hostile, "https://acme.example/");
+    assert.deepEqual(r.channels.map((c) => `${c.kind}:${c.value}`), ["instagram:@good_handle.1"]);
+    for (const c of r.channels) assert.match(c.url ?? "", /^https:\/\/instagram\.com\/good_handle\.1$/);
+    const line = describeChannels(withPhone({ channels: [{ kind: "form", value: "Contact form", url: "https://acme.example/contact" }], checked: [] }, "+1 (555) [123]*_ 4567\n[x](y)"));
+    assert.doesNotMatch(line, /\[x\]\(y\)/);
+    assert.ok(line.includes("1 555 123 4567"), line);
+    // a stored channel that somehow carries markdown still prints inert
+    const forged = describeChannels([{ kind: "instagram", value: "@a](https://evil.example)", url: "javascript:alert(1)" }]);
+    assert.doesNotMatch(forged, /\]\(https:\/\/evil/);
+    assert.doesNotMatch(forged, /\(javascript:/);
+  });
   it("drafts the first message for the best channel with the public link", () => {
     const form = outreachFor({ kind: "form", value: "Contact form", url: "https://acme.example/contact" }, { name: "Acme", pageUrl: "https://x.example/p/abc", finding: "The footer still says © 2014", signer: "Dana", email: null })!;
     assert.match(form.text, /https:\/\/x\.example\/p\/abc/);

@@ -287,6 +287,7 @@ export type StudioResult = {
   download: string | null;
   // once the redesign is ready, for the pitch's own designer: where to send it and a first message for that channel
   contact: string | null;
+  contactChannels: { kind: string; value: string; url: string | null }[]; // the same, as data (agents render it themselves)
   outreach: { channel: string; text: string } | null;
   // the redesign studio's finished steps so far, in its own words ({ stage: "concept", label: "Chose one of 3 directions: …" })
   steps: { stage: string; label: string }[];
@@ -303,6 +304,7 @@ function studioFields(p: PitchRow, name: string | null, requester: string): Omit
     edit: h?.edit ?? null,
     download: h?.download ?? null,
     contact: null,
+    contactChannels: [],
     outreach: null,
     slug: p.slug,
     link: senderUrl(p.slug),
@@ -335,6 +337,7 @@ const studioNone = (kind: AgentReply["kind"], text: string, started: number): St
   edit: null,
   download: null,
   contact: null,
+  contactChannels: [],
   outreach: null,
   steps: [],
   draft: null,
@@ -396,6 +399,7 @@ export async function studioStatus(senderId: string, slug: string): Promise<Stud
     const [channels, me] = await Promise.all([channelsForPitch(now).catch(() => []), getSigner(senderId).catch(() => ({ name: null, contact: null }))]);
     if (channels.length) {
       f.contact = describe(channels);
+      f.contactChannels = channels;
       const finding = (now.readings ?? []).map((r) => r.fact).find(Boolean) ?? null;
       f.outreach = outreachFor(channels[0], { name, pageUrl: f.pageUrl, finding, signer: [me.name, me.contact].filter(Boolean).join(", ") || null, email: now.email });
     }

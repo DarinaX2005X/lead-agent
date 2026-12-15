@@ -40,18 +40,34 @@ const hostOf = (u: string) => {
   }
 };
 
+// Only these characters are a handle; anything else (brackets, quotes, script) is not taken at all.
+const HANDLE = /^[A-Za-z0-9._-]{1,64}$/;
+export const EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.[a-z]{2,24}$/;
+const handle = (s: string | undefined) => {
+  let h = s ?? "";
+  try {
+    h = decodeURIComponent(h);
+  } catch {
+    return null;
+  }
+  return HANDLE.test(h) && !/^\.+$/.test(h) ? h : null;
+};
+// A link we build ourselves from a checked value, never one copied from the page.
+const safeUrl = (u: URL) => (/^https?:$/.test(u.protocol) ? `${u.origin}${u.pathname.replace(/[^A-Za-z0-9._~\/-]/g, (c) => encodeURIComponent(c))}` : null);
+
 function socialOf(u: URL): Channel | null {
   const host = u.hostname.toLowerCase().replace(/^(www|m|web|business)\./, "");
   const parts = u.pathname.split("/").filter(Boolean);
-  const first = parts[0] ?? "";
+  const first = handle(parts[0]) ?? "";
   if (/^(wa\.me|api\.whatsapp\.com|whatsapp\.com)$/.test(host) || u.protocol === "whatsapp:") {
-    const phone = (host === "wa.me" ? first : u.searchParams.get("phone") ?? "").replace(/[^\d+]/g, "");
-    return phone.length >= 7 ? { kind: "whatsapp", value: phone.startsWith("+") ? phone : `+${phone}`, url: `https://wa.me/${phone.replace(/^\+/, "")}` } : null;
+    const digits = (host === "wa.me" ? (parts[0] ?? "") : (u.searchParams.get("phone") ?? "")).replace(/[^\d]/g, "");
+    return digits.length >= 7 && digits.length <= 15 ? { kind: "whatsapp", value: `+${digits}`, url: `https://wa.me/${digits}` } : null;
   }
   if (host === "instagram.com" && first && !VENDOR_SOCIAL.test(first)) return { kind: "instagram", value: `@${first}`, url: `https://instagram.com/${first}` };
   if ((host === "facebook.com" || host === "fb.com") && first && !VENDOR_SOCIAL.test(first) && !first.includes(".php"))
     return { kind: "facebook", value: first, url: `https://facebook.com/${first}` };
-  if (host === "linkedin.com" && first === "company" && parts[1]) return { kind: "linkedin", value: parts[1], url: `https://linkedin.com/company/${parts[1]}` };
+  const company = handle(parts[1]);
+  if (host === "linkedin.com" && first === "company" && company) return { kind: "linkedin", value: company, url: `https://linkedin.com/company/${company}` };
   return null;
 }
 
@@ -71,7 +87,7 @@ export function contactsFromPage(html: string, pageUrl: string): { channels: Cha
     const label = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
     if (/^mailto:/i.test(href)) {
       const email = decode(href.replace(/^mailto:/i, "").split("?")[0]).trim().toLowerCase();
-      if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) && !VENDOR_MAIL.test(email)) add({ kind: "email", value: email, url: `mailto:${email}` });
+      if (EMAIL.test(email) && !VENDOR_MAIL.test(email)) add({ kind: "email", value: email, url: `mailto:${email}` });
       continue;
     }
     const u = abs(href, pageUrl);
@@ -87,7 +103,7 @@ export function contactsFromPage(html: string, pageUrl: string): { channels: Cha
   const text = body.replace(/<[^>]+>/g, " ");
   for (const m of decode(text).matchAll(/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi)) {
     const email = m[0].toLowerCase();
-    if (!VENDOR_MAIL.test(email) && !/\.(png|jpe?g|gif|webp|svg)$/.test(email)) add({ kind: "email", value: email, url: `mailto:${email}` });
+    if (EMAIL.test(email) && !VENDOR_MAIL.test(email) && !/\.(png|jpe?g|gif|webp|svg)$/.test(email)) add({ kind: "email", value: email, url: `mailto:${email}` });
   }
   // a contact form: a form with a message box or both an email and a phone or name field, or a known form service
   const forms = [...body.matchAll(/<form\b[\s\S]*?<\/form>/gi)].map((f) => f[0]);
@@ -95,7 +111,7 @@ export function contactsFromPage(html: string, pageUrl: string): { channels: Cha
     !/role\s*=\s*["']search|type\s*=\s*["']search/i.test(f) &&
     (/<textarea/i.test(f) || (/type\s*=\s*["']email|name\s*=\s*["'][^"']*e-?mail/i.test(f) && /type\s*=\s*["']tel|name\s*=\s*["'][^"']*(phone|name|message)/i.test(f)));
   if (forms.some(isContactForm) || /wpcf7|wpforms|gform_wrapper|hbspt\.forms|jotform|typeform\.com|formspree\.io|wufoo|ninja-forms|elementor-form|fluentform/i.test(html))
-    add({ kind: "form", value: "Contact form", url: pageUrl.split("#")[0] });
+    add({ kind: "form", value: "Contact form", url: abs(pageUrl, pageUrl) ? safeUrl(new URL(pageUrl)) : null });
   return { channels: fewPerKind(rankChannels(out)), contactPage: contactPage ?? aboutPage };
 }
 
@@ -149,7 +165,8 @@ export async function gatherContacts(
 // The phone from the listing, read live and never stored, added as the weakest channel.
 export function withPhone(c: Contacts | null | undefined, phone: string | null): Channel[] {
   const cs = [...(c?.channels ?? [])];
-  if (phone && !cs.some((x) => x.kind === "phone")) cs.push({ kind: "phone", value: phone, url: `tel:${phone.replace(/[^\d+]/g, "")}` });
+  const clean = (phone ?? "").replace(/[^\d+\- ]/g, " ").replace(/\s+/g, " ").trim();
+  if (/\d{5,}/.test(clean.replace(/\D/g, "")) && !cs.some((x) => x.kind === "phone")) cs.push({ kind: "phone", value: clean, url: `tel:${clean.replace(/[^\d+]/g, "")}` });
   return rankChannels(cs);
 }
 
@@ -170,10 +187,14 @@ export function channelLabel(c: Channel): string {
   return c.kind === "form" ? LABEL.form : `${LABEL[c.kind]}: ${c.value}`;
 }
 
+// Markdown can't be smuggled in through a value: every metacharacter is escaped.
+const esc = (s: string) => s.replace(/([\\`*_{}\[\]()#+!<>|~])/g, "\\$1").replace(/[\r\n]+/g, " ");
+const linkOk = (u: string | null) => Boolean(u && /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/%-]*$/.test(u));
+
 // One line for chat: the best channel first, the others after it, links kept.
 export function describe(cs: Channel[]): string {
   if (!cs.length) return "no public contact found";
-  const md = (c: Channel) => (c.url && c.kind !== "phone" && c.kind !== "email" ? `[${channelLabel(c)}](${c.url})` : channelLabel(c));
+  const md = (c: Channel) => (c.kind !== "phone" && c.kind !== "email" && linkOk(c.url) ? `[${esc(channelLabel(c))}](${c.url})` : esc(channelLabel(c)));
   const [best, ...rest] = cs;
   const weak = !hasDirect(cs) ? " (phone only: no email, form or social account found, so it is ranked lower)" : "";
   return `${md(best)}${rest.length ? ` · then ${rest.map(md).join(" · ")}` : ""}${weak}`;

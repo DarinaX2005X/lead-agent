@@ -90,6 +90,7 @@ def update_from(job_id: str, r: dict, stage: str, price_fet: str = "") -> Redesi
         edit_link=r.get("edit"),
         download_link=r.get("download"),
         contact=r.get("contact"),
+        contact_channels=[{"kind": str(c.get("kind") or ""), "value": str(c.get("value") or "")[:120]} for c in (r.get("contactChannels") or []) if isinstance(c, dict)][:8],
         outreach_channel=(r.get("outreach") or {}).get("channel"),
         outreach_text=(r.get("outreach") or {}).get("text"),
     )

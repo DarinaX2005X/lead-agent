@@ -6,7 +6,6 @@ Selections carry an "action" plus short, distinctive ids (lead-3, a URL), so the
 whether ASI:One sends the tap as JSON (direct chat) or retells it in prose (planner-routed).
 """
 
-import re
 from typing import Optional
 
 from common import defang
@@ -187,9 +186,12 @@ def pitch_card(u, done: bool) -> dict:
         children.append({"type": "badge", "label": "Redesign in progress", "variant": "info"})
     if u.link:
         children.append({"type": "button", "label": "Open the proof page", "primary": True, "action": {"redirect": u.link}})
-    if done and getattr(u, "contact", None):
-        best = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", u.contact.split(" · then ")[0])
-        children.append({"type": "text", "value": f"Send it by: {best}"[:200], "style": "emphasis"})
+    if done and getattr(u, "contact_channels", None):
+        c = u.contact_channels[0]
+        label = {"email": "Email", "form": "Contact form", "whatsapp": "WhatsApp", "instagram": "Instagram DM", "facebook": "Facebook message", "linkedin": "LinkedIn", "phone": "Phone"}.get(c.get("kind"), "")
+        if label:
+            value = "" if c.get("kind") == "form" else f": {defang(str(c.get('value') or ''))[:100]}"
+            children.append({"type": "text", "value": f"Send it by: {label}{value}"[:200], "style": "emphasis"})
     if done and getattr(u, "edit_link", None):
         children.append({"type": "button", "label": "Edit before you send", "action": {"redirect": u.edit_link}})
         children.append({"type": "text", "value": "The editor link is private to you: don't forward it. Send the owner the proof page link.", "style": "muted"})

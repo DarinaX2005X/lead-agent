@@ -131,6 +131,7 @@ class RedesignUpdate(Model):
     edit_link: Optional[str] = None  # ready: the requester's private editor for the redesign, never for the business
     download_link: Optional[str] = None  # ready: the site as files, for the hand-over
     contact: Optional[str] = None  # ready: where to send the proof page, best channel first (only what the business published)
+    contact_channels: List[dict] = []  # the same as data: [{"kind", "value", "url"}], rendered by the agents through inert()
     outreach_channel: Optional[str] = None  # ready: the channel the first message below is written for
     outreach_text: Optional[str] = None  # ready: a first message with the public proof page; the designer sends it
 

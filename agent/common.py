@@ -237,6 +237,26 @@ def sender_id(sender: str) -> str:
     return "u_" + hmac.new(key.encode(), f"lead-agent:{sender}".encode(), "sha256").hexdigest()[:24]
 
 
+CHANNEL_LABELS = {"email": "Email", "form": "Contact form", "whatsapp": "WhatsApp", "instagram": "Instagram DM", "facebook": "Facebook message", "linkedin": "LinkedIn", "phone": "Phone"}
+
+
+def channels_line(channels: list) -> str:
+    """A business's published contacts for chat, best first, from the structured channels: every value
+    goes through inert(), so nothing taken from a website can format the message or fake a link."""
+    out = []
+    for c in channels or []:
+        kind = str((c or {}).get("kind") or "")
+        if kind not in CHANNEL_LABELS:
+            continue
+        label = CHANNEL_LABELS[kind]
+        value = inert(" ".join(str(c.get("value") or "").split())[:120], links=True)
+        out.append(label if kind == "form" else f"{label}: {value}")
+    if not out:
+        return ""
+    weak = "" if any((c or {}).get("kind") in CHANNEL_LABELS and c.get("kind") != "phone" for c in channels) else " (phone only)"
+    return out[0] + (" · then " + " · ".join(out[1:]) if len(out) > 1 else "") + weak
+
+
 def is_owner(sender: str) -> bool:
     """The product's owner testing it: everything free, and not a user in the counter."""
     return sender in addresses("OWNER_SENDERS")
