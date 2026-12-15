@@ -43,11 +43,11 @@ describe("places", () => {
   });
   it("flags an invented number even when its digit appears inside another number", () => {
     const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Burst pipe at 2am?</h2>" };
-    assert.equal(lintPage(page, { name: "x" }, "Open 24/7 for emergencies.").find((f) => f.id === "lint:invented")?.level, "block");
+    assert.equal(lintPage(page, { name: "x" }, "Open 24/7 for emergencies. Reviewed 2 weeks ago.").find((f) => f.id === "lint:invented")?.level, "block");
   });
   it("takes out a short text of its own with an invented number", () => {
     const page = { css: "", fonts: [], body: "<h1>{{name}}</h1><h2>Burst pipe at 2am?</h2><h2>Open 24/7</h2>" };
-    const out = stripOwnCopy(page, "All Aloha Plumbing. Open 24/7 for emergencies.");
+    const out = stripOwnCopy(page, "All Aloha Plumbing. Open 24/7 for emergencies. Reviewed 2 weeks ago.");
     assert.doesNotMatch(out.tpl.body, /2am/);
     assert.match(out.tpl.body, /Open 24\/7/);
   });

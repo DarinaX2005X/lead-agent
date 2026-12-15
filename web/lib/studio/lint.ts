@@ -42,9 +42,9 @@ export function stripOwnCopy(tpl: PageTemplate, source: string): { tpl: PageTemp
   const normSrc = lower + " " + lower.replace(/[^a-z0-9#]+/g, " ");
   // also a short text of its own that names a place they do not, or carries a number they never gave
   const invented = (t: string) =>
-    (t.match(/\d[\d,.:]*/g) ?? []).some((n) => {
-      const bare = n.replace(/[,.:]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return !new RegExp(`(?<![\\d])${bare}(?![\\d])`).test(normSrc);
+    (t.match(/\d[\w,.:/%]*/g) ?? []).some((n) => {
+      const bare = n.replace(/[,.:]+$/, "").toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return !new RegExp(`(?<![\\w])${bare}(?![\\w])`).test(normSrc);
     });
   const notTheirs = (t: string) => sentence(t) || placesIn(t).some((pl) => !lower.includes(pl.toLowerCase())) || invented(t);
   const removed: string[] = [];
@@ -127,10 +127,11 @@ export function lintPage(tpl: PageTemplate, slots: SlotData, source: string, pri
   if (foreign.length) add("lint:place", "block", 8, "A place their own text does not name", `places written on the page that are not in their site or listing: ${foreign.slice(0, 5).join(", ")}; name only where they are, from their own text or the listing slots`);
   const bad: string[] = [];
   for (const t of texts) {
-    for (const n of t.match(/\d[\d,.:]*/g) ?? []) {
+    // a figure with what is attached to it ("2am", "24/7", "15%"), so "2" of "2 weeks" does not cover "2am"
+    for (const n of t.match(/\d[\w,.:/%]*/g) ?? []) {
       const bare = n.replace(/[,.:]+$/, "");
       // a whole number of theirs, not a digit that happens to sit inside another number
-      if (!new RegExp(`(?<![\\d])${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\d])`).test(src)) bad.push(bare);
+      if (!new RegExp(`(?<![\\w])${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, "i").test(src)) bad.push(bare);
     }
     for (const w of t.match(NUM_WORDS) ?? []) if (!norm(source).includes(w.toLowerCase())) bad.push(w);
   }

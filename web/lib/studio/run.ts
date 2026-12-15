@@ -785,7 +785,19 @@ export async function repairPublished(args: { slug: string; base: string }): Pro
   next.n = Math.max(...st.drafts.map((d) => d.n)) + 1;
   if (!(await renderAndAudit(c, next))) return { repaired: false, before, after: null };
   const after = hardOf(next);
-  if (after >= before) return { repaired: false, before, after };
+  if (after >= before) {
+    // no better repair: the live page still never shows a sentence, number or place the model made up
+    if (current.spec.page && c.source.length > 40) {
+      const { tpl, removed } = stripOwnCopy(current.spec.page, c.source);
+      if (removed.length) {
+        const spec = structuredClone(current.spec);
+        spec.page = { ...tpl, height: current.spec.page.height, heights: current.spec.page.heights };
+        await updateDesign(args.slug, spec);
+        return { repaired: true, before, after: before };
+      }
+    }
+    return { repaired: false, before, after };
+  }
   st.drafts.push(next);
   st.final = { ...st.final!, n: next.n, checks: st.final!.checks + 1, at: new Date().toISOString() };
   await save(c);
