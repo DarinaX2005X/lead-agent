@@ -35,6 +35,7 @@ export type SearchOutcome = {
   droppedNoContact?: number; // qualified, but no way to reach them was published anywhere
   shownFrom: number; // 1-based number of the first lead shown
   queries?: number; // Maps queries run
+  basicShare?: number; // share of the businesses read from basic listings (no website, phone or rating known)
 };
 
 const MIN_FIT = 0.3;
@@ -299,6 +300,7 @@ async function runQueries(args: {
     droppedNoContact: named.length - qualified.length,
     shownFrom: 1,
     queries: Math.min(args.queries.length, Math.max(1, calls)),
+    basicShare: checker.seen.size ? [...checker.seen.values()].filter((p) => p.full === false).length / checker.seen.size : 0,
   };
 }
 

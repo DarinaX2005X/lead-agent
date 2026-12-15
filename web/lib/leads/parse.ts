@@ -66,8 +66,9 @@ export async function parseRequest(text: string): Promise<ParsedRequest> {
   if (intent === "help") return { intent: "help" };
   if (intent === "pitch" && raw?.leadNumber) return { intent: "pitch", leadNumber: Number(raw.leadNumber) };
   const offer = offerFrom(raw?.offer, text);
-  const niche = raw?.niche?.trim() || null;
-  const city = raw?.city?.trim() || null;
+  const niche = raw?.niche?.trim().replace(/^(?:find|search(?:\s+for)?|look(?:ing)?\s+for|show(?:\s+me)?)\s+/i, "") || null;
+  // "Austin with no website", "Phoenix that need a new website": the city is the place, not what follows it
+  const city = raw?.city?.trim().replace(/\s+(?:with|without|that|who|whose|which|needing|in need)\b.*$/i, "").trim() || null;
   if (!niche || !city) {
     const missing = [...(niche ? [] : (["niche"] as const)), ...(city ? [] : (["city"] as const))];
     return { intent: "clarify", missing: [...missing], partial: { ...(offer ? { offer } : {}), ...(niche ? { niche } : {}), ...(city ? { city } : {}) } };

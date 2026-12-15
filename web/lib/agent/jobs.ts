@@ -161,7 +161,9 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
         );
       }
       // the plain name of the offer reads right in "could use …"; free-text phrasings often do not
-      search = { op: "search", offer: r.offer, offerText: defaultOfferText(r.offer), niche: r.niche, city: r.city, count: r.count, filter: null };
+      // "with no website", "without online booking": the same narrowing as in a conversation
+      const filter: Filter | null = /\b(no|without( a)?)\s+(web ?site|site)\b/i.test(job.text) ? "no_website" : /\b(no|without)\s+online\s+booking\b/i.test(job.text) ? "no_online_booking" : null;
+      search = { op: "search", offer: r.offer, offerText: defaultOfferText(r.offer), niche: r.niche, city: r.city, count: r.count, filter };
     }
     const s = search as Extract<ScoutJob, { op: "search" }>;
     // asked before (a suggested prompt, or the same search within a few days): from memory, no lookup
@@ -186,6 +188,13 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
         if (near) return near;
       }
     }
+    // read from basic listings (the day's full ones are spent): say what that means, and what still works
+    if ((!o.leads.length || s.filter === "no_website") && (o.basicShare ?? 0) > 0.5)
+      return none(
+        "leads",
+        `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(s.niche)} in ${md(s.city)}. They don't say which businesses have a website${o.leads.length ? "" : ", and none of the sites I could find by name shows something worth a pitch"}. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign joesplumbing.com".`,
+        started,
+      );
     if (s.filter && o.leads.length) return filtered(senderId, s.filter, started, note);
     const assumed = s.assumedOffer && o.leads.length ? `\n\nI looked for ones that need a better website. If you sell something else, like SEO or online booking, tell me and I'll rank them for that.` : "";
     return { ...fromOutcome(o, false, started, assumed), text: note + formatLeads(o, false) + assumed };
@@ -204,7 +213,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
 // with what still works without a lookup. Null when nothing close is kept (or it is no better).
 async function fromClosest(senderId: string, sessionId: string | undefined, niche: string, city: string, offer: Offer, count: number, started: number, have = 0): Promise<ScoutResult | null> {
   const m = await closestMemory(niche, city, offer).catch(() => null);
-  if (!m || usable(m) <= Math.max(2, have)) return null;
+  if (!m || usable(m) <= have) return null;
   const o = await serveMemory(senderId, sessionId, m, count);
   if (o.leads.length <= have) return null;
   const same = nicheKey(m.niche) === nicheKey(niche) && cityKey(m.city) === cityKey(city);
