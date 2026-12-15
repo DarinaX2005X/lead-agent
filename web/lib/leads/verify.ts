@@ -93,7 +93,7 @@ export async function findSite(name: string, countryTld: string | null, msLeft: 
   if (!urls.length) return null;
   const found = await Promise.all(
     urls.map(async (u) => {
-      const p = await fetchPage(u, { timeoutMs: Math.min(2500, msLeft() - 1500), maxBytes: 1_500_000 });
+      const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(2500, msLeft() - 1500)), maxBytes: 1_500_000 }));
       return namesBusiness(p, name) ? { url: p.finalUrl || u, page: p } : null;
     }),
   );
@@ -104,8 +104,25 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // The site to judge for a business, with failures confirmed. `msLeft` keeps it inside the caller's budget;
 // `browser` says whether a Luxor check may be spent on this one.
-// How many extra page fetches a whole search may spend looking for businesses' real sites.
-export type LookupBudget = { fetches: number };
+// How many extra page fetches a whole search may spend looking for businesses' real sites, and how many
+// may be open at once (a few hundred parallel connections exhaust a serverless function's sockets, and
+// then even its database calls fail).
+export type LookupBudget = { fetches: number; open?: number; waiting?: (() => void)[] };
+const MAX_OPEN = 16;
+
+async function limited<T>(budget: LookupBudget | undefined, work: () => Promise<T>): Promise<T> {
+  if (!budget) return work();
+  budget.open ??= 0;
+  budget.waiting ??= [];
+  while (budget.open >= MAX_OPEN) await new Promise<void>((r) => budget.waiting!.push(r));
+  budget.open++;
+  try {
+    return await work();
+  } finally {
+    budget.open--;
+    budget.waiting.shift()?.();
+  }
+}
 
 const take = (budget: LookupBudget | undefined, urls: string[]) => {
   if (!budget) return urls;
@@ -132,7 +149,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   let page = first;
   if (first.error !== "dns_failed" && msLeft() > 4000 && take(budget, [listed]).length) {
     await sleep(800);
-    const again = await fetchPage(listed, { timeoutMs: Math.min(3500, msLeft() - 2500), maxBytes: 1_500_000 });
+    const again = await limited(budget, () => fetchPage(listed, { timeoutMs: Math.min(3500, msLeft() - 2500), maxBytes: 1_500_000 }));
     if (!failed(again)) return done(listed, again, null);
     page = again;
   }
@@ -141,7 +158,7 @@ export async function checkSite(listed: string, name: string, first: PageFetch, 
   if (msLeft() > 3500) {
     const found = await Promise.all(
       take(budget, candidates(listed, name)).map(async (u) => {
-        const p = await fetchPage(u, { timeoutMs: Math.min(2500, msLeft() - 1500), maxBytes: 1_500_000 });
+        const p = await limited(budget, () => fetchPage(u, { timeoutMs: Math.max(800, Math.min(2500, msLeft() - 1500)), maxBytes: 1_500_000 }));
         return namesBusiness(p, name) ? { u: p.finalUrl || u, p } : null;
       }),
     );

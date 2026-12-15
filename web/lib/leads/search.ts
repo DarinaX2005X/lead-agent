@@ -91,7 +91,7 @@ function makeChecker(offer: Offer, msLeft: () => number) {
   // lookups for a business's real site per search: businesses looked up, and page fetches spent on it
   // (a planned search checks up to a few hundred businesses; most need no lookup at all)
   let lookups = 60;
-  const budget: LookupBudget = { fetches: 500 };
+  const budget: LookupBudget = { fetches: 300 };
   const add = (p: Place) => {
     const key = p.website ? siteKey(p.website) : `id:${p.placeId}`;
     const prev = seen.get(key);
@@ -183,7 +183,7 @@ async function runQueries(args: {
   const scored = await Promise.all(checker.checks);
   // a listing with no website that is really an office of a large company is not a lead
   const noSite = qualifiedOf(scored).filter((x) => x.reason?.id === "no_website").map((x) => x.place.name);
-  const brands = await knownBrands(noSite, Math.max(3000, Math.min(5000, msLeft() - 2500)));
+  const brands = await knownBrands(noSite, Math.max(5000, Math.min(7000, msLeft() - 2500)));
   const qualified = qualifiedOf(scored).filter((x) => !(x.reason?.id === "no_website" && brands.has(x.place.name)));
 
   const stored: StoredLead[] = qualified.map((x, i) => ({
@@ -204,10 +204,19 @@ async function runQueries(args: {
   });
 
   const searchId = randomBytes(8).toString("hex");
-  await db()`
-    insert into searches (id, sender_id, session_id, offer, offer_text, niche, city, leads, shown, next_page_token)
-    values (${searchId}, ${args.senderId}, ${args.sessionId ?? null}, ${args.offer}, ${args.offerText}, ${args.niche}, ${args.city},
-            ${JSON.stringify(stored)}::jsonb, ${shownCount}, ${nextPageToken})`.catch(() => {});
+  // "pitch 3" and "more" read this record, so a failed write is tried again
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ok = await db()`
+      insert into searches (id, sender_id, session_id, offer, offer_text, niche, city, leads, shown, next_page_token)
+      values (${searchId}, ${args.senderId}, ${args.sessionId ?? null}, ${args.offer}, ${args.offerText}, ${args.niche}, ${args.city},
+              ${JSON.stringify(stored)}::jsonb, ${shownCount}, ${nextPageToken})
+      on conflict (id) do nothing`.then(
+      () => true,
+      (e) => (console.error("search not stored", (e as Error).message), false),
+    );
+    if (ok) break;
+    await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+  }
 
   return {
     searchId,
