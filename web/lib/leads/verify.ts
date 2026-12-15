@@ -134,9 +134,9 @@ export function namesBusiness(page: PageFetch, name: string, place: string[] = [
   const found = wordsOnPage(html, name);
   if (!found.length) return false;
   const host = hostOf(page.finalUrl || page.url) ?? "";
-  // a namesake elsewhere: off the country's own domain, or matched only by its domain, the page must mention the business's city
   const inCity = !place.length || place.some((w) => toLatin(html).includes(w));
-  if (countryTld && !host.endsWith(`.${countryTld}`) && !inCity) return false;
+  // a namesake elsewhere ("Champion Plumbing" of the Carolinas for one in Phoenix): its own page names its city
+  if (!inCity) return false;
   // the whole name as the domain ("stroimdom.kz" for "СтроимДом", "basdent.kz" for "Bas Dent"), not one word of it
   const stem = host.replace(/^www\./, "").split(".")[0].replace(/-/g, "");
   const domainIsName = stem.length >= 3 && stem === words.join("") && inCity;
