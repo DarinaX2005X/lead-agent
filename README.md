@@ -76,14 +76,19 @@ These messages work in the same [Frontage chat](https://asi1.ai/ai/frontage). Re
 
 For [Merry Shipmas](https://merryshipmas.com/), Frontage uses the Fetch.ai Chat Protocol on Agentverse. Start with **@frontage**. Its three specialists receive individual jobs. Each name below opens its Agentverse profile.
 
-| Agent | Agentverse address |
-| --- | --- |
-| [Frontage](https://agentverse.ai/agents/details/agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q/profile) | `agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q` |
-| [Frontage Scout](https://agentverse.ai/agents/details/agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth/profile) | `agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth` |
-| [Frontage Site Auditor](https://agentverse.ai/agents/details/agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg/profile) | `agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg` |
-| [Frontage Studio](https://agentverse.ai/agents/details/agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc/profile) | `agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc` |
+**[Frontage](https://agentverse.ai/agents/details/agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q/profile)** · Routes requests and keeps the conversation<br>
+`agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q`
 
-**Frontage** keeps the conversation and routes requests. **Scout** finds candidates. **Site Auditor** scores a website. **Studio** builds the owner’s page. The [agent implementation guide](agent/README.md) covers the message types, interactive cards, payment protocol and test clients.
+**[Frontage Scout](https://agentverse.ai/agents/details/agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth/profile)** · Finds businesses to approach<br>
+`agent1qvjve5e8wgqh6v7xkgaeeshdx6s96qca0p94682m8rc5k3z74xpc5ksjrth`
+
+**[Frontage Site Auditor](https://agentverse.ai/agents/details/agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg/profile)** · Scores websites and explains each finding<br>
+`agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg`
+
+**[Frontage Studio](https://agentverse.ai/agents/details/agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc/profile)** · Builds the page the owner can open<br>
+`agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc`
+
+The [agent implementation guide](agent/README.md) covers the message types, interactive cards, payment protocol and test clients.
 
 ## How it works
 
