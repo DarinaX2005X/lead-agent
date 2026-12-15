@@ -42,8 +42,9 @@ const [cmd] = argv;
 if (cmd === "code") {
   const src = fs.readFileSync(path.join(here, "agent.py"), "utf8");
   const code = JSON.stringify([{ language: "python", name: "agent.py", value: src }]);
-  await call("PUT", `${API}/agents/${ADDRESS}/code`, { code });
+  // A running hosted agent refuses a code update, so stop it first.
   await call("POST", `${API}/agents/${ADDRESS}/stop`).catch(() => {});
+  await call("PUT", `${API}/agents/${ADDRESS}/code`, { code });
   await call("POST", `${API}/agents/${ADDRESS}/start`);
   const a = await call("GET", `${API}/agents/${ADDRESS}`);
   console.log(`uploaded agent.py (${src.length} chars); running=${a.running} compiled=${a.compiled} digest=${a.code_digest}`);
