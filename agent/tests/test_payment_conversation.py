@@ -33,8 +33,14 @@ os.environ.update(
 )
 
 import payments  # noqa: E402
-import frontage  # noqa: E402
-import auditor  # noqa: E402
+# Register the real protocols without scheduling external manifest uploads.
+from unittest.mock import patch
+from uagents import Agent
+
+_include = Agent.include
+with patch.object(Agent, "include", lambda self, protocol, **kw: _include(self, protocol, publish_manifest=False)):
+    import frontage  # noqa: E402
+    import auditor  # noqa: E402
 from uagents_core.contrib.protocols.chat import ChatMessage, TextContent  # noqa: E402
 from uagents_core.contrib.protocols.payment import CancelPayment, CommitPayment, CompletePayment, RequestPayment  # noqa: E402
 from models import AuditRequest  # noqa: E402

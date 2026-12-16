@@ -19,7 +19,13 @@ from test_cards import buttons, depth  # noqa: E402
 from test_turn_log import Ctx, text_of  # noqa: E402
 
 os.environ.setdefault("AGENT_API_TOKEN", "test-token")
-import frontage  # noqa: E402
+# Register the real protocols without scheduling external manifest uploads.
+from unittest.mock import patch
+from uagents import Agent
+
+_include = Agent.include
+with patch.object(Agent, "include", lambda self, protocol, **kw: _include(self, protocol, publish_manifest=False)):
+    import frontage  # noqa: E402
 
 LIST = "**3 plumbers in Phoenix that could use websites**\nI checked 72 businesses.\n\n**1. Ocean Plumbing**: 5.0★ (135) · oceanplumbingaz.com\n**Why:** broken link\n\n**2. Small Plumber**: 5.0★ (46) · small.example\n**Why:** not secure"
 
