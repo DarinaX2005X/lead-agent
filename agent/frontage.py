@@ -64,10 +64,8 @@ from common import (
     track_shipmas_user,
     is_owner,
     chat_send,
-    new_turn,
-    turn_card,
+    first_delivery,
     channels_line,
-    drop_last_step,
 )
 from models import (
     AuditRequest,
@@ -531,7 +529,8 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
-    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
+    if not first_delivery(ctx, sender, msg):
+        return
     text = chat_text(msg)
     if not text:
         return
@@ -575,15 +574,13 @@ async def deliver_leads(ctx: Context, job: dict, r: LeadSearchResult) -> None:
         remember_leads(ctx, job["user"], r.leads)
         acc = account(ctx, job["user"])
         free = None if acc.get("owner") else pitches_left(acc)[0]
-        # the swarm: the auditor scores the leads' own sites at the same time, while the designer reads the list
         sites = [l for l in r.leads if l.website and l.host and not DIRECTORY_HOSTS.search(l.host)][:AUDIT_BATCH]
         text = with_news(job, r.text)
+        card = cards.leads_carousel(r, free)
         if sites:
-            # one list: the auditor's scores are filled in next to each lead when they arrive
-            text += f"\n\n{agent_links('auditor')} is scoring the {len(sites)} website{'s' if len(sites) != 1 else ''} on this list now; each score appears next to its lead in a few seconds."
-        await to_user(ctx, job, card_message(text, "carousel", cards.leads_carousel(r, free)))
-        if sites:
-            await audit_batch(ctx, job, sites, with_news(job, r.text))
+            await audit_batch(ctx, job, sites, text, card)
+        else:
+            await to_user(ctx, job, card_message(text, "carousel", card))
     elif r.kind == "clarify":
         await to_user(ctx, job, card_message(with_news(job, r.text), "custom", cards.intake_form()))
     else:
@@ -594,16 +591,19 @@ AUDIT_BATCH = 3
 DIRECTORY_HOSTS = re.compile(r"(^|\.)(homeadvisor|angi|angieslist|yelp|facebook|fb|instagram|thumbtack|nextdoor|bbb|houzz|porch|yellowpages|linktr)\.", re.I)
 
 
-async def audit_batch(ctx: Context, job: dict, leads: list, text: str = "") -> None:
-    """Hire the auditor for several leads at once; one combined message when all scores are in."""
+async def audit_batch(ctx: Context, job: dict, leads: list, text: str, card: dict) -> None:
+    """Register every expected reply before dispatch. Send one carousel, even on timeout."""
     batch_id = jobbook.new_id("batch")
-    ids = []
-    for lead in leads:
-        req = AuditRequest(job_id=jobbook.new_id("audit"), url=lead.website, on_behalf_of=sender_id(job["user"]))
-        await hire(ctx, job["user"], job.get("session"), "auditor", req, {"batch": batch_id, "quiet": True, "lead": lead.n})
-        ids.append(req.job_id)
-    save(ctx, f"batch:{batch_id}", {"user": job["user"], "session": job.get("session"), "jobs": ids, "results": {}, "at": time.time(), "sent": False, "text": text[:12000]})
-    list_add(ctx, "batches_active", batch_id, 20)
+    requests = [(lead.n, AuditRequest(job_id=jobbook.new_id("audit"), url=lead.website,
+                                     on_behalf_of=sender_id(job["user"]))) for lead in leads]
+    save(ctx, f"batch:{batch_id}", {
+        "user": job["user"], "session": job.get("session"), "jobs": [req.job_id for _, req in requests],
+        "results": {}, "at": time.time(), "sent": False, "text": text, "card": card,
+    })
+    list_add(ctx, "batches_active", batch_id, 60)
+    for lead_n, req in requests:
+        await hire(ctx, job["user"], job.get("session"), "auditor", req,
+                   {"batch": batch_id, "quiet": True, "lead": lead_n})
 
 
 def with_scores(text: str, scores: dict) -> str:
@@ -617,30 +617,23 @@ def with_scores(text: str, scores: dict) -> str:
 
 
 async def send_batch(ctx: Context, batch_id: str, batch: dict) -> None:
-    """The leads list again, now with the auditor's score next to each lead: one list, ranked by the
-    reason a business is a lead; the score is a second opinion, never a second ranking."""
-    if batch.get("sent") or not batch.get("results"):
+    """Publish this batch once, with whatever scores arrived before the deadline."""
+    if batch.get("sent"):
         return
-    batch["sent"] = True
-    save(ctx, f"batch:{batch_id}", batch)
-    scores = {}
-    for x in batch["results"].values():
-        scores[str(x["lead"])] = f"{x['score']}/100" if x.get("score") is not None else "not checked"
-    base = batch.get("text") or ""
-    text = with_scores(base, scores) if base else "\n".join(f"- #{k}: site score {v}" for k, v in scores.items())
-    text += f"\n\nSite scores from {agent_links('auditor')}, checked the way a visitor's browser loads each site."
-    cur = turn_card(ctx, batch["user"], batch.get("session"))
-    card = None
-    if cur and cur["kind"] == "carousel" and (cur["payload"].get("items") or []) and all(str(i.get("id", "")).startswith("lead-") for i in cur["payload"]["items"]):
-        card = cur["payload"]
-        for it in card["items"]:
-            sc = scores.get(str(it["id"]).split("-", 1)[1])
-            if sc and "site score" not in (it.get("subtitle") or ""):
-                it["subtitle"] = f"{it.get('subtitle') or ''} · site score {sc}"[:90]
-    # this message replaces the list in the bubble: the list's own line leaves the turn's log
-    drop_last_step(ctx, batch["user"], batch.get("session"))
-    message = card_message(text, "carousel", card) if card else text_message(text)
-    await send_in_session(ctx, batch["user"], message, batch.get("session"))
+    scores = {str(x["lead"]): f"{x['score']}/100" for x in batch["results"].values() if x.get("score") is not None}
+    card = batch.get("card")
+    # Older batches already emitted their list before the deployment.
+    save(ctx, f"batch:{batch_id}", {"sent": True})
+    if not card:
+        return
+    text = with_scores(batch["text"], scores)
+    if scores:
+        text += f"\n\nSite scores from {agent_links('auditor')}."
+    for item in card.get("items", []):
+        sc = scores.get(str(item.get("id", "")).removeprefix("lead-"))
+        if sc:
+            item["subtitle"] = f"Site score {sc} · {item.get('subtitle') or ''}"[:90].rstrip(" ·")
+    await send_in_session(ctx, batch["user"], card_message(text, "carousel", card), batch.get("session"))
 
 
 @audit_jobs.on_message(AuditResult)
@@ -670,7 +663,7 @@ async def deliver_audit(ctx: Context, job: dict, r: AuditResult) -> None:
     if r.kind != "audit":
         await to_user(ctx, job, text_message(with_news(job, r.text)))
         return
-    tail = "\n\nTap **Make the proof page with a redesign** to show the owner their site today next to a better one."
+    tail = "\n\nTap **Make the proof page with a redesign** to compare the current site with a proposed design."
     await to_user(ctx, job, card_message(with_news(job, r.text + tail), "detail", cards.audit_detail(r)))
 
 
@@ -740,7 +733,7 @@ async def deliver_redesign(ctx: Context, job_id: str, job: dict, u: RedesignUpda
             # a page made earlier and already redesigned: the full pitch (link, findings, email) at once
             text = f"{with_news(job, u.text)}\n\nThe redesign is already on the page, next to the site as it is today."
         else:
-            text = f"**The redesign for {inert(u.name or u.host) or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). Send the owner the email above; I'll tell you when they open it or answer."
+            text = f"**The redesign for {inert(u.name or u.host) or 'your lead'} is ready.** The proof page now shows the site today next to the rebuilt version: [open it]({u.link}). I’ll tell you when the owner opens it or replies."
         if u.kit_text and u.kit_text[:40] not in text:
             text += f"\n\n{u.kit_text}"
         else:
@@ -982,8 +975,8 @@ async def watchdog(ctx: Context):
         batch = load(ctx, f"batch:{batch_id}")
         if not batch or batch.get("sent"):
             continue
-        if time.time() - float(batch.get("at") or 0) > 40:
-            await send_batch(ctx, batch_id, batch)  # what arrived in time; nothing if none did
+        if time.time() - float(batch.get("at") or 0) >= 8:
+            await send_batch(ctx, batch_id, batch)
             continue
         still.append(batch_id)
     list_drop(ctx, "batches_active", [b for b in batches if b not in still])

@@ -1,9 +1,4 @@
-"""
-ASI:One replaces an agent's earlier bubble with each later message of the same turn, so every message
-of a turn carries the earlier steps as a compact log and keeps the latest card.
-Run from app/agent:  python -m unittest discover -s tests
-"""
-
+"""Regression tests for independent ASI:One updates."""
 import json
 import os
 import sys
@@ -38,32 +33,23 @@ def card_of(m):
     return next((c.metadata for c in m.content if isinstance(c, MetadataContent)), None)
 
 
-class TurnLog(unittest.TestCase):
-    def test_messages_grow_like_a_log(self):
-        ctx, user, s = Ctx(), "agent1quser", Ctx().session
-        common.new_turn(ctx, user)
-        hand = "Handing this to **[Frontage Scout](https://agentverse.ai/x)** ([@frontage-scout](https://asi1.ai/ai/frontage-scout)). It is searching Mesa for roofers. That takes up to a minute."
-        m1 = common.in_turn(ctx, user, common.text_message(hand), s)
-        self.assertEqual(text_of(m1), hand)  # the first message of a turn is itself
-        m2 = common.in_turn(ctx, user, common.card_message("**5 roofers in Mesa that could use websites**\n\n**1. Acme**", "carousel", {"title": "Roofers", "items": [{"id": "lead-1"}]}), s)
-        self.assertTrue(text_of(m2).startswith("- Handing this to **[Frontage Scout](https://agentverse.ai/x)**"))
-        self.assertIn("**1. Acme**", text_of(m2))
-        m3 = common.in_turn(ctx, user, common.text_message("The auditor is checking the sites."), s)
-        t3 = text_of(m3)
-        self.assertIn("- **5 roofers in Mesa that could use websites**", t3)
-        self.assertTrue(t3.endswith("The auditor is checking the sites."))
-        self.assertEqual(json.loads(card_of(m3)["card_payload"])["title"], "Roofers")  # the latest card stays
-        self.assertEqual(common.turn_card(ctx, user, s)["payload"]["items"][0]["id"], "lead-1")
-        common.new_turn(ctx, user)  # the person writes again: a fresh bubble
-        self.assertEqual(text_of(common.in_turn(ctx, user, common.text_message("Hi"), s)), "Hi")
+class Delivery(unittest.IsolatedAsyncioTestCase):
+    async def test_updates_do_not_replay_text_or_cards(self):
+        from unittest.mock import AsyncMock
+        ctx, user = Ctx(), "agent1quser"
+        ctx.send = AsyncMock()
+        ctx.storage[f"turn:{user}:{ctx.session}"] = {"lines": ["old"], "card": {"card_kind": "custom"}}
+        await common.chat_send(ctx, user, common.card_message("Leads", "carousel", {"items": []}))
+        await common.send_in_session(ctx, user, common.text_message("Ready"), ctx.session)
+        await common.chat_send(ctx, user, common.card_message("New", "detail", {}))
+        sent = [c.args[1] for c in ctx.send.await_args_list]
+        self.assertEqual([text_of(m) for m in sent], ["Leads", "Ready", "New"])
+        self.assertIsNone(card_of(sent[1]))
+        self.assertEqual(card_of(sent[2])["card_kind"], "detail")
 
-    def test_step_line_keeps_links_whole(self):
-        long = "Handing this to **[Frontage Studio](https://agentverse.ai/agents/details/agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc/profile)** ([@frontage-studio](https://asi1.ai/ai/frontage-studio)) " + "and more words " * 30
-        line = common.step_line(long)
-        self.assertIn("[@frontage-studio](https://asi1.ai/ai/frontage-studio)", line)
-        self.assertEqual(line.count("("), line.count(")"))
-        self.assertEqual(common.step_line("First line\nsecond line\n\nNext paragraph"), "First line second line")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_identical_requests_with_new_ids_still_work(self):
+        ctx, msg = Ctx(), common.text_message("Audit example.com")
+        self.assertTrue(common.first_delivery(ctx, "user", msg))
+        self.assertFalse(common.first_delivery(ctx, "user", msg))
+        self.assertTrue(common.first_delivery(ctx, "user", common.text_message("Audit example.com")))
+        self.assertTrue(common.first_delivery(ctx, "other", msg))

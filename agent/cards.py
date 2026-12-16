@@ -142,13 +142,13 @@ def buy_pack(price_usd: str, q: Optional[dict], pitches: int, stripe_ok: bool) -
 
 
 def audit_detail(a, can_redesign: bool = True, intake: bool = True) -> dict:
-    rows = [{"label": "Score", "value": f"{a.score}/100 ({a.grade})" if a.score is not None else "not measured"}]
+    rows = [{"label": "Homepage HTML checks", "value": f"{a.score}/100 ({a.grade})" if a.score is not None else "not measured"}]
     if a.load_ms is not None:
         rows.append({"label": "Server sends the page in", "value": f"{a.load_ms / 1000:.1f} s"})
     if a.https is not None:
         rows.append({"label": "Secure (HTTPS)", "value": "yes" if a.https else "no"})
     if a.built_for_phones is not None:
-        rows.append({"label": "Built for phones", "value": "yes" if a.built_for_phones else "no"})
+        rows.append({"label": "Mobile viewport set", "value": "yes" if a.built_for_phones else "no"})
     if a.copyright_year:
         rows.append({"label": "Footer year", "value": str(a.copyright_year)})
     for i, f in enumerate(a.findings[:5], 1):

@@ -50,7 +50,7 @@ from common import (
     track_shipmas_user,
     is_owner,
     chat_send,
-    new_turn,
+    first_delivery,
 )
 from models import RedesignRequest, RedesignUpdate, protocol, studio_protocol_name
 from wire import update_from
@@ -244,48 +244,16 @@ async def follow_up(ctx: Context):
             await deliver(ctx, job, u)
             finished.append(jk)
             continue
-        # what the redesign studio has decided and done since the last look, in its own words
-        told = list(job.get("told") or [])
-        raw_name = job.get("name") or ""
-        if not raw_name or re.fullmatch(r"(?i)(home|welcome|index|home page|homepage|untitled)", raw_name.strip()):
-            raw_name = r.get("host") or raw_name  # a page title like "Home" says nothing; the address does
-        name = inert(raw_name) or "the site"
-        d = r.get("details") or {}
-        notes = []
-        if d.get("purpose") and "purpose" not in told:
-            notes.append(f"I read their site: {d['purpose'].rstrip('.')}.")
-            told.append("purpose")
-        c = d.get("concept") or {}
-        if c.get("idea") and "concept" not in told:
-            idea = c["idea"].strip()
-            if not idea.endswith((".", "!", "?")) and ". " in idea:
-                idea = idea[: idea.rfind(". ") + 1]  # the studio caps it; end on a whole sentence
-            look = [f"Direction: {idea.rstrip('.')}."]
-            if c.get("colours"):
-                look.append(f"Palette {', '.join(c['colours'][:4])}.")
-            if c.get("display"):
-                look.append(f"Type: {c['display']}" + (f" with {c['body']}" if c.get("body") and c["body"] != c["display"] else "") + ".")
-            notes.append(" ".join(look))
-            told.append("concept")
-        for st in r.get("steps") or []:
-            if st.get("stage") in ("review", "revise") and st.get("label") and st["label"] not in told:
-                notes.append(st["label"].rstrip(".") + ".")
-                told.append(st["label"])
-        draft_n = d.get("draft")
-        draft = r.get("draft") if r.get("draft") and draft_n and draft_n != job.get("draft_told") else None
-        if notes or draft:
-            u = update_of(job_id, r, "progress")
-            u.steps = notes
-            u.draft_image = draft
-            head = f"**Redesign for {name}, in progress.**"
-            if draft:
-                notes.append(f"Draft {draft_n} is rendered in Chrome on a phone; I'm checking it and improving it.")
-            u.text = " ".join([head] + notes)
-            job["told"] = told
-            if draft:
-                job["draft_told"] = draft_n
-            save(ctx, f"job:{jk}", job)
-            await deliver(ctx, job, u)
+        # The live proof page carries detailed progress. Share just the first visual
+        # preview in chat, then leave the conversation quiet until ready or failed.
+        if job.get("draft_told") or not r.get("draft"):
+            continue
+        u = update_of(job_id, r, "progress")
+        u.draft_image = r["draft"]
+        u.text = "Here’s the first preview. I’m checking the layout on phone, tablet and desktop."
+        job["draft_told"] = True
+        save(ctx, f"job:{jk}", job)
+        await deliver(ctx, job, u)
     list_drop(ctx, "active", finished)
 
 
@@ -310,7 +278,8 @@ async def on_start_work(ctx: Context, sender: str, w: StartWork):
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
-    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
+    if not first_delivery(ctx, sender, msg):
+        return
     text = chat_text(msg)
     if not text:
         return

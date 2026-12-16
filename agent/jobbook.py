@@ -43,9 +43,9 @@ def accept(store, job_id: str, sender: str, stage: str = "result") -> Optional[d
         job["started"] = True
         job["done"] = True
     elif stage == "progress":
-        if job.get("terminal"):
+        if job.get("terminal") or job.get("preview_sent"):
             return None
-        return job  # repeatable, changes nothing
+        job["preview_sent"] = True
     elif stage in ("ready", "failed"):
         if job.get("terminal"):
             return None

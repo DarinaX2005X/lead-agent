@@ -126,101 +126,25 @@ def parse_selection(text: str) -> Optional[dict]:
         return None
 
 
-# ---------- one growing message per turn ----------
-# ASI:One shows one agent bubble per user turn: every message an agent sends before the person writes
-# again replaces the one before it. So each chat message of a turn repeats the earlier steps of that
-# turn as a compact log (one line each, links kept) and adds the new step in full at the end; the
-# latest card stays attached until a newer one replaces it. Nothing is lost when ASI:One replaces.
-
-TURN_LINES = 14
-TURN_TTL_S = 24 * 3600
-_LINK = re.compile(r"\[[^\]]*\]\([^)]*\)")
-
-
-def _turn_key(dest: str, session: Optional[str]) -> str:
-    return f"turn:{dest}:{session or '-'}"
-
-
-def new_turn(ctx: Context, dest: str) -> None:
-    """The person wrote: their next bubble starts empty."""
-    save(ctx, _turn_key(dest, session_of(ctx)), {"lines": [], "card": None, "at": time.time()})
-
-
-def step_line(text: str, limit: int = 260) -> str:
-    """The first paragraph of a message as one line, cut at a sentence end and never inside a link."""
-    para = next((p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()), "")
-    para = re.sub(r"\s*\n\s*", " ", para)
-    if len(para) <= limit:
-        return para
-    spans = [(m.start(), m.end()) for m in _LINK.finditer(para)]
-    inside = lambda i: any(a < i < b for a, b in spans)  # noqa: E731
-    cut = 0
-    for m in re.finditer(r"[.!?](?=\s|$)", para):
-        if m.end() > limit:
-            break
-        if not inside(m.start()):
-            cut = m.end()
-    if cut >= 60:
-        return para[:cut]
-    end = limit
-    for a, b in spans:
-        if a < end < b:
-            end = b
-    return para[:end].rstrip() + "…"
-
-
-def drop_last_step(ctx: Context, dest: str, session: Optional[str]) -> None:
-    """The next message replaces the last one in full (the same list, updated): its log line goes."""
-    key = _turn_key(dest, session)
-    t = load(ctx, key) or {}
-    if t.get("lines"):
-        t["lines"] = t["lines"][:-1]
-        save(ctx, key, t)
-
-
-def turn_card(ctx: Context, dest: str, session: Optional[str]) -> Optional[dict]:
-    """The card currently shown in this turn's bubble: {"kind", "payload"}."""
-    t = load(ctx, _turn_key(dest, session)) or {}
-    meta = t.get("card")
-    if not meta or time.time() - float(t.get("at") or 0) > TURN_TTL_S:
-        return None
-    try:
-        return {"kind": meta.get("card_kind"), "payload": json.loads(meta.get("card_payload") or "{}")}
-    except ValueError:
-        return None
-
-
-def in_turn(ctx: Context, dest: str, message: ChatMessage, session: Optional[str]) -> ChatMessage:
-    key = _turn_key(dest, session)
-    t = load(ctx, key) or {}
-    if time.time() - float(t.get("at") or 0) > TURN_TTL_S:
-        t = {"lines": [], "card": None}
-    text = "\n".join(c.text for c in message.content if isinstance(c, TextContent))
-    meta = next((c.metadata for c in message.content if isinstance(c, MetadataContent)), None)
-    lines = [x for x in t.get("lines") or [] if x]
-    full = ("\n".join(f"- {x}" for x in lines) + "\n\n" + text) if lines else text
-    card = meta or t.get("card")
-    line = step_line(text)
-    if line:
-        lines = (lines + [line])[-TURN_LINES:]
-    save(ctx, key, {"lines": lines, "card": card, "at": time.time()})
-    content = [TextContent(type="text", text=full)]
-    if card:
-        content.append(MetadataContent(type="metadata", metadata=card))
-    content.append(EndSessionContent(type="end-session"))
-    return ChatMessage(timestamp=now(), msg_id=uuid4(), content=content)
+# Only transport retries share an id. Repeating the same words in a new request is valid.
+def first_delivery(ctx: Context, sender: str, msg: ChatMessage) -> bool:
+    key = f"received:{sender}"
+    recent = load(ctx, key, []) or []
+    mid = str(msg.msg_id)
+    if mid in recent:
+        return False
+    save(ctx, key, (recent + [mid])[-32:])
+    return True
 
 
 async def chat_send(ctx: Context, dest: str, message) -> None:
-    """A chat reply in the current conversation, as part of this turn's growing message."""
+    """Send only this update. ASI:One owns the conversation history."""
     await send_in_session(ctx, dest, message, None)
 
 
 async def send_in_session(ctx: Context, dest: str, message, session: Optional[str]) -> None:
     """Send as part of an earlier conversation. A result that arrives later (from another agent or a
     timer) goes out in the user's original chat session, so ASI:One shows it in the same chat."""
-    if isinstance(message, ChatMessage) and any(isinstance(c, TextContent) for c in message.content):
-        message = in_turn(ctx, dest, message, session or session_of(ctx))
     if session and hasattr(ctx, "_session"):
         before = ctx._session
         try:

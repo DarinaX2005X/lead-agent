@@ -62,12 +62,12 @@ class Jobs(unittest.TestCase):
         self.assertIsNone(jobbook.accept(store, job, STUDIO, "started"))
         self.assertIsNone(jobbook.accept(store, job, STUDIO, "bogus"))
 
-    def test_progress_is_repeatable_until_the_end(self):
+    def test_single_preview_before_completion(self):
         store = Storage()
         job = new_job(store)
         jobbook.accept(store, job, STUDIO, "started")
         self.assertIsNotNone(jobbook.accept(store, job, STUDIO, "progress"))
-        self.assertIsNotNone(jobbook.accept(store, job, STUDIO, "progress"))
+        self.assertIsNone(jobbook.accept(store, job, STUDIO, "progress"))
         self.assertIsNone(jobbook.accept(store, job, STRANGER, "progress"))
         jobbook.accept(store, job, STUDIO, "ready")
         self.assertIsNone(jobbook.accept(store, job, STUDIO, "progress"))

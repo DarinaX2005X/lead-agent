@@ -19,7 +19,7 @@ from typing import Optional
 from uagents import Agent, Context, Model, Protocol
 from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage, chat_protocol_spec
 
-from common import BrainError, ack, addresses, brain_async, chat_send, chat_text, new_turn, send_in_session, sender_id, session_of, text_message, track_shipmas_user
+from common import BrainError, ack, addresses, brain_async, chat_send, chat_text, first_delivery, send_in_session, sender_id, session_of, text_message, track_shipmas_user
 from models import LeadSearchRequest, LeadSearchResult, protocol, scout_protocol_name
 from wire import result_from
 
@@ -80,7 +80,8 @@ class ChatWork(Model):
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
-    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
+    if not first_delivery(ctx, sender, msg):
+        return
     text = chat_text(msg)
     if not text:
         return

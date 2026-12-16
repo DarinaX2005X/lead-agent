@@ -1,6 +1,6 @@
 """
 The designer's side of Frontage: one leads list with the auditor's scores filled in (not a second
-ranking), the list's log line replaced rather than repeated, the profile form and kit buttons inside the
+ranking), no duplicate list, the profile form and kit buttons inside the
 card contract, the price said once, and the pitch pack offered right after a page when free pages run low.
 Run from app/agent:  python -m unittest discover -s tests
 """
@@ -32,15 +32,26 @@ class DesignerFlow(unittest.TestCase):
         self.assertEqual(out.count("site score"), 2)
         self.assertTrue(out.startswith("**3 plumbers in Phoenix"))  # the order and header stay the list's own
 
-    def test_replaced_list_leaves_the_log(self):
-        ctx, user, s = Ctx(), "agent1quser", Ctx().session
-        common.new_turn(ctx, user)
-        common.in_turn(ctx, user, common.text_message("Handing this to Scout."), s)
-        common.in_turn(ctx, user, common.text_message(LIST), s)
-        common.drop_last_step(ctx, user, s)
-        m = common.in_turn(ctx, user, common.text_message(frontage.with_scores(LIST, {"1": "12/100"})), s)
-        self.assertEqual(text_of(m).count("3 plumbers in Phoenix"), 1)
-        self.assertTrue(text_of(m).startswith("- Handing this to Scout."))
+    def test_one_carousel_even_after_timeout_or_late_result(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from test_turn_log import card_of
+        for results in ({}, {"a": {"lead": 1, "score": 80}}):
+            ctx = Ctx()
+            ctx.send = AsyncMock()
+            batch = dict(user="user", session=ctx.session, results=results, text=LIST,
+                         card={"items": [{"id": "lead-1"}]})
+            loop = asyncio.new_event_loop()
+            try:
+                loop.run_until_complete(frontage.send_batch(ctx, "b", batch))
+                loop.run_until_complete(frontage.send_batch(ctx, "b", ctx.storage["batch:b"]))
+            finally:
+                loop.close()
+            ctx.send.assert_awaited_once()
+            message = ctx.send.await_args.args[1]
+            self.assertEqual(text_of(message).count("Ocean Plumbing"), 1)
+            self.assertEqual("80/100" in text_of(message), bool(results))
+            self.assertEqual(card_of(message)["card_kind"], "carousel")
 
     def test_profile_form_and_kit_buttons_fit_the_card_contract(self):
         form = cards.profile_form("https://x.example/p/abcdefghijkl?you=1", "Dana")

@@ -25,7 +25,7 @@ from uagents_core.contrib.protocols.payment import CancelPayment, CommitPayment,
 
 import cards
 import payments
-from common import BrainError, ack, addresses, brain_async, card_message, chat_send, chat_text, drop, is_owner, new_turn, load, parse_selection, save, secret, text_message, track_shipmas_user
+from common import BrainError, ack, addresses, brain_async, card_message, chat_send, chat_text, drop, is_owner, first_delivery, load, parse_selection, save, secret, text_message, track_shipmas_user
 from models import AuditRequest, AuditResult, audit_protocol_name, protocol
 from wire import audit_from
 
@@ -141,7 +141,8 @@ async def on_reject(ctx: Context, sender: str, msg: RejectPayment):
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     await ack(ctx, sender, msg)
-    new_turn(ctx, sender)  # the person wrote: a new bubble in ASI:One
+    if not first_delivery(ctx, sender, msg):
+        return
     text = chat_text(msg)
     if not text:
         return
