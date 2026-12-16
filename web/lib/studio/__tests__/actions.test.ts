@@ -67,6 +67,7 @@ describe("composition at each width", () => {
   const check = (width: number, top: number, height: number) =>
     actionFindings({ viewport: { width, height: 840 }, fold: { action: { top, bottom: top + height, height } } });
   it("catches a partially cut off action, a small touch target and a hidden desktop action", () => {
+    assert.equal(check(390, 1220, 48)[0].level, "block");
     assert.equal(check(390, 810, 48)[0].level, "fix");
     assert.equal(check(768, 30, 32)[0].id, "w768:action");
     assert.equal(actionFindings({ viewport: { width: 1440, height: 900 }, fold: { action: null } })[0].id, "w1440:action");

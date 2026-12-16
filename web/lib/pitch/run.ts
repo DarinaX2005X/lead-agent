@@ -176,7 +176,7 @@ export async function runCapture(slug: string, deadline: number | null): Promise
   let kind: "site" | "unseen" = "site";
 
   if (cap.ok && !looksBlocked(cap)) {
-    signals = scoreSite({ url: p.site_url, finalUrl: cap.finalUrl, html: cap.html, httpStatus: cap.status });
+    signals = scoreSite({ url: p.site_url, businessPhone: place?.phone, finalUrl: cap.finalUrl, html: cap.html, httpStatus: cap.status });
     // an error page is what visitors get: that is the reading, not the layout of the error page
     const broken = errorPageReading(cap);
     readings = broken ? [broken] : readingsFromCapture(cap, signals, p.offer, place?.phone ?? null);

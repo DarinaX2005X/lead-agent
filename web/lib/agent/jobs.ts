@@ -319,11 +319,11 @@ export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditRes
       ? `The site did not load for me (${page.error === "timeout" ? "no answer within the time limit" : page.error === "dns_failed" ? "the address does not resolve" : page.status ? `HTTP ${page.status}` : "no answer"}). I couldn’t verify what visitors see. Try again before pitching a fix.`
       : findings.length
         ? `What a visitor's browser shows, worst first:\n${findings.map((f) => `- ${f.evidence}.`).join("\n")}`
-        : `I found no clear issue in the homepage checks I ran.`,
+        : `I found no clear issue in the homepage HTML. This score covers technical checks only. It doesn’t measure visual design or conversion.`,
     [
       facts.loadMs !== null ? `The server sent the page in ${(facts.loadMs / 1000).toFixed(1)} s` : null,
       sig.generator ? `built with ${md(sig.generator)}` : null,
-      sig.bookingProvider ? `online booking through ${sig.bookingProvider}` : sig.reachable && sig.signals.some((x) => x.id === "no_online_booking") ? "no online booking on the homepage" : null,
+      sig.bookingProvider ? `online booking through ${sig.bookingProvider}` : sig.reachable && sig.signals.some((x) => x.id === "no_online_booking") ? "the homepage asks visitors to call to book" : null,
     ]
       .filter(Boolean)
       .join(", "),

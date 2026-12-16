@@ -194,9 +194,9 @@ export function readingsFromCapture(c: CaptureOk, signals: SiteSignals | null, o
   if (sig("no_online_booking") && (offer === "booking" || offer === "website")) {
     out.push({
       id: "no_online_booking",
-      title: "No way to book online",
-      fact: "I found no booking link or widget on the homepage.",
-      meaning: "Someone deciding in the evening has to wait and call during opening hours.",
+      title: "Visitors are asked to call to book",
+      fact: sig("no_online_booking")!.evidence,
+      meaning: "Someone booking after hours may have to wait for a reply.",
       at: null,
       weight: offer === "booking" ? 0.9 : 0.35,
     });
@@ -227,7 +227,7 @@ const MEANING: Partial<Record<SignalId, string>> = {
   no_https: "Chrome shows “Not secure” next to the address, which puts people off calling or booking.",
   no_viewport_meta: "Visitors have to pinch and zoom before they can read anything.",
   stale_copyright: "An old year makes visitors wonder whether the business is still open.",
-  no_online_booking: "Someone deciding in the evening has to wait and call during opening hours.",
+  no_online_booking: "Someone booking after hours may have to wait for a reply.",
   no_title: "Google has nothing useful to show for the page in search results.",
   no_meta_description: "Google writes its own snippet, which is rarely the best reason to click.",
   builder_template: "It looks like many other template sites and is hard to tell apart.",

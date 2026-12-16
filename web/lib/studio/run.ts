@@ -29,6 +29,7 @@ import type { Palette } from "@/lib/site/inventory";
 import { fetchImage } from "@/lib/safe-fetch";
 import { brandFaults, brandFrom, brandOnPage, brandText, darkFlip, lightGamut, tooClose } from "./brand";
 import { knowledgeFor, sheets } from "./library";
+import { prepareOpening } from "./first-screen";
 import { blocking, findingsOf, numbersOf, scoreOf, viewFindings, type Finding } from "./audit";
 import { businessName, cityOf, pageDataFor, specInputFor } from "./data";
 import { keywordName, listingName } from "./names";
@@ -43,7 +44,7 @@ import type { StudioStage, StudioStep } from "./progress";
 
 export const STUDIO_BUDGET_MS = 262_000; // one request's share, inside the 290 s design lease and the 300 s route
 const MAX_DRAFTS = 3;
-const HARD = /overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|lint:dead-link|brand:lost|brand:dark|squeeze/; // faults that block publishing
+const HARD = /(?:^|:)action$|headline-long|overflow|offscreen|overlap|edge|contrast|h1|images|lint:copy|lint:place|lint:invented|lint:question|lint:search-name|lint:dead-link|brand:lost|brand:dark|squeeze/; // faults that block publishing
 const MAX_CALLS = 5; // requests one design may take before it publishes what it has
 const RUN_MAX_AGE_MS = 25 * 60_000; // a run older than this is finished with what it has
 const WIDTHS = [390, 768, 1440];
@@ -540,7 +541,8 @@ function templateFrom(c: Ctx, text: string): { tpl: PageTemplate; dropped: strin
   const html = htmlOf(text);
   if (!html) return null;
   const scrub = scrubPlaces(html, c.slots);
-  const { tpl, dropped } = toTemplate(scrub.html);
+  const { tpl: raw, dropped } = toTemplate(scrub.html);
+  const tpl = prepareOpening(raw, c.renderSlots);
   // a dash used as punctuation in visible text becomes a comma (ranges like 9–5 stay)
   tpl.body = tpl.body.replace(/>([^<]+)</g, (_m, t: string) => ">" + t.replace(/\s+[–—]\s+/g, ", ").replace(/\s+-\s+/g, ", ") + "<");
   // a short label before an inline element keeps its space inside a flex button ("Call <span>" -> "Call(480)")

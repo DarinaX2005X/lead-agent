@@ -41,6 +41,7 @@ export type ParsedRequest =
 // Pure function, no I/O: scoreSite(input) -> SiteSignals. Works on HTML fetched by the server (v1 search)
 // or on the rendered HTML from the Luxor capture (pitch). Must never throw; unknown stays null.
 export type SiteInput = {
+  businessPhone?: string | null; // verified listing contact, when available
   url: string; // the URL that was requested
   finalUrl?: string; // after redirects
   html: string | null; // null when the site could not be fetched

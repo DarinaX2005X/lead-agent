@@ -126,7 +126,7 @@ export function actionFindings(view: Pick<RenderAudit, "viewport"> & { fold: Pic
   const box = view.fold.action;
   const id = width === 390 ? "action" : `w${width}:action`;
   const issue = (text: string, detail: string): Finding[] => [{
-    id, level: "fix", weight: 4, text: `At ${width} px: ${text}`, detail: `At ${width} px: ${detail}`,
+    id, level: box && box.top >= height ? "block" : "fix", weight: box && box.top >= height ? 8 : 4, text: `At ${width} px: ${text}`, detail: `At ${width} px: ${detail}`,
   }];
   if (!box) return issue("The main action is hidden", "make the data-primary link visible at this width");
   if (box.top < 0 || box.bottom > height) {
@@ -136,6 +136,20 @@ export function actionFindings(view: Pick<RenderAudit, "viewport"> & { fold: Pic
     return issue("The main action is too small to tap", `the action is ${box.height} px high. Give the link itself at least 44 px of tap height`);
   }
   return [];
+}
+
+export function headlineFindings(view: { viewport: { width: number }; fold: { headlineLines: number | null; nameLines?: number | null } }): Finding[] {
+  const width = view.viewport.width;
+  const lines = view.fold.headlineLines ?? view.fold.nameLines ?? 0;
+  const limit = width < 768 ? 5 : 4;
+  if (lines <= limit) return [];
+  const severe = lines >= limit + 2;
+  return [{
+    id: (width === 390 ? "" : "w" + width + ":") + "headline-long",
+    level: severe ? "block" : "fix", weight: severe ? 12 : 5,
+    text: `At ${width} px the opening headline wraps to ${lines} lines`,
+    detail: `At ${width} px the main message spans ${lines} lines. Widen the text column, remove narrow ch caps or use a shorter source heading with the full copy beneath. Keep the action visible and aim for at most ${limit} lines. Never clip or hide words.`,
+  }];
 }
 
 export function findingsOf(a: RenderAudit): Finding[] {
@@ -166,8 +180,7 @@ export function findingsOf(a: RenderAudit): Finding[] {
   if (a.images.broken.length) f.push({ id: "images", level: "block", weight: 8 * a.images.broken.length, text: `${a.images.broken.length} image${a.images.broken.length > 1 ? "s do" : " does"} not load`, detail: a.images.broken.join(", ") });
   if (a.emptySections) f.push({ id: "empty", level: "fix", weight: 3 * a.emptySections, text: `${a.emptySections} empty block${a.emptySections > 1 ? "s" : ""}`, detail: "a section or list renders with nothing in it" });
   if (!a.fold.name || a.fold.name.top >= H) f.push({ id: "h1-below", level: "block", weight: 10, text: "The main heading is not on the first screen", detail: a.fold.name ? `<h1> starts at ${a.fold.name.top}px, below the first screen` : "the <h1> is hidden or missing at 390 px" });
-  if ((a.fold.headlineLines ?? 0) > 4)
-    f.push({ id: "headline-long", level: "fix", weight: 3, text: `The headline runs to ${a.fold.headlineLines} lines`, detail: `<h1> wraps to ${a.fold.headlineLines} lines at its size` });
+  f.push(...headlineFindings(a));
   if (a.fold.words > 80)
     f.push({ id: "fold-dense", level: "fix", weight: 3, text: `${a.fold.words} words on the first screen, more than a glance takes in`, detail: `first screen holds ${a.fold.words} words in ${a.fold.things} elements` });
   else if (a.fold.words < 8) f.push({ id: "fold-thin", level: "note", weight: 1, text: "The first screen says very little", detail: `only ${a.fold.words} words on the first screen` });
@@ -187,6 +200,7 @@ export function viewFindings(a: RenderAudit): Finding[] {
   const f: Finding[] = [];
   for (const [w, v] of Object.entries(a.views ?? {})) {
     const at = `At ${w} px: `;
+    f.push(...headlineFindings(v));
     // the first screen at every width says whose site it is: the main heading is visible there
     if (!v.fold.name || v.fold.name.top >= v.viewport.height) f.push({ id: `w${w}:h1`, level: "block", weight: 10, text: `${at}the main heading is not on the first screen`, detail: `${at}the <h1> is ${v.fold.name ? `${v.fold.name.top}px down, below the first screen` : "hidden or missing"}; the first screen at every width shows the name or the main heading` });
     for (const p of v.contrast.failing.slice(0, 3))

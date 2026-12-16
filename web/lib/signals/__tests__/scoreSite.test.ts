@@ -53,6 +53,27 @@ describe("scoreSite", () => {
     assert.ok(!ids(fixture("tel_variants")).includes("no_click_to_call"));
   });
 
+  it("does not treat customer examples, order IDs, or years as contact details", () => {
+    for (const text of [
+      "For freelance web designers. The phone number cannot be tapped. 520.745.1220 is plain text on the page.",
+      "Demo: Call us at (555) 123-4567", "Fax: 555-123-4567", "Order 12345678901", "Open 2025-10-01",
+      "Read the documentation. Start your free trial.", "Add to cart. $12.00. Order 10000003.",
+    ]) {
+      const found = ids("<html><body>" + text + "</body></html>");
+      assert.ok(!found.includes("no_click_to_call") && !found.includes("no_online_booking"), text);
+    }
+    const html = "<html><body>Office (555) 123-4567</body></html>";
+    assert.ok(scoreSite({ url: "https://test.example", html, businessPhone: "+1 555 123 4567" })
+      .signals.some((s) => s.id === "no_click_to_call" && s.evidence.includes("555")));
+  });
+
+  it("only reports an offline appointment flow when the site supplies evidence", () => {
+    const page = (extra: string) => ids("<html><body>Call our office to schedule an appointment. " + extra + "</body></html>");
+    assert.ok(page("").includes("no_online_booking"));
+    assert.ok(!page('<a href="/book">Choose time</a>').includes("no_online_booking"));
+    assert.ok(!page('<form action="/appointments">Book online</form>').includes("no_online_booking"));
+  });
+
   it("reports title, description, builder, and legacy issues", () => {
     assert.ok(ids(fixture("no_title")).includes("no_title"));
     assert.ok(ids(fixture("no_meta_description")).includes("no_meta_description"));

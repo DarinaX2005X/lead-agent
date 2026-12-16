@@ -197,6 +197,34 @@ function copyrightYear(clean: string, lowerClean: string, visible: string): numb
   return Number(last[2] || last[1]);
 }
 
+// A number in a review, worked example, price table or order ID is not contact evidence.
+// Require an adjacent invitation to call, or the business's verified listing number.
+function contactNumber(text: string, verified?: string | null): string | null {
+  const known = verified?.replace(/\D/g, "") ?? "";
+  const number = /(?<![\w.])(?:\+\d{1,3}[ .-]?)?\(?\d{1,4}\)?(?:[ .-]?\d){6,13}(?!\w)/g;
+  for (const match of text.matchAll(number)) {
+    const digits = match[0].replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15 || /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+    const i = match.index!;
+    const before = text.slice(Math.max(0, i - 100), i);
+    const after = text.slice(i + match[0].length, i + match[0].length + 50);
+    if (/\b(?:example|sample|demo|fax|order|invoice|case study|e\.g\.)\b[^.!?]{0,65}$/i.test(before) ||
+        /^\s*(?:is (?:plain text|not (?:a |tappable))|cannot be tapped|can't be tapped)/i.test(after)) continue;
+    const same = known.length >= 10 && digits.length >= 10 && known.slice(-10) === digits.slice(-10);
+    const label = /(?:^|[^\p{L}\d])(?:tel(?:ephone)?|phone|mobile|call(?:\s+(?:us|me|our office|now|today))?|reach us|contact us|тел(?:ефон)?|позвоните(?: нам)?)\s*(?:at|on)?\s*[:.\-–—]?\s*$/iu;
+    if (same || label.test(before)) return match[0];
+  }
+  return null;
+}
+
+// An unknown provider, a native booking form or simply no appointment workflow is not a defect.
+// Only flag explicit instructions to arrange appointments offline.
+function offlineAppointments(text: string, links: string): boolean {
+  if (/(?:^|[/?#_.-])(?:book(?:ing|ings)?|reserv(?:e|ations?)|appointments?|schedule)(?:$|[/?#_.&=\s-])/i.test(links) ||
+      /\b(?:book|schedule|reserve)(?: (?:your|an?|the))?(?: (?:appointment|visit|table))? (?:online|now)\b/i.test(text)) return false;
+  return /\b(?:call|phone)(?: us| our office)? (?:today )?to (?:book|schedule|make|arrange|reserve) (?:an? |your )?(?:appointments?|visit|consultation|table|reservation)\b|\b(?:appointments?|reservations?|bookings?) (?:are )?(?:only )?(?:by|via) phone\b/i.test(text);
+}
+
 export function scoreSite(input: SiteInput): SiteSignals {
   const safe: SiteInput = input && typeof input === "object" ? input : { url: "", html: null };
   const url = typeof safe.url === "string" ? safe.url : "";
@@ -270,7 +298,8 @@ export function scoreSite(input: SiteInput): SiteSignals {
       addSignal(signals, "stale_copyright", Math.min(0.85, 0.55 + (Math.min(age, 10) - 3) * 0.30 / 7), `The footer still says © ${year}.`, ["website", "seo"]);
     }
     if (booking) addSignal(signals, "has_online_booking", 0, `A ${booking.name} booking widget was found.`, []);
-    else if (pageComplete) addSignal(signals, "no_online_booking", 0.6, "There is no online booking on the homepage, no booking widget and no booking link.", ["booking"]);
+    else if (pageComplete && offlineAppointments(visible, linked))
+      addSignal(signals, "no_online_booking", 0.6, "The homepage asks visitors to call to book. I found no online booking link.", ["booking"]);
 
     const genericTitle = GENERIC_TITLES.includes(title.toLowerCase());
     if ((!title && headComplete) || genericTitle) {
@@ -293,7 +322,8 @@ export function scoreSite(input: SiteInput): SiteSignals {
     if (legacy) addSignal(signals, "flash_or_legacy", legacy.severity, legacy.evidence, ["website", "seo"]);
 
     const tel = tags.some((t) => t.name === "a" && /^\s{0,10}tel\s{0,3}:/i.test(attrs(t.body).get("href") ?? ""));
-    if (!tel && pageComplete && /\+?\d[\d().\s-]{6,30}\d/.test(visible)) addSignal(signals, "no_click_to_call", 0.4, "The phone number on the page is plain text, so on a phone it cannot be tapped to call.", ["website"]);
+    const phone = !tel && pageComplete ? contactNumber(visible, safe.businessPhone) : null;
+    if (phone) addSignal(signals, "no_click_to_call", 0.4, `The contact number ${phone} appears as text without a tap-to-call link.`, ["website"]);
 
     signals.sort((a, b) => b.severity - a.severity);
     return { url, reachable: true, https, copyrightYear: year, viewportMeta: viewport, bookingProvider: booking?.name ?? null, generator, signals };
