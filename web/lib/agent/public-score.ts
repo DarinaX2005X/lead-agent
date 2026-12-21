@@ -9,6 +9,7 @@ export type ScoreView = {
   reachable: boolean;
   reasons: string[]; // worst first, the same sentences the auditor sends in chat
   note: string | null; // when there is no list: the site did not load, or nothing clear was found
+  strengths: string[]; // what the homepage already does right
   facts: string | null; // load time, builder, booking
 };
 
@@ -17,10 +18,11 @@ const plain = (s: string) => s.replace(/\*\*/g, "").replace(/\\([\\`*_{}[\]()#+!
 
 export function scoreView(a: AuditResult): ScoreView | null {
   if (a.kind !== "audit" || a.score === null || !a.grade || !a.host) return null;
-  // the chat text is: headline, then the list or a note, then the facts line when there is one
+  // the chat text is: headline, then the list or a note, then what it does well, then the facts line
   const parts = a.text.split("\n\n");
   const listed = a.reachable && a.findings.length > 0;
-  const facts = parts[2] ? plain(parts[2]) : null;
+  const tail = parts.slice(2).find((p) => !p.startsWith("What it already does well"));
+  const facts = tail ? plain(tail) : null;
   return {
     host: a.host,
     score: a.score,
@@ -28,6 +30,7 @@ export function scoreView(a: AuditResult): ScoreView | null {
     reachable: a.reachable,
     reasons: listed ? a.findings.map((f) => f.evidence.replace(/[.\s]*$/, ".")) : [],
     note: listed ? null : plain(parts[1] ?? ""),
+    strengths: (a.strengths ?? []).map((x) => plain(x).replace(/[.\s]*$/, ".")),
     facts: facts ? facts.replace(/ in 0\.0 s\b/, " in under 0.1 s").replace(/[.\s]*$/, ".") : null,
   };
 }

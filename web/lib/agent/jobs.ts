@@ -260,6 +260,7 @@ export type AuditResult = {
   score: number | null; // 0-100, higher is healthier
   grade: string | null;
   findings: Finding[];
+  strengths: string[]; // what the homepage already does right, said with the score so it is not only a list of faults
   facts: { https: boolean | null; copyrightYear: number | null; builtForPhones: boolean | null; booking: string | null; generator: string | null; loadMs: number | null };
   image: string | null;
   elapsedMs: number;
@@ -293,7 +294,7 @@ export function normalizeUrl(raw: string): URL | null {
 
 export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditResult> {
   const started = Date.now();
-  const empty = { url: null, finalUrl: null, host: null, reachable: false, score: null, grade: null, findings: [], facts: { https: null, copyrightYear: null, builtForPhones: null, booking: null, generator: null, loadMs: null }, image: null };
+  const empty = { url: null, finalUrl: null, host: null, reachable: false, score: null, grade: null, findings: [], strengths: [], facts: { https: null, copyrightYear: null, builtForPhones: null, booking: null, generator: null, loadMs: null }, image: null };
   const u = normalizeUrl(raw);
   if (!u) return { kind: "clarify", text: `"${raw.slice(0, 80)}" doesn't look like a public website address. Send the full address, like https://example.com.`, ...empty, elapsedMs: Date.now() - started };
   // a site that answers slowly over http but not https still gets read
@@ -313,13 +314,24 @@ export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditRes
   const grade = GRADES.find(([min]) => score >= min)![1];
   const host = hostOf(page.finalUrl || u.href);
   const facts = { https: sig.https, copyrightYear: sig.copyrightYear, builtForPhones: sig.viewportMeta, booking: sig.bookingProvider, generator: sig.generator, loadMs: page.html ? page.ms : null };
+  const year = new Date().getUTCFullYear();
+  const strengths = sig.reachable
+    ? ([
+        sig.https ? "It loads over HTTPS, so browsers show it as secure" : null,
+        sig.viewportMeta ? "It is set up to fit phone screens" : null,
+        page.html && page.ms < 1000 ? "The server answers in under a second" : null,
+        sig.copyrightYear && sig.copyrightYear >= year - 1 ? "The footer shows this year, so the site looks looked after" : null,
+        sig.bookingProvider ? `Visitors can book online through ${md(sig.bookingProvider)}` : null,
+      ].filter(Boolean) as string[])
+    : [];
   const lines = [
     `**${host}: ${score}/100 (${grade})**`,
     !sig.reachable
       ? `The site did not load for me (${page.error === "timeout" ? "no answer within the time limit" : page.error === "dns_failed" ? "the address does not resolve" : page.status ? `HTTP ${page.status}` : "no answer"}). I couldn’t verify what visitors see. Try again before pitching a fix.`
       : findings.length
         ? `What a visitor's browser shows, worst first:\n${findings.map((f) => `- ${f.evidence}.`).join("\n")}`
-        : `I found no clear issue in the homepage HTML. This score covers technical checks only. It doesn’t measure visual design or conversion.`,
+        : `Why ${score}: I found no technical fault in the homepage HTML. This score covers technical checks only. It doesn’t judge how the page looks or how well it sells, which is what a redesign shows.`,
+    strengths.length ? `What it already does well:\n${strengths.map((x) => `- ${x}.`).join("\n")}` : null,
     [
       facts.loadMs !== null ? `The server sent the page in ${(facts.loadMs / 1000).toFixed(1)} s` : null,
       sig.generator ? `built with ${md(sig.generator)}` : null,
@@ -328,7 +340,7 @@ export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditRes
       .filter(Boolean)
       .join(", "),
   ].filter(Boolean);
-  return { kind: "audit", text: lines.join("\n\n"), url: u.href, finalUrl: page.finalUrl, host, reachable: sig.reachable, score, grade, findings, facts, image: sig.reachable ? siteImage(page.finalUrl || u.href, host) : null, elapsedMs: Date.now() - started };
+  return { kind: "audit", text: lines.join("\n\n"), url: u.href, finalUrl: page.finalUrl, host, reachable: sig.reachable, score, grade, findings, strengths, facts, image: sig.reachable ? siteImage(page.finalUrl || u.href, host) : null, elapsedMs: Date.now() - started };
 }
 
 // ---------- studio ----------

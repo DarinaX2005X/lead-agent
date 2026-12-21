@@ -13,6 +13,7 @@ const base: AuditResult = {
   score: 61,
   grade: "C",
   findings: [],
+  strengths: [],
   facts: { https: true, copyrightYear: 2019, builtForPhones: true, booking: null, generator: "Wix", loadMs: 800 },
   image: "https://lead-agent-mu.vercel.app/api/agent/lead-shot?u=x",
   elapsedMs: 900,
@@ -22,7 +23,8 @@ describe("the landing's inline score", () => {
   it("keeps the auditor's reasons and facts as plain text and drops the picture", () => {
     const v = scoreView({
       ...base,
-      text: "**example.com: 61/100 (C)**\n\nWhat a visitor's browser shows, worst first:\n- Footer says 2019.\n\nThe server sent the page in 0.8 s, built with Site\\_Builder",
+      text: "**example.com: 61/100 (C)**\n\nWhat a visitor's browser shows, worst first:\n- Footer says 2019.\n\nWhat it already does well:\n- It loads over HTTPS, so browsers show it as secure.\n\nThe server sent the page in 0.8 s, built with Site\\_Builder",
+      strengths: ["It loads over HTTPS, so browsers show it as secure"],
       findings: [{ id: "stale_copyright", severity: 0.4, evidence: "The footer still says 2019", for: [] }],
     });
     assert.deepEqual(v, {
@@ -32,6 +34,7 @@ describe("the landing's inline score", () => {
       reachable: true,
       reasons: ["The footer still says 2019."],
       note: null,
+      strengths: ["It loads over HTTPS, so browsers show it as secure."],
       facts: "The server sent the page in 0.8 s, built with Site_Builder.",
     });
     assert.ok(!("image" in v!));
