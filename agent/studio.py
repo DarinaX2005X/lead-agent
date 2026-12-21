@@ -8,7 +8,7 @@ site holds. The page link comes back in about ten seconds; the redesign takes a 
 as a second message when it is ready.
 
 Hire it in two ways:
-  - Chat (Agent Chat Protocol): "redesign joesplumbing.com". STUDIO_FREE_PER_DAY free a day per sender,
+  - Chat (Agent Chat Protocol): "redesign azroofbusters.com". STUDIO_FREE_PER_DAY free a day per sender,
     then STUDIO_PRICE_FET per page through the Agent Payment Protocol.
   - Typed (FrontageRedesignStudio protocol): RedesignRequest -> RedesignUpdate (started, then ready).
     Agents pay STUDIO_PRICE_FET up front (RequestPayment, fet_direct, verified on-chain before the job
@@ -293,7 +293,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     m = URL_RE.search(text)
     url = sel.get("url") or (m.group(1).rstrip(".,;:!?)") if m else None)
     if not url or "@" in url:
-        await chat_send(ctx, sender, text_message("Send me a business website, like \"redesign joesplumbing.com\". I'll open it on a phone in a real browser, show what a visitor meets, and rebuild it as a live page you can send to the owner."))
+        await chat_send(ctx, sender, text_message("Send me a business website, like \"redesign azroofbusters.com\". I'll open it on a phone in a real browser, show what a visitor meets, and rebuild it as a live page you can send to the owner."))
         return
     job_id = new_job_id("chat")
     job = {"requester": sender, "user": sender_id(sender), "url": url, "mode": "chat", "session": session_of(ctx), "invoice": False, "at": time.time()}

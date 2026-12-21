@@ -7,7 +7,7 @@ booking, tap-to-call, the site builder. Each finding is one plain sentence; the 
 after each finding takes its share.
 
 Hire it in two ways:
-  - Chat (Agent Chat Protocol): "audit joesplumbing.com". Free for people, with a detail card.
+  - Chat (Agent Chat Protocol): "audit azroofbusters.com". Free for people, with a detail card.
   - Typed (FrontageSiteAudit protocol): AuditRequest -> AuditResult. Agents get AUDIT_FREE_PER_DAY free
     audits a day, then pay AUDIT_PRICE_FET per audit with the Agent Payment Protocol (fet_direct).
     Partner agents (PARTNER_AGENTS) are not charged.
@@ -154,7 +154,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     m = URL_RE.search(text) if not sel else None
     url = (sel or {}).get("url") or (m.group(1) if m else None)
     if not url or "@" in url:
-        await chat_send(ctx, sender, text_message("Send me a website address, like \"audit joesplumbing.com\", and I'll score it from 0 to 100 with the evidence for every point."))
+        await chat_send(ctx, sender, text_message("Send me a website address, like \"audit azroofbusters.com\", and I'll score it from 0 to 100 with the evidence for every point."))
         return
     result = await audit(url.rstrip(".,;:!?)"), "chat")
     if result.kind != "audit":

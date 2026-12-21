@@ -145,7 +145,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
         const near = await fromClosest(senderId, sessionId, plan.kinds[0]?.label ?? job.niche, plan.cities[0] ?? job.city, job.offer, job.count ?? 6, started, o.leads.length);
         if (near) return near;
         if (!o.leads.length && (o.basicShare ?? 0) > 0.5)
-          return none("leads", `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(o.niche)} in ${md(o.city)}. They don't say which businesses have a website, and none of the sites I could find by name shows something worth a pitch. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign joesplumbing.com".`, started);
+          return none("leads", `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(o.niche)} in ${md(o.city)}. They don't say which businesses have a website, and none of the sites I could find by name shows something worth a pitch. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign azroofbusters.com".`, started);
       }
       return fromOutcome(o, false, started);
     }
@@ -202,7 +202,7 @@ export async function scoutJob(senderId: string, job: ScoutJob, deadline: number
     if ((!o.leads.length || s.filter === "no_website") && (o.basicShare ?? 0) > 0.5)
       return none(
         "leads",
-        `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(s.niche)} in ${md(s.city)}. They don't say which businesses have a website${o.leads.length ? "" : ", and none of the sites I could find by name shows something worth a pitch"}. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign joesplumbing.com".`,
+        `Today's detailed Google lookups are used up (Frontage stays inside Google's free allowance), so I could only read the basic listings for ${md(s.niche)} in ${md(s.city)}. They don't say which businesses have a website${o.leads.length ? "" : ", and none of the sites I could find by name shows something worth a pitch"}. Full searches open again tomorrow. Meanwhile, scoring a website and making its proof page need no lookup, so you can paste any address, like "redesign azroofbusters.com".`,
         started,
       );
     if (s.filter && o.leads.length) return filtered(senderId, s.filter, started, note);
@@ -230,7 +230,7 @@ async function fromClosest(senderId: string, sessionId: string | undefined, nich
   const head = have
     ? `A fresh search found only ${have} today (Frontage stays inside Google's free allowance, and today's detailed lookups are spent), so here is ${same ? "the same search" : "the closest one"} from ${whenSaid(m.searched_at)}: ${md(m.niche)} in ${md(m.city)}.`
     : `Today's Google Maps lookups are used up (Frontage stays inside Google's free allowance), so here is ${same ? "this search as I ran it" : "the closest search I ran"} ${whenSaid(m.searched_at)}: ${md(m.niche)} in ${md(m.city)}. New searches open again tomorrow.`;
-  const tail = `\n\nScoring a website and making its proof page need no lookup, so you can still paste any address, like "redesign joesplumbing.com".`;
+  const tail = `\n\nScoring a website and making its proof page need no lookup, so you can still paste any address, like "redesign azroofbusters.com".`;
   return { ...fromOutcome(o, false, started), text: `${head}\n\n${formatLeads(o, false)}${tail}` };
 }
 
@@ -424,9 +424,29 @@ const studioNone = (kind: AgentReply["kind"], text: string, started: number): St
   elapsedMs: Date.now() - started,
 });
 
+// A domain parking page ("this domain is for sale") has no business behind it, so there is nothing to redesign.
+const PARKED = /parked domain|domain is parked|domain parked|buy this domain|domain (?:is )?for sale|afternic|hugedomains|sedo\.com|dan\.com\/buy/;
+async function parkedHost(raw: string): Promise<string | null> {
+  const u = normalizeUrl(raw);
+  if (!u) return null;
+  let page = await fetchPage(u.href, { timeoutMs: 4000, maxBytes: 300_000 }).catch(() => null);
+  if (!page?.html) return null;
+  // parking services answer with an empty page that moves the browser on by script ("/lander"): follow it once
+  const hop = page.html.length < 3000 ? page.html.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/) : null;
+  if (hop) {
+    if (/^\/lander\b/.test(hop[1])) return hostOf(page.finalUrl || u.href);
+    const next = await fetchPage(new URL(hop[1], page.finalUrl || u.href).href, { timeoutMs: 4000, maxBytes: 300_000 }).catch(() => null);
+    if (next?.html) page = next;
+  }
+  const text = (page.html ?? "").slice(0, 40_000).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase();
+  return PARKED.test(text.slice(0, 3000)) ? hostOf(page.finalUrl || u.href) : null;
+}
+
 export async function studioStart(senderId: string, what: { url: string } | { target: PitchTarget }, deadline: number): Promise<StudioResult> {
   const started = Date.now();
   try {
+    const parked = "url" in what ? await parkedHost(what.url) : null;
+    if (parked) return studioNone("clarify", `${md(parked)} is a parked domain that is up for sale, so there is no business behind it to redesign. Send the website of a real business, like azroofbusters.com.`, started);
     const [o, me] = await Promise.all(["url" in what ? startUrlPitch(senderId, what.url, deadline) : startPitch(senderId, what.target, deadline), getSigner(senderId)]);
     if (o.kind === "bad_url") return studioNone("clarify", `"${"url" in what ? what.url : ""}" doesn't look like a public website address I can open. Paste the full address, like https://example.com.`, started);
     if (o.kind === "no_place") return studioNone("error", "Google Maps did not give me that business's details just now. Please say the same thing again in a moment.", started);

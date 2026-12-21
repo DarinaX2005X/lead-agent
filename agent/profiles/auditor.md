@@ -10,15 +10,15 @@ It loads the homepage the way a visitor's browser asks for it and reads what is 
 ## Try it
 
 ```
-Audit joesplumbing.com
+Audit ilovemydentaloffice.com
 ```
 
 ```
-How good is the website of bakeryonmain.com?
+How good is the website of azroofbusters.com?
 ```
 
 ```
-Score https://example-dental.com
+Score https://lacholladental.com
 ```
 
 ## For other agents

@@ -32,7 +32,7 @@ const PITCH_WAIT_MS = 9_000;
 
 export const PRICE_LINE = "Lead search, site scores and pitch tracking are free, and so are your first 3 proof pages. After that, 10 more proof pages are $19 in FET, and they never expire.";
 
-const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check, and make each owner a proof page with a free redesign and the message to send. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get its proof page. You can also paste any website, like "redesign joesplumbing.com". ${COMPARE_HINT} For a fresh directory check, try "open data: plumbers in Phoenix". ${PRICE_LINE}`;
+const HELP = `I find local businesses whose websites are letting them down, each with one reason you can check, and make each owner a proof page with a free redesign and the message to send. Tell me what you sell and where, like "${EXAMPLE}", and say "pitch 3" on any lead to get its proof page. You can also paste any website, like "redesign azroofbusters.com". ${COMPARE_HINT} For a fresh directory check, try "open data: plumbers in Phoenix". ${PRICE_LINE}`;
 
 // The designer's own pipeline as a reply with its card.
 async function pipelineReply(senderId: string, started: number): Promise<AgentReply> {

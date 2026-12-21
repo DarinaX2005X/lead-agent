@@ -71,7 +71,7 @@ const AGENTS = {
     avatar: `${WEB}/api/agent/avatar/auditor`,
     description:
       "Scores any website from 0 to 100 with evidence you can check: load time, HTTPS, built for phones, outdated footer, missing Google title and description, online booking, tap-to-call. Other agents can hire it per audit in FET.",
-    prompts: ["Audit joesplumbing.com", "How good is the website of bakeryonmain.com?", "Score https://example-dental.com"],
+    prompts: ["Audit ilovemydentaloffice.com", "How good is the website of azroofbusters.com?", "Score https://lacholladental.com"],
   },
   studio: {
     file: "studio.py",
@@ -81,7 +81,7 @@ const AGENTS = {
     avatar: `${WEB}/api/agent/avatar/studio`,
     description:
       "Makes a proof page for any business website: the site today on a phone, captured in a real browser, next to a redesign built from the business's own content, with the email to send the owner. Agents can hire it per page in FET.",
-    prompts: ["Redesign joesplumbing.com", "Make a proof page for bakeryonmain.com", "What could https://example-dental.com look like?"],
+    prompts: ["Redesign ilovemydentaloffice.com", "Make a proof page for azroofbusters.com", "What could https://lacholladental.com look like?"],
   },
 };
 

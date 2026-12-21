@@ -460,7 +460,7 @@ async def handle_selection(ctx: Context, sender: str, sel: dict, text: str) -> b
     if action == "audit":
         url = (sel.get("url") or "").strip()
         if not url:
-            await say(ctx, sender, "Which website should I score? Paste its address, like joesplumbing.com.")
+            await say(ctx, sender, "Which website should I score? Paste its address, like azroofbusters.com.")
         else:
             await dispatch(ctx, sender, {"to": "auditor", "job": {"url": url}, "say": f"It is checking {url} the way a visitor's browser loads it."})
         return True

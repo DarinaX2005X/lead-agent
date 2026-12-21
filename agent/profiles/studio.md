@@ -10,15 +10,15 @@ It opens the site on a phone-sized screen in a real Chrome browser running in a 
 ## Try it
 
 ```
-Redesign joesplumbing.com
+Redesign ilovemydentaloffice.com
 ```
 
 ```
-Make a proof page for bakeryonmain.com
+Make a proof page for azroofbusters.com
 ```
 
 ```
-What could https://example-dental.com look like?
+What could https://lacholladental.com look like?
 ```
 
 ## For other agents
