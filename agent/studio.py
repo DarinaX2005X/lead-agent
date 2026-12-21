@@ -110,7 +110,9 @@ async def start_job(ctx: Context, job_id: str, job: dict) -> None:
         body["target"] = json.loads(job.get("target_json") or "{}")
     try:
         r = await brain_async("/api/agent/studio", body, timeout=15, retries=1)
-    except BrainError:
+    except BrainError as e:
+        base = secret("BRAIN_BASE")
+        ctx.logger.warning(f"job {job_id}: web API call failed: {e} (BRAIN_BASE set={bool(base)} host={base.split('/')[2] if base.count('/') >= 2 else base!r}, token set={bool(secret('AGENT_API_TOKEN'))})")
         r = {"kind": "error", "text": "My browser service did not answer just now. Please send the same request again in a moment."}
     u = update_of(job_id, r, "started" if r.get("slug") else "failed")
     ctx.logger.info(f"job {job_id} {u.stage} slug={u.slug} design={r.get('design')} reused={u.reused}")

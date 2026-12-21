@@ -36,7 +36,7 @@ import requests
 from cosmpy.aerial.client import LedgerClient, NetworkConfig
 from uagents_core.contrib.protocols.payment import CommitPayment, Funds, RequestPayment
 
-from common import secret
+from common import clean_ca_env, secret
 
 ATTO = 10**18
 ADDRESS_RE = re.compile(r"^fetch1[02-9ac-hj-np-z]{38}$")
@@ -91,6 +91,7 @@ def _fetch_rate() -> Optional[float]:
     ]
     for url, pick in sources:
         try:
+            clean_ca_env()
             v = float(pick(requests.get(url, timeout=4).json()))
             if 0.0001 < v < 1000:
                 return v
@@ -288,6 +289,7 @@ def fetch_tx(tx_hash: str, net: str) -> Optional[dict]:
             pass
         for base in LCD[net]:
             try:
+                clean_ca_env()
                 r = requests.get(f"{base}/cosmos/tx/v1beta1/txs/{tx_hash}", timeout=6)
                 if r.status_code == 200:
                     parsed = parse_lcd_tx(r.json())

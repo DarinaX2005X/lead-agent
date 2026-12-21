@@ -205,6 +205,7 @@ def _post_ping(sender: str) -> None:
     project_id, ingest_key = secret("MS_PROJECT_ID"), secret("MS_INGEST_KEY")
     if not (project_id and ingest_key and sender):
         return
+    clean_ca_env()
     digest = hmac.new(ingest_key.encode(), f"{project_id}:fetch:{sender}".encode(), "sha256").hexdigest()
     try:
         requests.post(
@@ -234,8 +235,22 @@ class BrainError(Exception):
     pass
 
 
+def clean_ca_env() -> None:
+    """The hosted runtime can point REQUESTS_CA_BUNDLE (or its kin) at a temporary .pem that a long-running
+    worker has since lost; every HTTPS call then fails before it leaves. A bundle path that no longer exists
+    is dropped, so requests falls back to its own certifi bundle."""
+    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+        path = os.environ.get(name)
+        if path and not os.path.exists(path):
+            os.environ.pop(name, None)
+
+
+clean_ca_env()
+
+
 def brain(path: str, body: dict, timeout: float = 16.0, retries: int = 1) -> dict:
     """POST to the Frontage web API. One retry on a network error or a 5xx; a 4xx is not retried."""
+    clean_ca_env()
     base, token = secret("BRAIN_BASE").rstrip("/"), secret("AGENT_API_TOKEN")
     if not base or not token:
         raise BrainError("not_configured")
@@ -256,7 +271,7 @@ def brain(path: str, body: dict, timeout: float = 16.0, retries: int = 1) -> dic
             last = "timeout"
             break
         except Exception as e:  # connection reset, DNS hiccup
-            last = type(e).__name__
+            last = f"{type(e).__name__}: {str(e)[:160]}"
         time.sleep(0.4 * (attempt + 1))
     raise BrainError(last)
 
@@ -266,6 +281,7 @@ async def brain_async(path: str, body: dict, timeout: float = 16.0, retries: int
 
 
 def brain_get(path: str, timeout: float = 6.0) -> dict:
+    clean_ca_env()
     base = secret("BRAIN_BASE").rstrip("/")
     r = requests.get(f"{base}{path}", timeout=timeout)
     r.raise_for_status()
