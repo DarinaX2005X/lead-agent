@@ -1,31 +1,106 @@
 "use client";
 
-import { useId, useState } from "react";
-import { ButtonLink } from "@/components/ui/Button";
+import { useId, useState, type FormEvent } from "react";
+import { Button, ButtonLink, TextLink } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { CopyRequest } from "./CopyRequest";
 import { AGENT_URL, AUDITOR_URL, VOTE_URL } from "./config";
-import { auditRequest } from "./audit-request";
+import { publicHomepage } from "@/lib/site/homepage";
+import type { ScoreView } from "@/lib/agent/public-score";
+
+type Scoring = { state: "idle" } | { state: "loading"; host: string } | { state: "done"; result: ScoreView } | { state: "error"; message: string };
+
+const ERRORS: Record<string, string> = {
+  invalid_url: "Enter a public website address like example.com.",
+  not_public: "That address isn't a public website, so it can't be opened from here.",
+  ip_limit: "You've scored 5 sites here today, which is the limit for this page.",
+  day_limit: "This page has scored as many sites as it can for today.",
+};
+
+async function fetchScore(url: string): Promise<{ result: ScoreView } | { message: string }> {
+  try {
+    const res = await fetch("/api/score", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && typeof data.score === "number") return { result: data as ScoreView };
+    const known = data && typeof data.error === "string" ? ERRORS[data.error] : undefined;
+    if (known && (data.error === "ip_limit" || data.error === "day_limit")) return { message: known + " Site Auditor in ASI:One can keep scoring." };
+    return { message: known ?? "The score didn't come back this time. Try again in a minute." };
+  } catch {
+    return { message: "The score didn't come back. Check your connection and try again." };
+  }
+}
+
+function Score({ result }: { result: ScoreView }) {
+  return (
+    <article className="lp-score ft-sheet" aria-label={`${result.host} scored ${result.score} out of 100`}>
+      <header className="lp-score__head">
+        <p className="ft-label ft-quiet lp-score__host">{result.host}</p>
+        <p className="lp-score__figure">
+          <span className="ft-figure">{result.score}</span>
+          <span className="ft-body ft-quiet">out of 100</span>
+          <span className="lp-score__grade ft-label">Grade {result.grade}</span>
+        </p>
+      </header>
+      {result.reasons.length ? (
+        <>
+          <p className="ft-label">What a visitor&apos;s browser shows, worst first</p>
+          <ol className="lp-score__reasons">
+            {result.reasons.map((r, i) => (
+              <li key={r}>
+                <span className="ft-tag" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <p className="ft-body">{r}</p>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : result.note ? (
+        <p className="ft-body">{result.note}</p>
+      ) : null}
+      {result.facts ? <p className="ft-small ft-quiet">{result.facts}</p> : null}
+    </article>
+  );
+}
 
 export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
   const [mode, setMode] = useState<0 | 1>(0);
   const [site, setSite] = useState(host ?? "");
   const [blurred, setBlurred] = useState(false);
+  const [scoring, setScoring] = useState<Scoring>({ state: "idle" });
   const hint = useId();
   const audit = mode === 1;
-  const request = auditRequest(site);
-  const invalid = blurred && !request;
+  const origin = publicHomepage(site);
+  const invalid = blurred && !origin;
+  const loading = scoring.state === "loading";
+  const scored = audit && scoring.state === "done";
+
+  async function score(event: FormEvent) {
+    event.preventDefault();
+    if (loading) return;
+    if (!origin) {
+      setBlurred(true);
+      return;
+    }
+    setScoring({ state: "loading", host: new URL(origin).hostname });
+    const out = await fetchScore(origin);
+    setScoring("result" in out ? { state: "done", result: out.result } : { state: "error", message: out.message });
+  }
 
   return (
     <div className="lp-hero__act">
       <Switch label="Choose a first message" options={["Find leads", "Score a site"]} value={mode} onChange={setMode} />
       {audit ? (
-        <div className="lp-site">
-          <label className="ft-label">
+        <form className="lp-site" onSubmit={score} noValidate>
+          <label className="ft-label" htmlFor={`${hint}-site`}>
             Website to score
+          </label>
+          <div className="lp-site__row">
             <input
+              id={`${hint}-site`}
               className="ft-body"
               inputMode="url"
+              enterKeyHint="go"
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
@@ -40,18 +115,39 @@ export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
                 setSite(event.target.value);
               }}
             />
-          </label>
-          <p className="ft-small ft-quiet" id={hint} role="status">
-            {invalid ? "Enter a public website address like example.com." : "Get a homepage score out of 100 with the reasons. No lead search needed."}
-          </p>
-          {request ? <CopyRequest key={request} text={request} /> : null}
-        </div>
+            <Button type="submit" variant={scored ? "plain" : "paint"} pending={loading} className="lp-site__go">
+              Score it
+            </Button>
+          </div>
+          <div className="lp-site__out" role="status" aria-live="polite">
+            {invalid ? (
+              <p className="ft-small lp-site__error" id={hint}>
+                Enter a public website address like example.com.
+              </p>
+            ) : scoring.state === "loading" ? (
+              <p className="ft-small lp-site__wait" id={hint}>
+                <span className="lp-site__dot" aria-hidden="true" />
+                Opening {scoring.host} the way a visitor&apos;s browser does and reading its homepage. This takes up to 15 seconds.
+              </p>
+            ) : scoring.state === "error" ? (
+              <p className="ft-small lp-site__error" id={hint}>
+                {scoring.message}
+              </p>
+            ) : scoring.state === "done" ? null : (
+              <p className="ft-small ft-quiet" id={hint}>
+                Get a homepage score out of 100 with the reasons, right here.
+              </p>
+            )}
+            {scoring.state === "done" ? <Score result={scoring.result} /> : null}
+          </div>
+        </form>
       ) : (
         <CopyRequest />
       )}
+      {scored ? <p className="ft-body lp-site__next">Frontage in ASI:One finds local businesses with sites like this one and makes each owner a proof page.</p> : null}
       <div className="lp-hero__go">
-        <ButtonLink href={audit ? AUDITOR_URL : AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go">
-          {audit ? "Open Site Auditor in ASI:One" : "Open Frontage in ASI:One"}
+        <ButtonLink href={AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go" variant={audit && !scored ? "plain" : "paint"}>
+          {scored ? "Find businesses like this in ASI:One" : "Open Frontage in ASI:One"}
         </ButtonLink>
         <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" className="lp-vote-btn">
           Vote for Frontage
@@ -63,7 +159,17 @@ export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
         ) : null}
       </div>
       <p className="ft-small ft-quiet">
-        {audit && !request ? "You can also paste a website directly in chat." : "Copy the message and paste it in chat after a free ASI:One sign-in."}
+        {audit ? (
+          <>
+            Scoring here is free for 5 sites a day. To score more, send the address to{" "}
+            <TextLink href={AUDITOR_URL} target="_blank" rel="noopener noreferrer">
+              Site Auditor in ASI:One
+            </TextLink>
+            .
+          </>
+        ) : (
+          "Copy the message and paste it in chat after a free ASI:One sign-in."
+        )}
         <br />
         Lead searches, site scores and your first 3 proof pages are free. Then 10 more pages cost $19 in FET.
       </p>

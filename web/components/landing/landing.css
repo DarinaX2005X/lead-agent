@@ -84,6 +84,38 @@
 .lp-site .lp-ask__bubble { overflow-wrap: anywhere; min-width: 0; }
 .lp-hero__go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-1); }
 
+/* the inline score: the field and its button on one line, then the auditor's answer on a paper sheet */
+.lp-site { max-width: 560px; }
+.lp-site__row { display: flex; gap: var(--s-3); min-width: 0; }
+.lp-site__row input { flex: 1; width: 100%; }
+.lp-site__go { flex: none; }
+.lp-site__out { display: grid; gap: var(--s-4); min-width: 0; }
+.lp-site__error { color: var(--fail); }
+.lp-site__wait { display: flex; align-items: baseline; gap: var(--s-2); color: var(--text); }
+.lp-site__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--yellow); transform: translateY(1px); animation: ft-blink 1.2s var(--ease-light) infinite; }
+.lp-site__next { max-width: 560px; }
+.lp-score {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  border-radius: var(--r-board);
+  box-shadow: var(--shadow-lift);
+  animation: lp-score-in var(--t-pop) var(--ease-out) both;
+}
+@keyframes lp-score-in { from { opacity: 0; transform: translateY(8px); } }
+.lp-score__head { display: grid; gap: var(--s-1); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
+.lp-score__host { overflow-wrap: anywhere; }
+.lp-score__figure { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); }
+.lp-score__figure .ft-figure { font-size: clamp(56px, 6vw, 72px); line-height: 0.9; color: var(--ink); }
+.lp-score__grade { align-self: center; padding: var(--s-1) var(--s-3); border-radius: var(--r-tag); background: var(--ink); color: var(--paper); }
+.lp-score__reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.lp-score__reasons li { display: grid; grid-template-columns: 28px 1fr; gap: var(--s-3); align-items: start; }
+.lp-score__reasons .ft-body { text-wrap: pretty; }
+@media (prefers-reduced-motion: reduce) {
+  .lp-site__dot,
+  .lp-score { animation: none; }
+}
+
 .lp-hero__pair { grid-column: 7 / 13; position: relative; min-height: 560px; }
 .lp-hero__today,
 .lp-hero__could { position: absolute; transition: transform var(--t-light) var(--ease-out); }
