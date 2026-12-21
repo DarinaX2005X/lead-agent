@@ -77,7 +77,7 @@ const AGENTS = {
     file: "studio.py",
     addressVar: "STUDIO_ADDRESS",
     name: "Frontage Studio",
-    handle: "frontage-studio",
+    handle: process.env.STUDIO_HANDLE || "frontage-studio",
     avatar: `${WEB}/api/agent/avatar/studio`,
     description:
       "Makes a proof page for any business website: the site today on a phone, captured in a real browser, next to a redesign built from the business's own content, with the email to send the owner. Agents can hire it per page in FET.",
