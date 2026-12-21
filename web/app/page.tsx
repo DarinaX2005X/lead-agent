@@ -7,6 +7,7 @@ import { loadLanding } from "@/components/landing/data";
 import { Header } from "@/components/landing/Header";
 import { Hero } from "@/components/landing/Hero";
 import { Talk } from "@/components/landing/Talk";
+import { ScoreSite } from "@/components/landing/FirstRequest";
 import { Scan } from "@/components/landing/Scan";
 import { Proofs } from "@/components/landing/Proofs";
 import { Owner } from "@/components/landing/Owner";
@@ -49,8 +50,20 @@ export default async function Home() {
       <Header />
       <main>
         <Hero proof={data.hero} />
-        {data.search && data.hero && data.search.leads.length ? <Talk search={data.search} hero={data.hero} /> : null}
-        {!data.search?.leads.length ? <span id="how" /> : null}
+        {data.search && data.hero && data.search.leads.length ? (
+          <Talk search={data.search} hero={data.hero}>
+            <ScoreSite host={data.hero.host} />
+          </Talk>
+        ) : (
+          <section className="lp-talk" aria-label="Score a site">
+            <span id="how" />
+            <div className="lp-talk__sheet ft-sheet">
+              <div className="lp-wrap">
+                <ScoreSite host={data.hero?.host} />
+              </div>
+            </div>
+          </section>
+        )}
         {data.hero ? <Scan proof={data.hero} /> : null}
         <Proofs proofs={data.proofs} />
         <Owner business={data.hero?.name ?? "a local business"} />

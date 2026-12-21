@@ -19,7 +19,7 @@ export function Hero({ proof }: { proof: LandingProof | null }) {
         <div className="lp-hero__words">
           <p className="ft-sign-m lp-hero__line">Find the local businesses that need your work, and show each owner what their site could be</p>
           <p className="ft-body-l ft-quiet">An ASI:One agent for freelance web designers.</p>
-          <FirstRequest host={proof?.host} slug={proof?.slug} />
+          <FirstRequest slug={proof?.slug} />
         </div>
         {proof?.shot ? (
           <div className="lp-hero__pair">

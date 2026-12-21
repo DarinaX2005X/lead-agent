@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 import { Button, ButtonLink, TextLink } from "@/components/ui/Button";
-import { Switch } from "@/components/ui/Switch";
+import { Icon } from "@/components/ui/Icon";
 import { CopyRequest } from "./CopyRequest";
 import { AGENT_URL, AUDITOR_URL, VOTE_URL } from "./config";
 import { publicHomepage } from "@/lib/site/homepage";
@@ -58,22 +58,63 @@ function Score({ result }: { result: ScoreView }) {
       ) : result.note ? (
         <p className="ft-body">{result.note}</p>
       ) : null}
+      {result.strengths?.length ? (
+        <div className="lp-score__good">
+          <p className="ft-label">What it already does well</p>
+          <ul className="lp-score__strengths">
+            {result.strengths.map((s) => (
+              <li key={s}>
+                <Icon name="check" aria-hidden="true" />
+                <p className="ft-body">{s}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {result.facts ? <p className="ft-small ft-quiet">{result.facts}</p> : null}
     </article>
   );
 }
 
-export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
-  const [mode, setMode] = useState<0 | 1>(0);
+
+// The opening's action: the first message to paste in ASI:One, the way in and the vote.
+export function FirstRequest({ slug }: { slug?: string }) {
+  return (
+    <div className="lp-hero__act">
+      <CopyRequest />
+      <div className="lp-hero__go">
+        <ButtonLink href={AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go">
+          Open Frontage in ASI:One
+        </ButtonLink>
+        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="plain" className="lp-vote-btn">
+          Vote for Frontage
+        </ButtonLink>
+        {slug ? (
+          <ButtonLink href={`/p/${slug}`} variant="quiet" className="lp-hero__see">
+            See a real proof page
+          </ButtonLink>
+        ) : null}
+      </div>
+      <p className="ft-small ft-quiet">
+        Copy the message and paste it in chat after a free ASI:One sign-in.
+        <br />
+        Lead searches, site scores and your first 3 proof pages are free. Then 10 more pages cost $19 in FET.
+      </p>
+    </div>
+  );
+}
+
+// "Score a site": the Site Auditor's check right on the page, at the top of the paper sheet under the opening.
+// The words stand on the left; the field, and then the score, on the right.
+export function ScoreSite({ host }: { host?: string }) {
   const [site, setSite] = useState(host ?? "");
   const [blurred, setBlurred] = useState(false);
   const [scoring, setScoring] = useState<Scoring>({ state: "idle" });
   const hint = useId();
-  const audit = mode === 1;
   const origin = publicHomepage(site);
   const invalid = blurred && !origin;
   const loading = scoring.state === "loading";
-  const scored = audit && scoring.state === "done";
+  const scored = scoring.state === "done";
 
   async function score(event: FormEvent) {
     event.preventDefault();
@@ -88,91 +129,77 @@ export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
   }
 
   return (
-    <div className="lp-hero__act">
-      <Switch label="Choose a first message" options={["Find leads", "Score a site"]} value={mode} onChange={setMode} />
-      {audit ? (
-        <form className="lp-site" onSubmit={score} noValidate>
-          <label className="ft-label" htmlFor={`${hint}-site`}>
-            Website to score
-          </label>
-          <div className="lp-site__row">
-            <input
-              id={`${hint}-site`}
-              className="ft-body"
-              inputMode="url"
-              enterKeyHint="go"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={site}
-              placeholder="example.com"
-              aria-describedby={hint}
-              aria-invalid={invalid}
-              onFocus={(event) => event.currentTarget.select()}
-              onBlur={() => setBlurred(true)}
-              onChange={(event) => {
-                setBlurred(false);
-                setSite(event.target.value);
-              }}
-            />
-            <Button type="submit" variant={scored ? "plain" : "paint"} pending={loading} className="lp-site__go">
-              Score it
-            </Button>
-          </div>
-          <div className="lp-site__out" role="status" aria-live="polite">
-            {invalid ? (
-              <p className="ft-small lp-site__error" id={hint}>
-                Enter a public website address like example.com.
-              </p>
-            ) : scoring.state === "loading" ? (
-              <p className="ft-small lp-site__wait" id={hint}>
-                <span className="lp-site__dot" aria-hidden="true" />
-                Opening {scoring.host} the way a visitor&apos;s browser does and reading its homepage. This takes up to 15 seconds.
-              </p>
-            ) : scoring.state === "error" ? (
-              <p className="ft-small lp-site__error" id={hint}>
-                {scoring.message}
-              </p>
-            ) : scoring.state === "done" ? null : (
-              <p className="ft-small ft-quiet" id={hint}>
-                Get a homepage score out of 100 with the reasons, right here.
-              </p>
-            )}
-            {scoring.state === "done" ? <Score result={scoring.result} /> : null}
-          </div>
-        </form>
-      ) : (
-        <CopyRequest />
-      )}
-      {scored ? <p className="ft-body lp-site__next">Frontage in ASI:One finds local businesses with sites like this one and makes each owner a proof page.</p> : null}
-      <div className="lp-hero__go">
-        <ButtonLink href={AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go" variant={audit && !scored ? "plain" : "paint"}>
-          {scored ? "Find businesses like this in ASI:One" : "Open Frontage in ASI:One"}
-        </ButtonLink>
-        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" className="lp-vote-btn">
-          Vote for Frontage
-        </ButtonLink>
-        {slug ? (
-          <ButtonLink href={`/p/${slug}`} variant="quiet" className="lp-hero__see">
-            See a real proof page
-          </ButtonLink>
-        ) : null}
+    <div className="lp-scorer" id="score">
+      <div className="lp-scorer__words">
+        <h2 className="ft-sign-m" id="lp-score-title">
+          Score any business site before you pitch it
+        </h2>
+        <p className="ft-body-l ft-quiet">
+          Frontage opens the homepage the way a visitor&apos;s browser does and gives it a score out of 100, with the faults worst first and what it already does
+          well.
+        </p>
+        <p className="ft-small ft-quiet">
+          Scoring here is free for 5 sites a day. To score more, send the address to{" "}
+          <TextLink href={AUDITOR_URL} target="_blank" rel="noopener noreferrer">
+            Site Auditor in ASI:One
+          </TextLink>
+          .
+        </p>
       </div>
-      <p className="ft-small ft-quiet">
-        {audit ? (
-          <>
-            Scoring here is free for 5 sites a day. To score more, send the address to{" "}
-            <TextLink href={AUDITOR_URL} target="_blank" rel="noopener noreferrer">
-              Site Auditor in ASI:One
-            </TextLink>
-            .
-          </>
-        ) : (
-          "Copy the message and paste it in chat after a free ASI:One sign-in."
-        )}
-        <br />
-        Lead searches, site scores and your first 3 proof pages are free. Then 10 more pages cost $19 in FET.
-      </p>
+      <form className="lp-site" onSubmit={score} noValidate aria-labelledby="lp-score-title">
+        <label className="ft-label" htmlFor={`${hint}-site`}>
+          Website to score
+        </label>
+        <div className="lp-site__row">
+          <input
+            id={`${hint}-site`}
+            className="ft-body"
+            inputMode="url"
+            enterKeyHint="go"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={site}
+            placeholder="example.com"
+            aria-describedby={hint}
+            aria-invalid={invalid}
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={() => setBlurred(true)}
+            onChange={(event) => {
+              setBlurred(false);
+              setSite(event.target.value);
+            }}
+          />
+          <Button type="submit" variant={scored ? "plain" : "paint"} pending={loading} className="lp-site__go">
+            Score it
+          </Button>
+        </div>
+        <div className="lp-site__out" role="status" aria-live="polite">
+          {invalid ? (
+            <p className="ft-small lp-site__error" id={hint}>
+              Enter a public website address like example.com.
+            </p>
+          ) : scoring.state === "loading" ? (
+            <p className="ft-small lp-site__wait" id={hint}>
+              <span className="lp-site__dot" aria-hidden="true" />
+              Opening {scoring.host} the way a visitor&apos;s browser does and reading its homepage. This takes up to 15 seconds.
+            </p>
+          ) : scoring.state === "error" ? (
+            <p className="ft-small lp-site__error" id={hint}>
+              {scoring.message}
+            </p>
+          ) : null}
+          {scoring.state === "done" ? <Score result={scoring.result} /> : null}
+        </div>
+        {scored ? (
+          <div className="lp-site__next">
+            <p className="ft-body">Frontage in ASI:One finds local businesses with sites like this one and makes each owner a proof page.</p>
+            <ButtonLink href={AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go">
+              Find businesses like this in ASI:One
+            </ButtonLink>
+          </div>
+        ) : null}
+      </form>
     </div>
   );
 }

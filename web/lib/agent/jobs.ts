@@ -333,7 +333,7 @@ export async function auditSite(raw: string, timeoutMs = 6000): Promise<AuditRes
         : `Why ${score}: I found no technical fault in the homepage HTML. This score covers technical checks only. It doesn’t judge how the page looks or how well it sells, which is what a redesign shows.`,
     strengths.length ? `What it already does well:\n${strengths.map((x) => `- ${x}.`).join("\n")}` : null,
     [
-      facts.loadMs !== null ? `The server sent the page in ${(facts.loadMs / 1000).toFixed(1)} s` : null,
+      facts.loadMs !== null ? `The server sent the page in ${facts.loadMs < 100 ? "under 0.1" : (facts.loadMs / 1000).toFixed(1)} s` : null,
       sig.generator ? `built with ${md(sig.generator)}` : null,
       sig.bookingProvider ? `online booking through ${sig.bookingProvider}` : sig.reachable && sig.signals.some((x) => x.id === "no_online_booking") ? "the homepage asks visitors to call to book" : null,
     ]

@@ -21,7 +21,7 @@ export function Closing() {
             <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" className="lp-go">
               Open Frontage in ASI:One
             </ButtonLink>
-            <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" className="lp-vote-btn">
+            <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="plain" className="lp-vote-btn">
               Vote for Frontage
             </ButtonLink>
           </div>

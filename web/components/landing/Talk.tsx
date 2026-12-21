@@ -28,7 +28,7 @@ function You({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function Talk({ search, hero }: { search: NonNullable<LandingData["search"]>; hero: LandingProof }) {
+export function Talk({ search, hero, children }: { search: NonNullable<LandingData["search"]>; hero: LandingProof; children?: React.ReactNode }) {
   const n = search.heroN ?? 3;
   const picked = search.leads.find((l) => l.n === n);
   const top = hero.finding;
@@ -36,6 +36,7 @@ export function Talk({ search, hero }: { search: NonNullable<LandingData["search
     <section className="lp-talk" id="how" aria-labelledby="lp-talk-title">
       <div className="lp-talk__sheet ft-sheet">
         <div className="lp-wrap">
+          {children}
           <header className="lp-talk__head">
             <h2 className="ft-sign-l" id="lp-talk-title">
               You say what you sell and where, and it finds who needs it

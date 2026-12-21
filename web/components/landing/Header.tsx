@@ -23,7 +23,7 @@ export function Header({ current, solid }: { current?: "work"; solid?: boolean }
             Redesigns
           </ButtonLink>
         </nav>
-        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" size="s" className="lp-vote-btn lp-head__vote">
+        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" size="s" variant="plain" className="lp-vote-btn lp-head__vote">
           Vote for Frontage
         </ButtonLink>
         <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" size="s" className="lp-head__go">
