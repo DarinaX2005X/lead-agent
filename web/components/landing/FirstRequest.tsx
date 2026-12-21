@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 import { ButtonLink } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { CopyRequest } from "./CopyRequest";
-import { AGENT_URL, AUDITOR_URL } from "./config";
+import { AGENT_URL, AUDITOR_URL, VOTE_URL } from "./config";
 import { auditRequest } from "./audit-request";
 
 export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
@@ -52,6 +52,9 @@ export function FirstRequest({ host, slug }: { host?: string; slug?: string }) {
       <div className="lp-hero__go">
         <ButtonLink href={audit ? AUDITOR_URL : AGENT_URL} target="_blank" rel="noopener noreferrer" className="lp-go">
           {audit ? "Open Site Auditor in ASI:One" : "Open Frontage in ASI:One"}
+        </ButtonLink>
+        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" className="lp-vote-btn">
+          Vote for Frontage
         </ButtonLink>
         {slug ? (
           <ButtonLink href={`/p/${slug}`} variant="quiet" className="lp-hero__see">

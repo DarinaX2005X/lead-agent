@@ -22,10 +22,10 @@ export function Header({ current, solid }: { current?: "work"; solid?: boolean }
           <ButtonLink href="/work" variant="quiet" size="s" aria-current={current === "work" ? "page" : undefined}>
             Redesigns
           </ButtonLink>
-          <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="quiet" size="s">
-            Vote for Frontage
-          </ButtonLink>
         </nav>
+        <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" size="s" className="lp-vote-btn lp-head__vote">
+          Vote for Frontage
+        </ButtonLink>
         <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" size="s" className="lp-head__go">
           Open in ASI:One
         </ButtonLink>

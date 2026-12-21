@@ -17,16 +17,19 @@ export function Closing() {
             Send this first, then swap in your own trade and city
           </h2>
           <CopyRequest wide />
-          <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" className="lp-go">
-            Open Frontage in ASI:One
-          </ButtonLink>
-          <p className="ft-small ft-quiet">ASI:One is the chat app of Fetch.ai. It asks for a free sign-in before your first message.</p>
-          <div className="lp-vote">
-            <p className="ft-body">Frontage is in the People&rsquo;s Choice vote at Merry Shipmas. If you like it, you can vote for it.</p>
-            <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="plain" size="s">
+          <div className="lp-close__go">
+            <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" className="lp-go">
+              Open Frontage in ASI:One
+            </ButtonLink>
+            <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" className="lp-vote-btn">
               Vote for Frontage
             </ButtonLink>
           </div>
+          <p className="ft-small ft-quiet">
+            ASI:One is the chat app of Fetch.ai. It asks for a free sign-in before your first message.
+            <br />
+            Frontage is in the People&rsquo;s Choice vote at Merry Shipmas. If you like it, you can vote for it.
+          </p>
         </div>
         <div className="lp-close__front" aria-hidden="true">
           <Mark size={560} />

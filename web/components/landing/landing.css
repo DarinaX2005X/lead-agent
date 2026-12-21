@@ -297,8 +297,10 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
 .lp-close__grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: var(--gutter); align-items: end; }
 .lp-close__words { grid-column: 1 / 8; display: grid; gap: var(--s-5); justify-items: start; padding-bottom: var(--s-10); }
 .lp-close__words > .ft-sign-l { max-width: 640px; margin-bottom: var(--s-2); }
-.lp-close__words .lp-go { margin-top: var(--s-2); }
-.lp-vote { display: grid; gap: var(--s-3); justify-items: start; margin-top: var(--s-4); padding-top: var(--s-5); border-top: 1px solid color-mix(in oklab, var(--text) 18%, transparent); max-width: 520px; }
+.lp-close__go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin-top: var(--s-2); }
+/* the People's Choice vote: a paper button, second to the yellow action wherever they stand together */
+.ft-btn.lp-vote-btn { --btn-bg: var(--paper); --btn-fg: var(--ink); --btn-edge: transparent; }
+.ft-btn.lp-vote-btn:hover { --btn-bg: #fff; transform: translateY(-1px); }
 /* the storefront stands on the footer's band; the band cuts its foot */
 .lp-close__front { grid-column: 8 / 13; justify-self: end; margin-bottom: -150px; color: var(--paper); line-height: 0; }
 .lp-close__front svg { display: block; }
@@ -336,7 +338,8 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
 /* ---------- tablet and phone: each section recomposed for a tall frame ---------- */
 @media (max-width: 1023px) {
   .lp-head__nav { display: none; }
-  .lp-head__go { margin-left: auto; }
+  .lp-head__go { margin-left: 0; }
+  .lp-head__vote { margin-left: auto; }
   .lp-hero { min-height: 0; }
   .lp-hero__words { grid-column: 1 / -1; padding: var(--s-5) 0 var(--s-6); }
   .lp-hero__pair { grid-column: 1 / -1; min-height: 0; height: 600px; margin-inline: calc(var(--margin-phone) * -1); }
@@ -397,7 +400,10 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
   .lp-ask[data-wide] { flex-direction: column; align-items: stretch; }
   .lp-ask[data-wide] .lp-ask__bubble { padding: var(--s-4) var(--s-5); }
   .lp-close__words { justify-items: stretch; }
-  .lp-close__words .lp-go { display: flex; width: 100%; }
+  .lp-close__go { display: grid; justify-items: stretch; gap: var(--s-2); }
+  .lp-close__go .ft-btn { display: flex; width: 100%; }
+  .lp-hero__go .lp-vote-btn { display: flex; width: 100%; }
+  .lp-head__vote { display: none; }
   .lp-close__front svg { width: 300px; height: 300px; }
   .lp-close__front { margin-bottom: -90px; }
 }
