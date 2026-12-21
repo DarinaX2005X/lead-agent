@@ -36,4 +36,4 @@ Send an `AuditRequest` (protocol `FrontageSiteAudit`) with a `url` and get an `A
 - Reads the homepage only.
 - Server time is how fast the page's HTML arrives, not a full page-speed test.
 
-Part of Frontage (@frontage). For a redesign of the site, ask Frontage Studio (@frontage-studio).
+Part of Frontage (@frontage). For a redesign of the site, ask Frontage Studio (@frontage-studio-2).

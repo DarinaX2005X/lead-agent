@@ -149,7 +149,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
     track_shipmas_user(ctx, sender)
     sel = parse_selection(text)
     if sel and sel.get("action") == "redesign":
-        await chat_send(ctx, sender, text_message(f"The redesign is made by my partner agent, Frontage Studio: send it \"redesign {sel.get('url') or 'the address'}\" at https://asi1.ai/ai/{secret('STUDIO_HANDLE', 'frontage-studio')}, or talk to Frontage (https://asi1.ai/ai/frontage), which finds clients, scores their sites and makes the proof pages in one chat."))
+        await chat_send(ctx, sender, text_message(f"The redesign is made by my partner agent, Frontage Studio: send it \"redesign {sel.get('url') or 'the address'}\" at https://asi1.ai/ai/{secret('STUDIO_ADDRESS') or secret('STUDIO_HANDLE', 'frontage-studio')}, or talk to Frontage (https://asi1.ai/ai/frontage), which finds clients, scores their sites and makes the proof pages in one chat."))
         return
     m = URL_RE.search(text) if not sel else None
     url = (sel or {}).get("url") or (m.group(1) if m else None)

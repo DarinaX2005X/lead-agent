@@ -338,6 +338,9 @@ def agent_name(kind: str) -> str:
 def agent_links(kind: str) -> str:
     """"[Frontage Scout](agentverse profile) (@frontage-scout in ASI:One)": who is doing the work, linked."""
     name, handle, var = AGENT_INFO[kind]
+    handle = secret(f"{kind.upper()}_HANDLE", handle)
     address = secret(var)
     profile = f"https://agentverse.ai/agents/details/{address}/profile" if address else f"https://asi1.ai/ai/{handle}"
-    return f"**[{name}]({profile})** ([@{handle}](https://asi1.ai/ai/{handle}))"
+    # ASI:One opens a helper agent's chat by its address; the short handle link works for Frontage alone
+    chat = f"https://asi1.ai/ai/{address or handle}"
+    return f"**[{name}]({profile})** ([@{handle}]({chat}))"

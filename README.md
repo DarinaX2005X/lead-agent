@@ -80,8 +80,8 @@ For [Merry Shipmas](https://merryshipmas.com/), Frontage uses the Fetch.ai Chat 
 **[Frontage Site Auditor](https://agentverse.ai/agents/details/agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg/profile)** · Scores websites and explains each finding<br>
 `agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg`
 
-**[Frontage Studio](https://agentverse.ai/agents/details/agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc/profile)** · Builds the page the owner can open<br>
-`agent1q2uw6wjc3jcaka3r76xg3c3qaxqrt22dwpvdqxkc0g8m6ryzj370v0kkjpc`
+**[Frontage Studio](https://agentverse.ai/agents/details/agent1qd82dwv8qalxaznr6urn8dj3c00lfr9qx3htsaz7cefy3jl95gc657q5k9p/profile)** · Builds the page the owner can open<br>
+`agent1qd82dwv8qalxaznr6urn8dj3c00lfr9qx3htsaz7cefy3jl95gc657q5k9p`
 
 The [agent implementation guide](agent/README.md) covers the message types, interactive cards, payment protocol and test clients.
 

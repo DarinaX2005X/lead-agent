@@ -53,7 +53,7 @@ Frontage talks to you and hires three specialist agents, and every hand-off show
 
 - **Frontage Scout** (@frontage-scout) finds the businesses and the reason for each.
 - **Frontage Site Auditor** (@site-auditor) scores any website with evidence.
-- **Frontage Studio** (@frontage-studio) makes the proof page and the redesign.
+- **Frontage Studio** (@frontage-studio-2) makes the proof page and the redesign.
 
 ## Pricing
 
