@@ -3,7 +3,10 @@
 export const AGENT_URL = "https://asi1.ai/ai/agent1qd2xy33fwr3dw7rz07rvzm2j906rucsny7vpd0hyeyappsyn6zzs744p22q";
 export const EXAMPLE_REQUEST = "I sell websites, find plumbers in Phoenix who need one";
 export const SOURCE_URL = "https://github.com/DarinaX2005X/lead-agent";
-export const AUDITOR_URL = "https://asi1.ai/ai/site-auditor";
+// ASI:One opens the helper agents by address only; the short handle link works for Frontage alone.
+export const AUDITOR_URL = "https://asi1.ai/ai/agent1qdzqdq7f53hzyvn8srqh67tpgptrhz2725m54syfakud8k7ne280kt5eryg";
+// The People's Choice vote of Merry Shipmas, where Frontage is entered.
+export const VOTE_URL = "https://app.merryshipmas.com/try/frontage";
 
 // The showcase is hand-picked, never "the latest pitches": a real user's proof page belongs to them and
 // is only shown here when it is added to this list by hand. Every one had a site to begin with, so each

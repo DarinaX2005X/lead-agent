@@ -298,6 +298,7 @@ html[data-lp-live] .lp-turn[data-from="agent"]:not([data-seen]) .ft-lead { opaci
 .lp-close__words { grid-column: 1 / 8; display: grid; gap: var(--s-5); justify-items: start; padding-bottom: var(--s-10); }
 .lp-close__words > .ft-sign-l { max-width: 640px; margin-bottom: var(--s-2); }
 .lp-close__words .lp-go { margin-top: var(--s-2); }
+.lp-vote { display: grid; gap: var(--s-3); justify-items: start; margin-top: var(--s-4); padding-top: var(--s-5); border-top: 1px solid color-mix(in oklab, var(--text) 18%, transparent); max-width: 520px; }
 /* the storefront stands on the footer's band; the band cuts its foot */
 .lp-close__front { grid-column: 8 / 13; justify-self: end; margin-bottom: -150px; color: var(--paper); line-height: 0; }
 .lp-close__front svg { display: block; }

@@ -4,7 +4,7 @@
 import { ButtonLink, TextLink } from "@/components/ui/Button";
 import { Logo, Mark } from "@/components/ui/Mark";
 import { CopyRequest } from "./CopyRequest";
-import { AGENT_URL, AUDITOR_URL, HERO_SLUG, SOURCE_URL } from "./config";
+import { AGENT_URL, AUDITOR_URL, HERO_SLUG, SOURCE_URL, VOTE_URL } from "./config";
 
 // The opening's pair: there the name stands at poster scale, here the split storefront does, half as it is
 // today and half as it could be, standing on the footer's deep band, with the first message beside it.
@@ -21,6 +21,12 @@ export function Closing() {
             Open Frontage in ASI:One
           </ButtonLink>
           <p className="ft-small ft-quiet">ASI:One is the chat app of Fetch.ai. It asks for a free sign-in before your first message.</p>
+          <div className="lp-vote">
+            <p className="ft-body">Frontage is in the People&rsquo;s Choice vote at Merry Shipmas. If you like it, you can vote for it.</p>
+            <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="plain" size="s">
+              Vote for Frontage
+            </ButtonLink>
+          </div>
         </div>
         <div className="lp-close__front" aria-hidden="true">
           <Mark size={560} />
@@ -54,6 +60,11 @@ export function Footer() {
             <li>
               <TextLink href={AUDITOR_URL} target="_blank" rel="noopener">
                 Open Frontage Site Auditor
+              </TextLink>
+            </li>
+            <li>
+              <TextLink href={VOTE_URL} target="_blank" rel="noopener">
+                Vote for Frontage in Merry Shipmas
               </TextLink>
             </li>
             <li>

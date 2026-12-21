@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/Button";
 import { Logo } from "@/components/ui/Mark";
-import { AGENT_URL } from "./config";
+import { AGENT_URL, VOTE_URL } from "./config";
 
 // `solid`: a page without the landing's opening (/work) keeps the deep strip from the start.
 export function Header({ current, solid }: { current?: "work"; solid?: boolean }) {
@@ -21,6 +21,9 @@ export function Header({ current, solid }: { current?: "work"; solid?: boolean }
           </ButtonLink>
           <ButtonLink href="/work" variant="quiet" size="s" aria-current={current === "work" ? "page" : undefined}>
             Redesigns
+          </ButtonLink>
+          <ButtonLink href={VOTE_URL} target="_blank" rel="noopener" variant="quiet" size="s">
+            Vote for Frontage
           </ButtonLink>
         </nav>
         <ButtonLink href={AGENT_URL} target="_blank" rel="noopener" size="s" className="lp-head__go">
